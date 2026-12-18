@@ -165,6 +165,9 @@ describe('WoodpeckerRunPage', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('Retry'));
     expect(document.body.textContent).toContain('Next puzzle');
     expect(document.body.textContent).toContain('Show solution');
+    const analyze = [...document.querySelectorAll('a')].find(a => a.textContent === 'Analyze on Lichess');
+    expect(analyze?.getAttribute('href')).toBe('https://lichess.org/training/p1');
+    expect(analyze?.getAttribute('target')).toBe('_blank');
     expect(boardFen()).toBe(fenBefore);
 
     // Retry restarts the puzzle without recording another attempt.
@@ -207,6 +210,9 @@ describe('WoodpeckerRunPage', () => {
 
     await vi.waitFor(() => expect(document.body.textContent).toContain('Solution:'));
     expect(document.body.textContent).toContain('Re8#');
+    const analyze = [...document.querySelectorAll('a')].find(a => a.textContent === 'Analyze on Lichess');
+    expect(analyze?.getAttribute('href')).toBe('https://lichess.org/training/p1');
+    expect(analyze?.getAttribute('target')).toBe('_blank');
   });
 
   it('shows the solution on request after retrying a failed puzzle', async () => {

@@ -826,16 +826,38 @@ export class WoodpeckerRunPage {
 
   renderActions = () => {
     if (this.paused) return undefined;
-    if (this.phase === 'choice')
-      return h('div.d-flex.gap-2', [
+    const puzzle = this.next?.puzzle;
+    const analyze = puzzle
+      ? h(
+          'a.btn.btn-outline-secondary',
+          {
+            attrs: {
+              href: `https://lichess.org/training/${puzzle.id}`,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+            },
+          },
+          'Analyze on Lichess',
+        )
+      : undefined;
+    if (this.phase === 'choice') {
+      return h('div.d-flex.flex-wrap.gap-2', [
         h('button.btn.btn-warning', { on: { click: this.retry } }, 'Retry'),
         h('button.btn.btn-outline-secondary', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
         h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution'),
+        analyze,
       ]);
+    }
     if (this.phase === 'practice' && !this.practiceSolved)
-      return h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution');
+      return h('div.d-flex.flex-wrap.gap-2', [
+        h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution'),
+        analyze,
+      ]);
     if (this.phase === 'solution' || this.practiceSolved)
-      return h('button.btn.btn-primary.btn-lg', { on: { click: this.nextPuzzle } }, 'Next puzzle');
+      return h('div.d-flex.flex-wrap.gap-2', [
+        h('button.btn.btn-primary.btn-lg', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
+        analyze,
+      ]);
     return undefined;
   };
 
