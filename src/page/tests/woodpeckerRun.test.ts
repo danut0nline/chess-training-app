@@ -242,6 +242,9 @@ describe('WoodpeckerRunPage', () => {
     page.onMove('g7' as Key, 'g8' as Key);
 
     await vi.waitFor(() => expect(document.querySelectorAll('.promotion-overlay piece')).toHaveLength(4));
+    for (const piece of document.querySelectorAll<HTMLElement>('.promotion-overlay piece')) {
+      expect(piece.style.backgroundColor).toMatch(/^rgb\(/);
+    }
     page.choosePromotion('q');
 
     await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());

@@ -909,14 +909,17 @@ export class WoodpeckerRunPage {
           },
         },
       },
-      PROMOTION_PIECES.map(([role, name], i) =>
-        h(`piece.${name}.${color}`, {
+      PROMOTION_PIECES.map(([role, name], i) => {
+        // Opaque square-colored backdrop keeps the board (and its pieces)
+        // from showing through behind the stacked promotion choices.
+        const backdrop = (file + rank + i) % 2 === 0 ? '#b58863' : '#f0d9b5';
+        return h(`piece.${name}.${color}`, {
           attrs: {
-            style: `transform: translate(${x * 100}%, ${(y + step * i) * 100}%); pointer-events: auto; cursor: pointer;`,
+            style: `transform: translate(${x * 100}%, ${(y + step * i) * 100}%); background-color: ${backdrop}; pointer-events: auto; cursor: pointer;`,
           },
           on: { click: () => this.choosePromotion(role) },
-        }),
-      ),
+        });
+      }),
     );
   };
 
