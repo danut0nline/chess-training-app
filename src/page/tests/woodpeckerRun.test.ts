@@ -255,7 +255,9 @@ describe('WoodpeckerRunPage', () => {
     page.onMove('g7' as Key, 'g8' as Key);
     await vi.waitFor(() => expect(document.querySelectorAll('.promotion-overlay piece')).toHaveLength(4));
 
-    page.choosePromotion('q');
+    document
+      .querySelector('.promotion-overlay piece.queen')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
     expect(document.querySelector('.promotion-overlay')).toBeNull();
     expect(apiPost).not.toHaveBeenCalled();

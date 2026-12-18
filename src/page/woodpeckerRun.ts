@@ -64,6 +64,7 @@ export class WoodpeckerRunPage {
   board?: Api;
   boardEl?: HTMLElement;
   boardWrapEl?: HTMLElement;
+  promotionOverlayEl?: HTMLElement;
   boardSize = loadBoardSize();
   resizing?: { onMove: (event: Event) => void; onEnd: () => void };
   timerEl?: HTMLElement;
@@ -522,6 +523,13 @@ export class WoodpeckerRunPage {
     const pending = this.pendingPromotion;
     this.pendingPromotion = undefined;
     if (!pending) return;
+    // Remove the picker before applying the move so no stale choice pieces
+    // can remain visible if move handling is interrupted.
+    this.redraw();
+    if (this.promotionOverlayEl) {
+      this.promotionOverlayEl.remove();
+      this.promotionOverlayEl = undefined;
+    }
     this.applyMove(pending.from, pending.to, role);
     // Clear the promotion picker immediately, regardless of the move result.
     this.redraw();
@@ -789,7 +797,16 @@ export class WoodpeckerRunPage {
     return h(
       'div.cg-wrap.promotion-overlay',
       {
+        key: 'promotion-overlay',
         attrs: { style: 'position: absolute; inset: 0; z-index: 12;' },
+        hook: {
+          insert: vnode => {
+            this.promotionOverlayEl = vnode.elm as HTMLElement;
+          },
+          destroy: () => {
+            this.promotionOverlayEl = undefined;
+          },
+        },
         on: {
           click: (e: Event) => {
             if (e.target === e.currentTarget) this.cancelPromotion();
