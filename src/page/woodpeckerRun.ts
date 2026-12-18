@@ -93,6 +93,7 @@ export class WoodpeckerRunPage {
   pendingPromotion?: { from: string; to: string };
   practiceSolved = false;
   showPuzzleRatingThemes = false;
+  boardSettingsOpen = false;
   solutionSan?: string[];
   feedback?: { kind: 'success' | 'danger' | 'info'; text: string };
   attemptSent = false;
@@ -136,6 +137,11 @@ export class WoodpeckerRunPage {
     if (!isPieceSet(set) || set === this.pieceSet) return;
     this.pieceSet = set;
     savePieceSet(set);
+    this.redraw();
+  };
+
+  toggleBoardSettings = () => {
+    this.boardSettingsOpen = !this.boardSettingsOpen;
     this.redraw();
   };
 
@@ -732,8 +738,8 @@ export class WoodpeckerRunPage {
             }),
           ],
         ),
-        this.renderBoardResize(),
-        this.renderBoardAppearance(),
+        this.renderBoardSettingsButton(),
+        this.renderBoardSettings(),
       ]),
       h('div', { attrs: { style: 'flex: 1 1 280px; min-width: 280px; max-width: 100%;' } }, [
         h(
@@ -793,73 +799,83 @@ export class WoodpeckerRunPage {
     ]);
   };
 
-  renderBoardResize = () =>
-    h('div.d-flex.align-items-center.gap-2.mb-4', [
-      h('label.form-label.small.mb-0.text-nowrap', { attrs: { for: 'board-size' } }, 'Board size'),
-      h('input#board-size.form-range', {
-        attrs: {
-          type: 'range',
-          min: String(MIN_BOARD_SIZE),
-          max: String(MAX_BOARD_SIZE),
-          step: String(BOARD_SIZE_STEP),
-          value: String(this.boardSize),
-          style: 'max-width: 280px;',
-          'aria-label': 'Board size',
+  renderBoardSettingsButton = () =>
+    h('div.d-flex.justify-content-end.mb-2', [
+      h(
+        'button#board-settings-toggle.btn.btn-sm.btn-outline-secondary.board-settings-toggle',
+        {
+          class: { active: this.boardSettingsOpen },
+          attrs: {
+            type: 'button',
+            title: 'Board settings',
+            'aria-label': 'Board settings',
+            'aria-expanded': this.boardSettingsOpen ? 'true' : 'false',
+            'aria-controls': 'board-settings',
+          },
+          on: { click: this.toggleBoardSettings },
         },
-        on: {
-          input: (e: Event) => this.setBoardSize(Number((e.target as HTMLInputElement).value)),
-        },
-      }),
-      h('span.text-body-secondary.small.text-nowrap', `${this.boardSize}px`),
+        h('span.board-settings-icon', { attrs: { 'aria-hidden': 'true' } }),
+      ),
     ]);
 
-  renderBoardAppearance = () =>
-    h('div.d-flex.flex-wrap.align-items-center.gap-2.mb-4', [
-      h('label.form-label.small.mb-0.text-nowrap', { attrs: { for: 'board-theme' } }, 'Board theme'),
-      h(
-        'select#board-theme.form-select.form-select-sm.w-auto',
-        {
-          attrs: { 'aria-label': 'Board theme' },
-          on: {
-            change: (e: Event) => this.setBoardTheme((e.target as HTMLSelectElement).value),
-          },
-        },
-        BOARD_THEMES.map(theme =>
+  renderBoardSettings = () => {
+    if (!this.boardSettingsOpen) return undefined;
+    return h(
+      'div#board-settings.card.mb-4',
+      { attrs: { role: 'region', 'aria-label': 'Board settings' } },
+      h('div.card-body', [
+        h('h4.card-title.h6.mb-3', 'Board settings'),
+        h('div.mb-3', [
+          h('label.form-label.small.mb-1', { attrs: { for: 'board-theme' } }, 'Board color'),
           h(
-            'option',
+            'select#board-theme.form-select.form-select-sm',
             {
-              attrs: {
-                value: theme.id,
-                ...(theme.id === this.boardTheme ? { selected: 'selected' } : {}),
+              attrs: { 'aria-label': 'Board theme' },
+              on: {
+                change: (e: Event) => this.setBoardTheme((e.target as HTMLSelectElement).value),
               },
             },
-            theme.label,
+            BOARD_THEMES.map(theme =>
+              h(
+                'option',
+                {
+                  attrs: {
+                    value: theme.id,
+                    ...(theme.id === this.boardTheme ? { selected: 'selected' } : {}),
+                  },
+                },
+                theme.label,
+              ),
+            ),
           ),
-        ),
-      ),
-      h('label.form-label.small.mb-0.text-nowrap.ms-2', { attrs: { for: 'piece-set' } }, 'Pieces'),
-      h(
-        'select#piece-set.form-select.form-select-sm.w-auto',
-        {
-          attrs: { 'aria-label': 'Piece set' },
-          on: {
-            change: (e: Event) => this.setPieceSet((e.target as HTMLSelectElement).value),
-          },
-        },
-        PIECE_SETS.map(set =>
+        ]),
+        h('div', [
+          h('label.form-label.small.mb-1', { attrs: { for: 'piece-set' } }, 'Pieces'),
           h(
-            'option',
+            'select#piece-set.form-select.form-select-sm',
             {
-              attrs: {
-                value: set.id,
-                ...(set.id === this.pieceSet ? { selected: 'selected' } : {}),
+              attrs: { 'aria-label': 'Piece set' },
+              on: {
+                change: (e: Event) => this.setPieceSet((e.target as HTMLSelectElement).value),
               },
             },
-            set.label,
+            PIECE_SETS.map(set =>
+              h(
+                'option',
+                {
+                  attrs: {
+                    value: set.id,
+                    ...(set.id === this.pieceSet ? { selected: 'selected' } : {}),
+                  },
+                },
+                set.label,
+              ),
+            ),
           ),
-        ),
-      ),
-    ]);
+        ]),
+      ]),
+    );
+  };
 
   // Lichess-style promotion picker: the four pieces stacked over the promotion
   // square, rendered with chessground's own piece styles on a full-board layer.

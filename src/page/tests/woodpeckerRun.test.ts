@@ -311,35 +311,28 @@ describe('WoodpeckerRunPage', () => {
     expect(params?.durationMs).toBeLessThan(4000);
   });
 
-  it('resizes the board with the slider and drag handle and persists the size', async () => {
+  it('hides the board size slider and still resizes via the drag handle', async () => {
     const page = await render(next);
     const board = () => document.querySelector<HTMLElement>('.woodpecker-board')!;
     expect(page.boardSize).toBe(480);
     expect(board().style.width).toBe('480px');
-
-    const slider = document.querySelector<HTMLInputElement>('#board-size')!;
-    expect(slider.value).toBe('480');
-    slider.value = '360';
-    slider.dispatchEvent(new Event('input', { bubbles: true }));
-    expect(page.boardSize).toBe(360);
-    expect(board().style.width).toBe('360px');
-    expect(document.body.textContent).toContain('360px');
-    expect(localStorage.getItem('woodpecker.boardSize')).toBe('360');
+    expect(document.querySelector('#board-size')).toBeNull();
+    expect(document.body.textContent).not.toContain('Board size');
 
     const handle = document.querySelector<HTMLButtonElement>('.board-resize-handle')!;
     handle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 100 }));
     document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 140 }));
-    expect(page.boardSize).toBe(400);
-    expect(board().style.width).toBe('400px');
-    expect(localStorage.getItem('woodpecker.boardSize')).toBe('360');
+    expect(page.boardSize).toBe(520);
+    expect(board().style.width).toBe('520px');
+    expect(localStorage.getItem('woodpecker.boardSize')).toBeNull();
     document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    expect(localStorage.getItem('woodpecker.boardSize')).toBe('400');
-    expect(board().style.width).toBe('400px');
+    expect(localStorage.getItem('woodpecker.boardSize')).toBe('520');
+    expect(board().style.width).toBe('520px');
 
     document
       .querySelector<HTMLButtonElement>('.board-resize-handle')!
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
-    expect(page.boardSize).toBe(380);
+    expect(page.boardSize).toBe(500);
   });
 
   it('restores the saved board size on a new run page', async () => {
@@ -347,10 +340,10 @@ describe('WoodpeckerRunPage', () => {
     const page = await render(next);
     expect(page.boardSize).toBe(340);
     expect(document.querySelector<HTMLElement>('.woodpecker-board')!.style.width).toBe('340px');
-    expect(document.querySelector<HTMLInputElement>('#board-size')!.value).toBe('340');
+    expect(document.querySelector('#board-size')).toBeNull();
   });
 
-  it('changes the board theme and piece set and persists them', async () => {
+  it('opens board settings from the gear button and changes theme and pieces', async () => {
     const page = await render(next);
     const board = () => document.querySelector<HTMLElement>('.woodpecker-board')!;
     expect(page.boardTheme).toBe('brown');
@@ -359,6 +352,14 @@ describe('WoodpeckerRunPage', () => {
     expect(board().getAttribute('data-piece-set')).toBe('cburnett');
     expect(board().getAttribute('style')).toContain('board/brown.png');
     expect(board().getAttribute('style')).toContain('piece/cburnett/wK.svg');
+    expect(document.querySelector('#board-settings')).toBeNull();
+
+    const gear = document.querySelector<HTMLButtonElement>('#board-settings-toggle')!;
+    expect(gear.getAttribute('aria-label')).toBe('Board settings');
+    expect(gear.getAttribute('aria-expanded')).toBe('false');
+    gear.click();
+    expect(gear.getAttribute('aria-expanded')).toBe('true');
+    expect(document.querySelector('#board-settings')).toBeTruthy();
 
     const themeSelect = document.querySelector<HTMLSelectElement>('#board-theme')!;
     themeSelect.value = 'blue2';
@@ -376,6 +377,10 @@ describe('WoodpeckerRunPage', () => {
     expect(board().getAttribute('data-piece-set')).toBe('merida');
     expect(board().getAttribute('style')).toContain('piece/merida/wK.svg');
     expect(board().getAttribute('style')).toContain('piece/merida/bQ.svg');
+
+    gear.click();
+    expect(document.querySelector('#board-settings')).toBeNull();
+    expect(gear.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('restores the saved board theme and piece set and ignores invalid values', async () => {
@@ -384,6 +389,7 @@ describe('WoodpeckerRunPage', () => {
     const page = await render(next);
     expect(page.boardTheme).toBe('green');
     expect(page.pieceSet).toBe('staunty');
+    document.querySelector<HTMLButtonElement>('#board-settings-toggle')!.click();
     expect(document.querySelector<HTMLSelectElement>('#board-theme')!.value).toBe('green');
     expect(document.querySelector<HTMLSelectElement>('#piece-set')!.value).toBe('staunty');
 
