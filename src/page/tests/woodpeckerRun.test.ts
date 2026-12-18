@@ -62,6 +62,21 @@ const secondPuzzle: NextPuzzle = {
   puzzle: { ...next.puzzle!, id: 'p3', index: 2, roundTotal: 2 },
 };
 
+// After ...Ka7, White promotes with g8=Q and the puzzle continues with ...Kb6.
+const midPromotionPuzzle: NextPuzzle = {
+  ...next,
+  puzzle: {
+    id: 'p4',
+    fen: 'k7/6P1/8/8/8/8/8/6K1 b - - 0 1',
+    moves: 'a8a7 g7g8q a7b6 g8b8',
+    rating: 1000,
+    themes: ['promotion', 'quietMove'],
+    round: 1,
+    index: 1,
+    roundTotal: 1,
+  },
+};
+
 describe('WoodpeckerRunPage', () => {
   let vnode: VNode;
   let patch: ReturnType<typeof init>;
@@ -222,6 +237,24 @@ describe('WoodpeckerRunPage', () => {
     await vi.waitFor(() => expect(document.querySelector('.promotion-overlay')).toBeNull());
     await vi.waitFor(() =>
       expect(vi.mocked(apiGet).mock.calls.filter(([path]) => path === '/runs/run1/next')).toHaveLength(2),
+    );
+  });
+
+  it('clears the promotion picker after a correct promotion that continues the puzzle', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...run, solved: 1, total: 1 });
+    const page = await render(midPromotionPuzzle);
+    page.onMove('g7' as Key, 'g8' as Key);
+    await vi.waitFor(() => expect(document.querySelectorAll('.promotion-overlay piece')).toHaveLength(4));
+
+    page.choosePromotion('q');
+
+    expect(document.querySelector('.promotion-overlay')).toBeNull();
+    expect(apiPost).not.toHaveBeenCalled();
+    page.onMove('g8' as Key, 'b8' as Key);
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
+    expect(vi.mocked(apiPost)).toHaveBeenCalledWith(
+      '/runs/run1/attempts',
+      expect.objectContaining({ puzzleId: 'p4', result: 'solved' }),
     );
   });
 

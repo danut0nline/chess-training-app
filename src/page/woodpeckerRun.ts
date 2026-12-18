@@ -283,6 +283,8 @@ export class WoodpeckerRunPage {
     this.pendingPromotion = undefined;
     if (!pending) return;
     this.applyMove(pending.from, pending.to, role);
+    // Clear the promotion picker immediately, regardless of the move result.
+    this.redraw();
   };
 
   cancelPromotion = () => {
