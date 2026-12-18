@@ -258,6 +258,42 @@ describe('WoodpeckerRunPage', () => {
     );
   });
 
+  it('pauses and resumes the run, locking the board and excluding paused time', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...run, solved: 1, total: 1 });
+    const page = await render(next, secondPuzzle);
+    const pauseButton = [...document.querySelectorAll('button')].find(
+      button => button.textContent === 'Pause',
+    );
+    expect(pauseButton).toBeTruthy();
+    pauseButton!.click();
+
+    expect(page.paused).toBe(true);
+    expect(page.timer).toBeUndefined();
+    expect(document.body.textContent).toContain('Paused');
+    expect(document.body.textContent).toContain('Resume');
+    page.onMove('e1' as Key, 'e8' as Key);
+    expect(apiPost).not.toHaveBeenCalled();
+
+    // Simulate 12 seconds elapsed with 10 of them paused: only ~2s count.
+    page.startedAt -= 12_000;
+    page.pausedAt -= 10_000;
+    const resumeButton = [...document.querySelectorAll('button')].find(
+      button => button.textContent === 'Resume',
+    );
+    expect(resumeButton).toBeTruthy();
+    resumeButton!.click();
+
+    expect(page.paused).toBe(false);
+    expect(page.timer).toBeDefined();
+    expect(document.body.textContent).toContain('Pause');
+    page.onMove('e1' as Key, 'e8' as Key);
+
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
+    const params = vi.mocked(apiPost).mock.calls[0]?.[1] as { durationMs?: number } | undefined;
+    expect(params?.durationMs).toBeGreaterThanOrEqual(1900);
+    expect(params?.durationMs).toBeLessThan(4000);
+  });
+
   it('hides the puzzle rating and themes by default and toggles them', async () => {
     await render(next);
     expect(document.body.textContent).not.toContain('Rating 1500');

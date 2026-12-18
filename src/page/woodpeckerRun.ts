@@ -34,6 +34,10 @@ export class WoodpeckerRunPage {
   timerEl?: HTMLElement;
   timer?: ReturnType<typeof setInterval>;
   startedAt = 0;
+  paused = false;
+  pausedAt = 0;
+  pausedMs = 0;
+  timerWasRunning = false;
   phase: Phase = 'playing';
   pendingPromotion?: { from: string; to: string };
   practiceSolved = false;
@@ -96,6 +100,43 @@ export class WoodpeckerRunPage {
     this.redraw();
   };
 
+  elapsedMs = (): number => {
+    const end = this.paused ? this.pausedAt : Date.now();
+    return Math.min(Math.max(0, end - this.startedAt - this.pausedMs), 60 * 60 * 1000);
+  };
+
+  canPause = (): boolean =>
+    !this.attemptSent && (this.phase === 'playing' || (this.phase === 'practice' && !this.practiceSolved));
+
+  pause = () => {
+    if (this.paused || !this.canPause()) return;
+    this.paused = true;
+    this.pausedAt = Date.now();
+    this.timerWasRunning = Boolean(this.timer);
+    this.stopTimer();
+    this.pendingPromotion = undefined;
+    if (this.timerEl) this.timerEl.textContent = formatDuration(this.elapsedMs());
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.redraw();
+  };
+
+  resume = () => {
+    if (!this.paused) return;
+    const now = Date.now();
+    this.pausedMs += Math.max(0, now - this.pausedAt);
+    this.paused = false;
+    this.pausedAt = 0;
+    this.syncBoard();
+    if (this.timerWasRunning) this.startTimer();
+    this.timerWasRunning = false;
+    this.redraw();
+  };
+
+  togglePause = () => {
+    if (this.paused) this.resume();
+    else this.pause();
+  };
+
   load = async () => {
     try {
       this.next = await apiGet<NextPuzzle>(`/runs/${this.runId}/next`);
@@ -120,6 +161,10 @@ export class WoodpeckerRunPage {
     if (!puzzle) return;
     this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
     this.startedAt = Date.now();
+    this.paused = false;
+    this.pausedAt = 0;
+    this.pausedMs = 0;
+    this.timerWasRunning = false;
     this.phase = 'playing';
     this.pendingPromotion = undefined;
     this.practiceSolved = false;
@@ -134,8 +179,8 @@ export class WoodpeckerRunPage {
   startTimer = () => {
     this.stopTimer();
     this.timer = setInterval(() => {
-      if (this.timerEl && !this.attemptSent)
-        this.timerEl.textContent = formatDuration(Date.now() - this.startedAt);
+      if (this.timerEl && !this.attemptSent && !this.paused)
+        this.timerEl.textContent = formatDuration(this.elapsedMs());
     }, 250);
   };
 
@@ -171,7 +216,7 @@ export class WoodpeckerRunPage {
 
   onMove = (orig: Key, dest: Key) => {
     const session = this.session;
-    if (!session || this.pendingPromotion) return;
+    if (!session || this.pendingPromotion || this.paused) return;
     if (this.phase === 'choice' || this.phase === 'solution' || this.practiceSolved) return;
     if (this.phase === 'playing' && this.attemptSent) return;
     if (session.needsPromotion(orig, dest)) {
@@ -223,7 +268,7 @@ export class WoodpeckerRunPage {
   };
 
   finishSolved = async () => {
-    const solvedMs = Math.min(Date.now() - this.startedAt, 60 * 60 * 1000);
+    const solvedMs = this.elapsedMs();
     this.feedback = { kind: 'success', text: `Solved in ${formatDuration(solvedMs)}.` };
     this.board?.set({ movable: { color: undefined, dests: new Map() } });
     const pending = this.postAttempt('solved');
@@ -238,7 +283,7 @@ export class WoodpeckerRunPage {
     if (this.attemptSent || !puzzle || !this.session) return false;
     this.attemptSent = true;
     this.stopTimer();
-    const durationMs = Math.min(Date.now() - this.startedAt, 60 * 60 * 1000);
+    const durationMs = this.elapsedMs();
     let recorded = false;
     try {
       const run = await apiPost<Run>(`/runs/${this.runId}/attempts`, {
@@ -261,7 +306,7 @@ export class WoodpeckerRunPage {
 
   retry = () => {
     const puzzle = this.next?.puzzle;
-    if (!puzzle) return;
+    if (!puzzle || this.paused) return;
     this.phase = 'practice';
     this.practiceSolved = false;
     this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
@@ -281,7 +326,7 @@ export class WoodpeckerRunPage {
   choosePromotion = (role: string) => {
     const pending = this.pendingPromotion;
     this.pendingPromotion = undefined;
-    if (!pending) return;
+    if (!pending || this.paused) return;
     this.applyMove(pending.from, pending.to, role);
     // Clear the promotion picker immediately, regardless of the move result.
     this.redraw();
@@ -341,13 +386,33 @@ export class WoodpeckerRunPage {
         'p.lead',
         `Round ${run.round} of ${run.rounds} · ${done} of ${total} puzzles · ${formatPercent(run.total ? run.solved / run.total : 0)} accuracy`,
       ),
-      h(
-        'div.progress.mb-4',
-        { attrs: { style: 'height: 8px' } },
-        h('div.progress-bar', { attrs: { style: `width: ${pct}%` } }),
-      ),
+      h('div.d-flex.align-items-center.gap-2.mb-4', [
+        h(
+          'div.progress.flex-grow-1',
+          { attrs: { style: 'height: 8px' } },
+          h('div.progress-bar', { attrs: { style: `width: ${pct}%` } }),
+        ),
+        this.renderPauseButton(),
+      ]),
       this.renderSubmissionLine(),
     ]);
+  };
+
+  renderPauseButton = () => {
+    if (!this.next || this.next.done) return undefined;
+    if (!this.paused && !this.canPause()) return undefined;
+    return h(
+      'button.btn.btn-sm',
+      {
+        class: {
+          'btn-primary': this.paused,
+          'btn-outline-secondary': !this.paused,
+        },
+        attrs: { type: 'button' },
+        on: { click: this.togglePause },
+      },
+      this.paused ? 'Resume' : 'Pause',
+    );
   };
 
   renderSubmissionLine = () => {
@@ -382,6 +447,18 @@ export class WoodpeckerRunPage {
             },
           }),
           this.renderPromotionOverlay(),
+          this.paused
+            ? h(
+                'div.d-flex.align-items-center.justify-content-center',
+                {
+                  attrs: {
+                    style:
+                      'position: absolute; inset: 0; z-index: 11; background: rgba(0, 0, 0, 0.45); border-radius: var(--bs-border-radius);',
+                  },
+                },
+                h('span.text-white.fs-4.fw-semibold', 'Paused'),
+              )
+            : undefined,
         ]),
       ]),
       h('div.col-md-6', [
@@ -423,9 +500,11 @@ export class WoodpeckerRunPage {
                 },
               },
             }),
-            this.feedback
-              ? h(`div.alert.alert-${this.feedback.kind}`, this.feedback.text)
-              : h('p.text-body-secondary', 'Find the best move for the side to move.'),
+            this.paused
+              ? h('div.alert.alert-info', 'Paused - click Resume to continue.')
+              : this.feedback
+                ? h(`div.alert.alert-${this.feedback.kind}`, this.feedback.text)
+                : h('p.text-body-secondary', 'Find the best move for the side to move.'),
             this.solutionSan
               ? h('div.mb-3', [
                   h('strong.me-2', 'Solution:'),
@@ -474,6 +553,7 @@ export class WoodpeckerRunPage {
   };
 
   renderActions = () => {
+    if (this.paused) return undefined;
     if (this.phase === 'choice')
       return h('div.d-flex.gap-2', [
         h('button.btn.btn-warning', { on: { click: this.retry } }, 'Retry'),
