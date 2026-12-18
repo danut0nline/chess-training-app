@@ -201,6 +201,7 @@ export const THEMES: { id: string; label: string }[] = [
   { id: 'stalemate', label: 'Stalemate' },
   { id: 'superGM', label: 'Super GM' },
   { id: 'supportMate', label: 'Support mate' },
+  { id: 'swallowstailMate', label: 'Swallowtail mate' },
   { id: 'swallowtailMate', label: 'Swallowtail mate' },
   { id: 'trappedPiece', label: 'Trapped piece' },
   { id: 'triangleMate', label: 'Triangle mate' },

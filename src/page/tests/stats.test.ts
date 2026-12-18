@@ -127,7 +127,7 @@ describe('Stats page', () => {
     await vi.waitFor(() => expect(fetchStatsDashboard).toHaveBeenCalledWith(7, false));
   });
 
-  it('creates a 100-puzzle Woodpecker set from the top 5 improvement areas', async () => {
+  it('creates three 100-puzzle Woodpecker sets at current, +500 and +1000 ratings from the top 5 improvement areas', async () => {
     const dashboard: PuzzleDashboard = {
       days: 30,
       global: {
@@ -165,26 +165,33 @@ describe('Stats page', () => {
       },
     };
     vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats({ dashboard }));
-    vi.mocked(apiPost).mockResolvedValueOnce({ id: 'set42' } as WoodpeckerSet);
+    vi.mocked(apiPost)
+      .mockResolvedValueOnce({ id: 'set1' } as WoodpeckerSet)
+      .mockResolvedValueOnce({ id: 'set2' } as WoodpeckerSet)
+      .mockResolvedValueOnce({ id: 'set3' } as WoodpeckerSet);
     await render();
 
     await vi.waitFor(() => expect(document.body.textContent).toContain('Improvement areas'));
     const button = [...document.querySelectorAll('button')].find(b =>
-      b.textContent?.includes('Create Woodpecker set'),
+      b.textContent?.includes('Create Woodpecker sets'),
     );
     expect(button).toBeTruthy();
     button!.click();
 
-    await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
-    expect(apiPost).toHaveBeenCalledWith('/sets', {
-      name: 'Lichess improvement areas (30 days)',
-      themes: ['fork', 'pin', 'skewer', 'trappedPiece', 'kingsideAttack'],
-      ratingMin: 0,
-      ratingMax: 4000,
-      puzzleCount: 100,
-      repetitions: 4,
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalledTimes(3));
+    const themes = ['fork', 'pin', 'skewer', 'trappedPiece', 'kingsideAttack'];
+    const expected = [2000, 2500, 3000];
+    expected.forEach((ratingMax, index) => {
+      expect(apiPost).toHaveBeenNthCalledWith(index + 1, '/sets', {
+        name: `Lichess improvement areas (30 days) up to ${ratingMax}`,
+        themes,
+        ratingMin: 0,
+        ratingMax,
+        puzzleCount: 100,
+        repetitions: 4,
+      });
     });
-    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/endpoint/woodpecker/sets/set42'));
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/endpoint/woodpecker'));
   });
 
   it('does not offer Woodpecker set creation without improvement areas', async () => {

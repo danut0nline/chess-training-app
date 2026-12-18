@@ -42,21 +42,26 @@ export class Stats {
 
   redraw = () => this.app.redraw(this.render());
 
-  createImprovementSet = async (improvement: ThemeRow[]) => {
+  createImprovementSets = async (improvement: ThemeRow[]) => {
     if (this.creatingSet || !improvement.length) return;
     this.creatingSet = true;
     this.error = undefined;
     this.redraw();
     try {
-      const set = await apiPost<WoodpeckerSet>('/sets', {
-        name: `Lichess improvement areas (${this.days} days)`,
-        themes: improvement.slice(0, 5).map(t => t.key),
-        ratingMin: 0,
-        ratingMax: 4000,
-        puzzleCount: 100,
-        repetitions: 4,
-      });
-      page(`/endpoint/woodpecker/sets/${set.id}`);
+      const themes = improvement.slice(0, 5).map(t => t.key);
+      const currentRating = Math.max(0, Math.round(this.data?.dashboard.global.performance ?? 0));
+      const ratingLimits = [0, 500, 1000].map(offset => Math.min(4000, currentRating + offset));
+      for (const ratingMax of ratingLimits) {
+        await apiPost<WoodpeckerSet>('/sets', {
+          name: `Lichess improvement areas (${this.days} days) up to ${ratingMax}`,
+          themes,
+          ratingMin: 0,
+          ratingMax,
+          puzzleCount: 100,
+          repetitions: 4,
+        });
+      }
+      page('/endpoint/woodpecker');
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
       this.creatingSet = false;
@@ -207,11 +212,11 @@ export class Stats {
               'button.btn.btn-success',
               {
                 attrs: this.creatingSet ? { disabled: 'disabled' } : {},
-                on: { click: () => this.createImprovementSet(improvement) },
+                on: { click: () => this.createImprovementSets(improvement) },
               },
               this.creatingSet
-                ? 'Creating Woodpecker set...'
-                : 'Create Woodpecker set from top 5 improvement areas',
+                ? 'Creating Woodpecker sets...'
+                : 'Create Woodpecker sets from top 5 improvement areas',
             ),
           )
         : undefined,

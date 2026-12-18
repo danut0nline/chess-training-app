@@ -303,6 +303,34 @@ describe('woodpecker', () => {
     expect(invalid.status).toBe(422);
   });
 
+  it('accepts the Lichess swallowstailMate theme key', async () => {
+    const { app, db } = await setup();
+    const cookie = await login(app);
+    await db.execute({
+      sql: 'INSERT OR IGNORE INTO puzzle_themes (puzzle_id, theme) VALUES (?, ?)',
+      args: ['p1', 'swallowstailMate'],
+    });
+
+    const res = await app.request(
+      'http://localhost/api/woodpecker/sets',
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Swallowtail mate set',
+          themes: ['swallowstailMate'],
+          ratingMin: 0,
+          ratingMax: 4000,
+          puzzleCount: 1,
+          repetitions: 1,
+        }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    const set = await jsonOf<WoodpeckerSet>(res);
+    expect(set.themes).toEqual(['swallowstailMate']);
+  });
+
   it('validates set input', async () => {
     const { app } = await setup();
     const cookie = await login(app);
