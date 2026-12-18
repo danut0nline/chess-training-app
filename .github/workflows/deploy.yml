@@ -1,4 +1,4 @@
-name: Publish the Lichess API UI app
+name: Publish the Lichess Puzzles with Woodpecker sets
 
 on:
   push:

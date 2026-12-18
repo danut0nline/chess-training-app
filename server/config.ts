@@ -23,7 +23,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     appUrl,
     oauthClientId: env.OAUTH_CLIENT_ID ?? 'lichess-api-ui',
     oauthRedirectUrl: env.OAUTH_REDIRECT_URL ?? `${appUrl}/api/auth/callback`,
-    scopes: (env.OAUTH_SCOPES ?? 'challenge:bulk racer:write web:mod').split(' ').filter(Boolean),
+    scopes: (env.OAUTH_SCOPES ?? '').split(' ').filter(Boolean),
     databaseUrl: env.DATABASE_URL ?? 'file:local.db',
     databaseAuthToken: env.DATABASE_AUTH_TOKEN,
     tokenEncryptionKey: env.TOKEN_ENCRYPTION_KEY ?? DEV_ENCRYPTION_KEY,

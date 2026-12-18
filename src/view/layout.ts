@@ -21,7 +21,7 @@ const renderNavBar = (app: App) =>
           h('img.lichess-logo-white.me-3', {
             attrs: logoAttrs,
           }),
-          'Lichess API',
+          'Puzzles with Woodpecker sets',
         ],
       ),
       h(

@@ -29,7 +29,6 @@ const setup = async () => {
     if (url.endsWith('/api/token'))
       return Response.json({ access_token: 'token-abc', refresh_token: 'refresh-abc', expires_in: 3600 });
     if (url.endsWith('/api/account')) return Response.json({ id: 'alice', username: 'Alice' });
-    if (url.includes('/api/users')) return Response.json([{ id: 'alice', username: 'Alice' }]);
     return Response.json({ error: 'unexpected' }, { status: 500 });
   });
 
@@ -100,26 +99,6 @@ describe('CSRF guard', () => {
       headers: { Cookie: cookie, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: 'x' }),
     });
-    expect(res.status).toBe(403);
-  });
-});
-
-describe('lichess proxy', () => {
-  it('forwards allowlisted paths with the stored token', async () => {
-    const { app, fetchMock } = await setup();
-    const cookie = await login(app);
-    fetchMock.mockClear();
-    const res = await app.request('http://localhost/api/lichess/users?team=x', authed(cookie));
-    expect(res.status).toBe(200);
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(String(url)).toBe('https://lichess.org/api/users?team=x');
-    expect(init?.headers).toMatchObject({ Authorization: 'Bearer token-abc' });
-  });
-
-  it('blocks non-allowlisted paths', async () => {
-    const { app } = await setup();
-    const cookie = await login(app);
-    const res = await app.request('http://localhost/api/lichess/token/admin-challenge/extra', authed(cookie));
     expect(res.status).toBe(403);
   });
 });
