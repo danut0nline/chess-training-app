@@ -51,6 +51,7 @@ body > .container {
 }
 
 .woodpecker-board {
+  position: relative;
   max-width: 480px;
   .cg-wrap {
     aspect-ratio: 1 / 1;

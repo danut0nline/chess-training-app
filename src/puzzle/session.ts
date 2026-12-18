@@ -19,12 +19,14 @@ export const parseUci = (uci: string): UciMove => ({
 export class PuzzleSession {
   readonly game: Chess;
   private readonly moves: string[];
+  private readonly initialFen: string;
   private next = 0;
   userMovesPlayed = 0;
   lastMove?: { orig: string; dest: string };
 
   constructor(fen: string, moves: string) {
     this.game = new Chess(fen);
+    this.initialFen = fen;
     this.moves = moves.split(' ').filter(Boolean);
     this.applyOpponentMove();
   }
@@ -81,5 +83,20 @@ export class PuzzleSession {
   needsPromotion = (from: string, to: string): boolean => {
     const piece = this.game.get(from as Square);
     return piece?.type === 'p' && (to[1] === '1' || to[1] === '8');
+  };
+
+  // SAN of the user's moves in the solution, for the "show solution" option.
+  solutionSan = (): string[] => {
+    const game = new Chess(this.initialFen);
+    const out: string[] = [];
+    this.moves.forEach((uci, i) => {
+      try {
+        const move = game.move(parseUci(uci));
+        if (i % 2 === 1) out.push(move.san);
+      } catch {
+        // stop at the first move that does not replay
+      }
+    });
+    return out;
   };
 }

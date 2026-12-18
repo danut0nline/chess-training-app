@@ -41,13 +41,29 @@ const next: NextPuzzle = {
   },
 };
 
+// Black to move: the opponent plays Kh7, the user promotes with g8=Q.
+const promotionPuzzle: NextPuzzle = {
+  done: false,
+  run,
+  puzzle: {
+    id: 'p2',
+    fen: '7k/6P1/8/8/8/8/8/6K1 b - - 0 1',
+    moves: 'h8h7 g7g8q',
+    rating: 900,
+    themes: ['promotion'],
+    round: 1,
+    index: 1,
+    roundTotal: 1,
+  },
+};
+
 describe('WoodpeckerRunPage', () => {
   let vnode: VNode;
+  let patch: ReturnType<typeof init>;
 
   const redraw = (ui: VNode) => {
     vnode = patch(vnode, ui);
   };
-  let patch: ReturnType<typeof init>;
 
   const app = () =>
     ({
@@ -55,6 +71,13 @@ describe('WoodpeckerRunPage', () => {
       config: { lichessHost: 'https://lichess.org' },
       redraw,
     }) as unknown as App;
+
+  const render = async (puzzle: NextPuzzle): Promise<WoodpeckerRunPage> => {
+    vi.mocked(apiGet).mockResolvedValueOnce(puzzle);
+    const page = new WoodpeckerRunPage(app(), me, 'run1');
+    await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
+    return page;
+  };
 
   beforeEach(() => {
     document.body.innerHTML = '<div id="app"></div>';
@@ -72,11 +95,9 @@ describe('WoodpeckerRunPage', () => {
   });
 
   it('renders the board and records a solved attempt', async () => {
-    vi.mocked(apiGet).mockResolvedValueOnce(next);
     vi.mocked(apiPost).mockResolvedValueOnce({ ...run, solved: 1, total: 1 });
 
-    const page = new WoodpeckerRunPage(app(), me, 'run1');
-    await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
+    const page = await render(next);
     expect(document.querySelector('.cg-wrap piece')).toBeTruthy();
     expect(document.body.textContent).toContain('Puzzle 1 / 1');
 
@@ -90,13 +111,12 @@ describe('WoodpeckerRunPage', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('Solved in'));
   });
 
-  it('fails the attempt on a wrong move and re-renders the position', async () => {
-    vi.mocked(apiGet).mockResolvedValueOnce(next);
+  it('offers retry or solution after a wrong move and restores the position', async () => {
     vi.mocked(apiPost).mockResolvedValueOnce({ ...run, failed: 1, total: 1 });
 
-    const page = new WoodpeckerRunPage(app(), me, 'run1');
-    await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
-    const boardFen = (page.board as { getFen: () => string }).getFen();
+    const page = await render(next);
+    const boardFen = () => (page.board as { getFen: () => string }).getFen();
+    const fenBefore = boardFen();
 
     page.onMove('e1' as Key, 'e7' as Key);
 
@@ -105,7 +125,47 @@ describe('WoodpeckerRunPage', () => {
       '/runs/run1/attempts',
       expect.objectContaining({ puzzleId: 'p1', result: 'failed', failedAtMove: 1 }),
     );
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Wrong move'));
-    expect((page.board as { getFen: () => string }).getFen()).toBe(boardFen);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Retry'));
+    expect(document.body.textContent).toContain('Show solution');
+    expect(boardFen()).toBe(fenBefore);
+
+    // Retry restarts the puzzle without recording another attempt.
+    vi.mocked(apiPost).mockClear();
+    page.retry();
+    expect(document.body.textContent).toContain('Retry mode');
+    page.onMove('e1' as Key, 'e8' as Key);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Solved in practice'));
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('shows the solution on request', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...run, failed: 1, total: 1 });
+    const page = await render(next);
+    page.onMove('e1' as Key, 'e7' as Key);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Show solution'));
+
+    page.showSolution();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Solution:'));
+    expect(document.body.textContent).toContain('Re8#');
+  });
+
+  it('uses the on-board promotion picker instead of a select', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...run, solved: 1, total: 1 });
+
+    const page = await render(promotionPuzzle);
+    expect(document.querySelector('select#promotion')).toBeNull();
+
+    page.onMove('g7' as Key, 'g8' as Key);
+
+    await vi.waitFor(() => expect(document.querySelectorAll('.promotion-overlay piece')).toHaveLength(4));
+    page.choosePromotion('q');
+
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
+    expect(vi.mocked(apiPost)).toHaveBeenCalledWith(
+      '/runs/run1/attempts',
+      expect.objectContaining({ puzzleId: 'p2', result: 'solved' }),
+    );
+    await vi.waitFor(() => expect(document.querySelector('.promotion-overlay')).toBeNull());
   });
 });

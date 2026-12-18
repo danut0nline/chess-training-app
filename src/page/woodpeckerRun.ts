@@ -13,6 +13,15 @@ import { apiGet, apiPost } from '../woodpecker/api';
 import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
 import type { NextPuzzle, Report, Run, WoodpeckerSet } from '../../shared/woodpecker';
 
+type Phase = 'playing' | 'choice' | 'practice' | 'solution';
+
+const PROMOTION_PIECES: [string, string][] = [
+  ['q', 'queen'],
+  ['r', 'rook'],
+  ['b', 'bishop'],
+  ['n', 'knight'],
+];
+
 export class WoodpeckerRunPage {
   readonly app: App;
   readonly me: Me;
@@ -24,7 +33,10 @@ export class WoodpeckerRunPage {
   timerEl?: HTMLElement;
   timer?: ReturnType<typeof setInterval>;
   startedAt = 0;
-  promotion = 'q';
+  phase: Phase = 'playing';
+  pendingPromotion?: { from: string; to: string };
+  practiceSolved = false;
+  solutionSan?: string[];
   feedback?: { kind: 'success' | 'danger' | 'info'; text: string };
   attemptSent = false;
   report?: Report;
@@ -63,6 +75,10 @@ export class WoodpeckerRunPage {
     if (!puzzle) return;
     this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
     this.startedAt = Date.now();
+    this.phase = 'playing';
+    this.pendingPromotion = undefined;
+    this.practiceSolved = false;
+    this.solutionSan = undefined;
     this.feedback = undefined;
     this.attemptSent = false;
     this.startTimer();
@@ -109,32 +125,68 @@ export class WoodpeckerRunPage {
 
   onMove = (orig: Key, dest: Key) => {
     const session = this.session;
-    if (!session || this.attemptSent) return;
-    const promotion = session.needsPromotion(orig, dest) ? this.promotion : undefined;
-    const result = session.play(orig, dest, promotion);
+    if (!session || this.pendingPromotion) return;
+    if (this.phase === 'choice' || this.phase === 'solution' || this.practiceSolved) return;
+    if (this.phase === 'playing' && this.attemptSent) return;
+    if (session.needsPromotion(orig, dest)) {
+      this.pendingPromotion = { from: orig, to: dest };
+      this.board?.set({ movable: { dests: new Map() } });
+      this.redraw();
+      return;
+    }
+    this.applyMove(orig, dest);
+  };
+
+  applyMove = (from: string, to: string, promotion?: string) => {
+    const session = this.session;
+    if (!session) return;
+    const result = session.play(from, to, promotion);
     if (result === 'illegal') {
       this.syncBoard();
       return;
     }
     if (result === 'wrong') {
-      this.finishAttempt('failed');
+      this.handleWrong();
       return;
     }
     this.syncBoard();
-    if (result === 'solved') this.finishAttempt('solved');
+    if (this.phase === 'practice') {
+      this.practiceSolved = result === 'solved';
+      if (this.practiceSolved) {
+        this.feedback = { kind: 'success', text: 'Solved in practice - not counted in the stats.' };
+        this.board?.set({ movable: { color: undefined, dests: new Map() } });
+      }
+      this.redraw();
+    } else if (result === 'solved') this.finishSolved();
   };
 
-  finishAttempt = async (result: 'solved' | 'failed') => {
+  handleWrong = async () => {
+    this.syncBoard(); // undo the wrong move on the board
+    if (this.phase === 'practice') {
+      this.feedback = { kind: 'info', text: 'Not the solution move - try again (not counted).' };
+      this.redraw();
+      return;
+    }
+    this.phase = 'choice';
+    this.feedback = { kind: 'danger', text: 'Wrong move - puzzle failed for this round.' };
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.redraw();
+    await this.postAttempt('failed');
+  };
+
+  finishSolved = async () => {
+    const solvedMs = Math.min(Date.now() - this.startedAt, 60 * 60 * 1000);
+    this.feedback = { kind: 'success', text: `Solved in ${formatDuration(solvedMs)}.` };
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    await this.postAttempt('solved');
+  };
+
+  postAttempt = async (result: 'solved' | 'failed') => {
     const puzzle = this.next?.puzzle;
     if (this.attemptSent || !puzzle || !this.session) return;
     this.attemptSent = true;
     this.stopTimer();
     const durationMs = Math.min(Date.now() - this.startedAt, 60 * 60 * 1000);
-    this.feedback =
-      result === 'solved'
-        ? { kind: 'success', text: `Solved in ${formatDuration(durationMs)}.` }
-        : { kind: 'danger', text: 'Wrong move - puzzle failed for this round.' };
-    this.board?.set({ movable: { color: undefined, dests: new Map() } });
     try {
       const run = await apiPost<Run>(`/runs/${this.runId}/attempts`, {
         puzzleId: puzzle.id,
@@ -148,6 +200,38 @@ export class WoodpeckerRunPage {
     } catch (err) {
       this.feedback = { kind: 'danger', text: err instanceof Error ? err.message : String(err) };
     }
+    this.redraw();
+  };
+
+  retry = () => {
+    const puzzle = this.next?.puzzle;
+    if (!puzzle) return;
+    this.phase = 'practice';
+    this.practiceSolved = false;
+    this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
+    this.feedback = { kind: 'info', text: 'Retry mode - this will not be counted in the stats.' };
+    this.syncBoard();
+    this.redraw();
+  };
+
+  showSolution = () => {
+    this.phase = 'solution';
+    this.solutionSan = this.session?.solutionSan() ?? [];
+    this.feedback = { kind: 'info', text: 'Solution shown.' };
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.redraw();
+  };
+
+  choosePromotion = (role: string) => {
+    const pending = this.pendingPromotion;
+    this.pendingPromotion = undefined;
+    if (!pending) return;
+    this.applyMove(pending.from, pending.to, role);
+  };
+
+  cancelPromotion = () => {
+    this.pendingPromotion = undefined;
+    this.syncBoard();
     this.redraw();
   };
 
@@ -207,8 +291,7 @@ export class WoodpeckerRunPage {
     const puzzle = this.next?.puzzle;
     return h('div.row', [
       h('div.col-md-6.mb-4', [
-        h(
-          'div.woodpecker-board',
+        h('div.woodpecker-board', [
           h('div.cg-wrap', {
             hook: {
               insert: vnode => {
@@ -223,8 +306,8 @@ export class WoodpeckerRunPage {
               },
             },
           }),
-        ),
-        this.renderPromotion(),
+          this.renderPromotionOverlay(),
+        ]),
       ]),
       h('div.col-md-6', [
         h(
@@ -250,35 +333,63 @@ export class WoodpeckerRunPage {
             this.feedback
               ? h(`div.alert.alert-${this.feedback.kind}`, this.feedback.text)
               : h('p.text-body-secondary', 'Find the best move for the side to move.'),
+            this.solutionSan
+              ? h('div.mb-3', [
+                  h('strong.me-2', 'Solution:'),
+                  ...this.solutionSan.map(san => h('span.badge.text-bg-success.me-1', san)),
+                ])
+              : undefined,
+            this.renderActions(),
           ]),
         ),
-        this.feedback
-          ? h('button.btn.btn-primary.btn-lg', { on: { click: this.nextPuzzle } }, 'Next puzzle')
-          : undefined,
       ]),
     ]);
   };
 
-  renderPromotion = () =>
-    h('div.mt-2', [
-      h('label.form-label', { attrs: { for: 'promotion' } }, 'Promotion piece'),
-      h(
-        'select#promotion.form-select.form-select-sm',
-        {
-          on: {
-            change: (e: Event) => {
-              this.promotion = (e.target as HTMLSelectElement).value;
-            },
+  // Lichess-style promotion picker: the four pieces stacked over the promotion
+  // square, rendered with chessground's own piece styles on a full-board layer.
+  renderPromotionOverlay = () => {
+    const pending = this.pendingPromotion;
+    const session = this.session;
+    if (!pending || !session) return undefined;
+    const orientation = session.orientation();
+    const file = pending.to.charCodeAt(0) - 97;
+    const rank = Number(pending.to[1]) - 1;
+    const x = orientation === 'white' ? file : 7 - file;
+    const y = orientation === 'white' ? 7 - rank : rank;
+    const color = session.game.turn() === 'w' ? 'white' : 'black';
+    const step = (color === 'white') === (orientation === 'white') ? 1 : -1;
+    return h(
+      'div.cg-wrap.promotion-overlay',
+      {
+        attrs: { style: 'position: absolute; inset: 0; z-index: 12;' },
+        on: {
+          click: (e: Event) => {
+            if (e.target === e.currentTarget) this.cancelPromotion();
           },
         },
-        [
-          ['q', 'Queen'],
-          ['r', 'Rook'],
-          ['b', 'Bishop'],
-          ['n', 'Knight'],
-        ].map(([value, label]) => h('option', { attrs: { value, selected: value === 'q' } }, label)),
+      },
+      PROMOTION_PIECES.map(([role, name], i) =>
+        h(`piece.${name}.${color}`, {
+          attrs: {
+            style: `transform: translate(${x * 100}%, ${(y + step * i) * 100}%); pointer-events: auto; cursor: pointer;`,
+          },
+          on: { click: () => this.choosePromotion(role) },
+        }),
       ),
-    ]);
+    );
+  };
+
+  renderActions = () => {
+    if (this.phase === 'choice')
+      return h('div.d-flex.gap-2', [
+        h('button.btn.btn-warning', { on: { click: this.retry } }, 'Retry'),
+        h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution'),
+      ]);
+    if (this.phase === 'solution' || this.practiceSolved)
+      return h('button.btn.btn-primary.btn-lg', { on: { click: this.nextPuzzle } }, 'Next puzzle');
+    return undefined;
+  };
 
   renderReport = () => {
     const report = this.report;
