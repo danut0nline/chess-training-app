@@ -169,13 +169,35 @@ describe('WoodpeckerRunPage', () => {
     expect(document.body.textContent).not.toContain('Retry');
   });
 
-  it('shows the solution on request', async () => {
+  it('shows the solution on request after a failure', async () => {
     vi.mocked(apiPost).mockResolvedValueOnce({ ...run, failed: 1, total: 1 });
     const page = await render(next);
     page.onMove('e1' as Key, 'e7' as Key);
     await vi.waitFor(() => expect(document.body.textContent).toContain('Show solution'));
 
-    page.showSolution();
+    const showButton = [...document.querySelectorAll('button')].find(
+      button => button.textContent === 'Show solution',
+    );
+    expect(showButton).toBeTruthy();
+    showButton!.click();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Solution:'));
+    expect(document.body.textContent).toContain('Re8#');
+  });
+
+  it('shows the solution on request after retrying a failed puzzle', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...run, failed: 1, total: 1 });
+    const page = await render(next);
+    page.onMove('e1' as Key, 'e7' as Key);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Retry'));
+    page.retry();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Retry mode'));
+
+    const showButton = [...document.querySelectorAll('button')].find(
+      button => button.textContent === 'Show solution',
+    );
+    expect(showButton).toBeTruthy();
+    showButton!.click();
 
     await vi.waitFor(() => expect(document.body.textContent).toContain('Solution:'));
     expect(document.body.textContent).toContain('Re8#');

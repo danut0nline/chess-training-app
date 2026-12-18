@@ -478,6 +478,8 @@ export class WoodpeckerRunPage {
         h('button.btn.btn-outline-secondary', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
         h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution'),
       ]);
+    if (this.phase === 'practice' && !this.practiceSolved)
+      return h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution');
     if (this.phase === 'solution' || this.practiceSolved)
       return h('button.btn.btn-primary.btn-lg', { on: { click: this.nextPuzzle } }, 'Next puzzle');
     return undefined;
