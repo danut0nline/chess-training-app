@@ -113,6 +113,7 @@ describe('WoodpeckerRunPage', () => {
         setTimeout(() => cb(performance.now()), 0) as unknown as number;
     vi.mocked(apiGet).mockReset();
     vi.mocked(apiPost).mockReset();
+    localStorage.clear();
   });
 
   afterEach(() => {
@@ -292,6 +293,45 @@ describe('WoodpeckerRunPage', () => {
     const params = vi.mocked(apiPost).mock.calls[0]?.[1] as { durationMs?: number } | undefined;
     expect(params?.durationMs).toBeGreaterThanOrEqual(1900);
     expect(params?.durationMs).toBeLessThan(4000);
+  });
+
+  it('resizes the board with the slider and drag handle and persists the size', async () => {
+    const page = await render(next);
+    const board = () => document.querySelector<HTMLElement>('.woodpecker-board')!;
+    expect(page.boardSize).toBe(480);
+    expect(board().style.width).toBe('480px');
+
+    const slider = document.querySelector<HTMLInputElement>('#board-size')!;
+    expect(slider.value).toBe('480');
+    slider.value = '360';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(page.boardSize).toBe(360);
+    expect(board().style.width).toBe('360px');
+    expect(document.body.textContent).toContain('360px');
+    expect(localStorage.getItem('woodpecker.boardSize')).toBe('360');
+
+    const handle = document.querySelector<HTMLButtonElement>('.board-resize-handle')!;
+    handle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 100 }));
+    document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 140 }));
+    expect(page.boardSize).toBe(400);
+    expect(board().style.width).toBe('400px');
+    expect(localStorage.getItem('woodpecker.boardSize')).toBe('360');
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    expect(localStorage.getItem('woodpecker.boardSize')).toBe('400');
+    expect(board().style.width).toBe('400px');
+
+    document
+      .querySelector<HTMLButtonElement>('.board-resize-handle')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    expect(page.boardSize).toBe(380);
+  });
+
+  it('restores the saved board size on a new run page', async () => {
+    localStorage.setItem('woodpecker.boardSize', '340');
+    const page = await render(next);
+    expect(page.boardSize).toBe(340);
+    expect(document.querySelector<HTMLElement>('.woodpecker-board')!.style.width).toBe('340px');
+    expect(document.querySelector<HTMLInputElement>('#board-size')!.value).toBe('340');
   });
 
   it('hides the puzzle rating and themes by default and toggles them', async () => {

@@ -23,6 +23,36 @@ const PROMOTION_PIECES: [string, string][] = [
   ['n', 'knight'],
 ];
 
+const BOARD_SIZE_STORAGE_KEY = 'woodpecker.boardSize';
+const DEFAULT_BOARD_SIZE = 480;
+const MIN_BOARD_SIZE = 240;
+const MAX_BOARD_SIZE = 720;
+const BOARD_SIZE_STEP = 20;
+
+const clampBoardSize = (size: number): number =>
+  Math.max(MIN_BOARD_SIZE, Math.min(MAX_BOARD_SIZE, Math.round(size)));
+
+const loadBoardSize = (): number => {
+  try {
+    const raw = localStorage.getItem(BOARD_SIZE_STORAGE_KEY);
+    if (raw !== null) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed > 0) return clampBoardSize(parsed);
+    }
+  } catch {
+    // Storage may be unavailable (private mode); fall back to the default.
+  }
+  return DEFAULT_BOARD_SIZE;
+};
+
+const saveBoardSize = (size: number): void => {
+  try {
+    localStorage.setItem(BOARD_SIZE_STORAGE_KEY, String(size));
+  } catch {
+    // Ignore storage errors; resizing still works for this page.
+  }
+};
+
 export class WoodpeckerRunPage {
   readonly app: App;
   readonly me: Me;
@@ -31,6 +61,9 @@ export class WoodpeckerRunPage {
   session?: PuzzleSession;
   board?: Api;
   boardEl?: HTMLElement;
+  boardWrapEl?: HTMLElement;
+  boardSize = loadBoardSize();
+  resizing?: { onMove: (event: Event) => void; onEnd: () => void };
   timerEl?: HTMLElement;
   timer?: ReturnType<typeof setInterval>;
   startedAt = 0;
@@ -60,6 +93,75 @@ export class WoodpeckerRunPage {
   }
 
   redraw = () => this.app.redraw(this.render());
+
+  applyBoardSize = () => {
+    if (this.boardWrapEl) this.boardWrapEl.style.width = `${this.boardSize}px`;
+  };
+
+  setBoardSize = (size: number) => {
+    const next = clampBoardSize(size);
+    if (next === this.boardSize) return;
+    this.boardSize = next;
+    saveBoardSize(next);
+    this.applyBoardSize();
+    this.redraw();
+  };
+
+  resizePoint = (event: Event): { clientX: number } | undefined => {
+    if (typeof TouchEvent !== 'undefined' && event instanceof TouchEvent) {
+      const touch = event.touches[0] ?? event.changedTouches[0];
+      return touch ? { clientX: touch.clientX } : undefined;
+    }
+    return event instanceof MouseEvent ? { clientX: event.clientX } : undefined;
+  };
+
+  startBoardResize = (event: Event) => {
+    if (this.resizing) return;
+    const point = this.resizePoint(event);
+    if (!point) return;
+    event.preventDefault();
+    const startX = point.clientX;
+    const startSize = this.boardSize;
+    const onMove = (ev: Event) => {
+      const current = this.resizePoint(ev);
+      if (!current) return;
+      if (ev.cancelable) ev.preventDefault();
+      this.boardSize = clampBoardSize(startSize + current.clientX - startX);
+      this.applyBoardSize();
+    };
+    const onEnd = () => {
+      this.stopBoardResize();
+      this.redraw();
+    };
+    this.resizing = { onMove, onEnd };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onEnd);
+    document.addEventListener('touchmove', onMove, { passive: false });
+    document.addEventListener('touchend', onEnd);
+    document.addEventListener('touchcancel', onEnd);
+  };
+
+  stopBoardResize = () => {
+    const resizing = this.resizing;
+    if (!resizing) return;
+    this.resizing = undefined;
+    document.removeEventListener('mousemove', resizing.onMove);
+    document.removeEventListener('mouseup', resizing.onEnd);
+    document.removeEventListener('touchmove', resizing.onMove);
+    document.removeEventListener('touchend', resizing.onEnd);
+    document.removeEventListener('touchcancel', resizing.onEnd);
+    saveBoardSize(this.boardSize);
+  };
+
+  resizeBoardKey = (event: Event) => {
+    const key = (event as KeyboardEvent).key;
+    let delta = 0;
+    if (key === 'ArrowLeft' || key === 'ArrowDown') delta = -BOARD_SIZE_STEP;
+    else if (key === 'ArrowRight' || key === 'ArrowUp') delta = BOARD_SIZE_STEP;
+    else return;
+    event.preventDefault();
+    this.setBoardSize(this.boardSize + delta);
+  };
 
   togglePuzzleRatingThemes = () => {
     this.showPuzzleRatingThemes = !this.showPuzzleRatingThemes;
@@ -429,39 +531,67 @@ export class WoodpeckerRunPage {
 
   renderPuzzle = () => {
     const puzzle = this.next?.puzzle;
-    return h('div.row', [
-      h('div.col-md-6.mb-4', [
-        h('div.woodpecker-board', [
-          h('div.cg-wrap', {
+    return h('div.d-flex.flex-wrap.gap-4.align-items-start', [
+      h('div', { attrs: { style: 'max-width: 100%;' } }, [
+        h(
+          'div.woodpecker-board',
+          {
+            attrs: { style: `width: ${this.boardSize}px; max-width: 100%;` },
             hook: {
               insert: vnode => {
-                this.boardEl = vnode.elm as HTMLElement;
-                if (this.session) this.board = Chessground(this.boardEl, this.boardConfig());
+                this.boardWrapEl = vnode.elm as HTMLElement;
               },
               destroy: () => {
-                this.stopTimer();
-                this.board?.destroy();
-                this.board = undefined;
-                this.boardEl = undefined;
+                this.stopBoardResize();
+                this.boardWrapEl = undefined;
               },
             },
-          }),
-          this.renderPromotionOverlay(),
-          this.paused
-            ? h(
-                'div.d-flex.align-items-center.justify-content-center',
-                {
-                  attrs: {
-                    style:
-                      'position: absolute; inset: 0; z-index: 11; background: rgba(0, 0, 0, 0.45); border-radius: var(--bs-border-radius);',
-                  },
+          },
+          [
+            h('div.cg-wrap', {
+              hook: {
+                insert: vnode => {
+                  this.boardEl = vnode.elm as HTMLElement;
+                  if (this.session) this.board = Chessground(this.boardEl, this.boardConfig());
                 },
-                h('span.text-white.fs-4.fw-semibold', 'Paused'),
-              )
-            : undefined,
-        ]),
+                destroy: () => {
+                  this.stopTimer();
+                  this.board?.destroy();
+                  this.board = undefined;
+                  this.boardEl = undefined;
+                },
+              },
+            }),
+            this.renderPromotionOverlay(),
+            this.paused
+              ? h(
+                  'div.d-flex.align-items-center.justify-content-center',
+                  {
+                    attrs: {
+                      style:
+                        'position: absolute; inset: 0; z-index: 11; background: rgba(0, 0, 0, 0.45); border-radius: var(--bs-border-radius);',
+                    },
+                  },
+                  h('span.text-white.fs-4.fw-semibold', 'Paused'),
+                )
+              : undefined,
+            h('button.board-resize-handle', {
+              attrs: {
+                type: 'button',
+                title: 'Drag to resize board',
+                'aria-label': 'Resize board',
+              },
+              on: {
+                mousedown: this.startBoardResize,
+                touchstart: this.startBoardResize,
+                keydown: this.resizeBoardKey,
+              },
+            }),
+          ],
+        ),
+        this.renderBoardResize(),
       ]),
-      h('div.col-md-6', [
+      h('div', { attrs: { style: 'flex: 1 1 280px; min-width: 280px; max-width: 100%;' } }, [
         h(
           'div.card.mb-3',
           h('div.card-body', [
@@ -517,6 +647,26 @@ export class WoodpeckerRunPage {
       ]),
     ]);
   };
+
+  renderBoardResize = () =>
+    h('div.d-flex.align-items-center.gap-2.mb-4', [
+      h('label.form-label.small.mb-0.text-nowrap', { attrs: { for: 'board-size' } }, 'Board size'),
+      h('input#board-size.form-range', {
+        attrs: {
+          type: 'range',
+          min: String(MIN_BOARD_SIZE),
+          max: String(MAX_BOARD_SIZE),
+          step: String(BOARD_SIZE_STEP),
+          value: String(this.boardSize),
+          style: 'max-width: 280px;',
+          'aria-label': 'Board size',
+        },
+        on: {
+          input: (e: Event) => this.setBoardSize(Number((e.target as HTMLInputElement).value)),
+        },
+      }),
+      h('span.text-body-secondary.small.text-nowrap', `${this.boardSize}px`),
+    ]);
 
   // Lichess-style promotion picker: the four pieces stacked over the promotion
   // square, rendered with chessground's own piece styles on a full-board layer.
