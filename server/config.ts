@@ -16,7 +16,7 @@ export interface Config {
 const DEV_ENCRYPTION_KEY = 'ZGV2LW9ubHktbm90LWEtcmVhbC1zZWNyZXQta2V5ISE=';
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const appUrl = env.APP_URL ?? 'http://localhost:5173';
+  const appUrl = env.APP_URL ?? `http://localhost:${env.PORT ?? '8080'}`;
   const https = appUrl.startsWith('https://');
   return {
     lichessHost: env.LICHESS_HOST ?? 'https://lichess.org',

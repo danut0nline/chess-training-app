@@ -5,6 +5,7 @@
   "license": "GPL-3.0-or-later",
   "dependencies": {
     "@hono/vercel": "^1.0.1",
+    "@hono/node-server": "^2.1.13",
     "@libsql/client": "^0.18.0",
     "@lichess-org/chessground": "^10.5.0",
     "bootstrap": "~5.3.8",
@@ -14,7 +15,6 @@
     "snabbdom": "~3.6.3"
   },
   "devDependencies": {
-    "@hono/node-server": "^2.1.13",
     "@types/node": "^26.6.12",
     "@types/page": "^1.11.9",
     "jsdom": "^27.0.0",
@@ -28,12 +28,11 @@
   "scripts": {
     "build": "tsc && vite build",
     "check-format": "prettier --check .",
-    "dev": "vite",
-    "dev:server": "node --env-file-if-exists=.env server/index.ts",
+    "dev": "node --env-file-if-exists=.env server/index.ts --dev",
     "format": "prettier --write .",
     "import-puzzles": "node --env-file-if-exists=.env scripts/import-puzzles.ts",
     "migrate": "node --env-file-if-exists=.env scripts/migrate.ts",
-    "preview": "vite preview",
+    "start": "node --env-file-if-exists=.env server/index.ts",
     "test:watch": "vitest",
     "test": "vitest run",
     "tsc": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json"

@@ -33,7 +33,7 @@ const setup = async () => {
   });
 
   const config = loadConfig({
-    APP_URL: 'http://localhost:5173',
+    APP_URL: 'http://localhost:8080',
     TOKEN_ENCRYPTION_KEY: KEY,
     COOKIE_SECURE: 'false',
   });

@@ -1,6 +1,6 @@
 # Lichess API UI
 
-A Woodpecker-style puzzle trainer built on the [Lichess puzzle database](https://database.lichess.org/#puzzles), with a Hono API and SQLite storage.
+A Woodpecker-style puzzle trainer built on the [Lichess puzzle database](https://database.lichess.org/#puzzles), with a Hono server and SQLite storage.
 
 Create sets by theme and rating, solve them in repeated cycles, and get a per-theme evaluation of your weak areas after each run.
 
@@ -14,18 +14,17 @@ cp .env.example .env   # set TOKEN_ENCRYPTION_KEY and OAUTH_REDIRECT_URL
 pnpm migrate          # create the SQLite schema
 ```
 
-Then run the UI and the API in two terminals:
+Run the frontend and API together on one server:
 
 ```bash
-pnpm dev        # Vite UI on http://localhost:5173 (proxies /api to :8080)
-pnpm dev:server # Hono API on http://localhost:8080
+pnpm dev # Hono + Vite on http://localhost:8080
 ```
 
-### Build for production + preview
+### Build and run the production server
 
 ```bash
 pnpm build
-pnpm preview
+pnpm start
 ```
 
 ## Woodpecker puzzle training
@@ -60,7 +59,7 @@ OAuth runs entirely on the server: the browser only receives an HttpOnly session
 
 ## Deployment
 
-The UI builds to `dist/` and the API runs as a Vercel function (`api/index.ts`) with `vercel.json` rewrites. Use Turso as the database on Vercel (serverless filesystems are ephemeral):
+The UI builds to `dist/` and the API runs as a Vercel function (`api/index.ts`) with `vercel.json` rewrites. The Vercel rewrite also serves the SPA for client-side routes. For a single Node server, `pnpm start` serves both the built UI and API. Use Turso as the database on Vercel (serverless filesystems are ephemeral):
 
 ```bash
 turso db create lichess-api-ui
