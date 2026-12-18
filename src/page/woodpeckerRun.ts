@@ -7,11 +7,13 @@ import type { Dests, Key } from '@lichess-org/chessground/types';
 import { App } from '../app';
 import { apiUrl, type Me } from '../auth';
 import layout from '../view/layout';
+import { breadcrumbs } from '../view/breadcrumbs';
 import { href } from '../view/util';
 import { PuzzleSession } from '../puzzle/session';
 import { apiGet, apiPost } from '../woodpecker/api';
 import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
 import type { LichessSubmissionSummary } from '../../shared/lichess';
+import { COMPLETE_CALCULATION_MOVE_MS } from '../../shared/woodpecker';
 import type { NextPuzzle, Report, Run, WoodpeckerSet } from '../../shared/woodpecker';
 
 type Phase = 'playing' | 'choice' | 'practice' | 'solution';
@@ -71,6 +73,8 @@ export class WoodpeckerRunPage {
   pausedAt = 0;
   pausedMs = 0;
   timerWasRunning = false;
+  moveDeadlineAt?: number;
+  pausedMoveRemainingMs?: number;
   phase: Phase = 'playing';
   pendingPromotion?: { from: string; to: string };
   practiceSolved = false;
@@ -207,6 +211,69 @@ export class WoodpeckerRunPage {
     return Math.min(Math.max(0, end - this.startedAt - this.pausedMs), 60 * 60 * 1000);
   };
 
+  isCompleteCalculation = (): boolean => this.next?.run.mode === 'completeCalculation';
+
+  timerDisplayText = (): string => {
+    if (this.isCompleteCalculation()) {
+      if (this.pausedMoveRemainingMs !== undefined)
+        return `${(this.pausedMoveRemainingMs / 1000).toFixed(1)}s`;
+      if (this.moveDeadlineAt !== undefined) {
+        const remaining = Math.max(0, this.moveDeadlineAt - Date.now());
+        return `${(remaining / 1000).toFixed(1)}s`;
+      }
+      if (this.session && this.session.userMovesPlayed === 0 && !this.attemptSent) return '∞';
+    }
+    return formatDuration(this.elapsedMs());
+  };
+
+  updateTimerText = () => {
+    if (this.timerEl) this.timerEl.textContent = this.timerDisplayText();
+  };
+
+  promptText = (): string => {
+    if (this.isCompleteCalculation() && this.phase === 'playing') {
+      if (this.session && this.session.userMovesPlayed > 0)
+        return 'Complete calculation: 3 seconds per move.';
+      return 'Complete calculation: unlimited time before your first move.';
+    }
+    return 'Find the best move for the side to move.';
+  };
+
+  startMoveCountdown = () => {
+    this.moveDeadlineAt = Date.now() + COMPLETE_CALCULATION_MOVE_MS;
+    this.pausedMoveRemainingMs = undefined;
+    this.updateTimerText();
+  };
+
+  checkMoveTimeout = (): boolean => {
+    if (
+      !this.isCompleteCalculation() ||
+      this.phase !== 'playing' ||
+      this.attemptSent ||
+      this.paused ||
+      this.moveDeadlineAt === undefined
+    )
+      return false;
+    if (Date.now() < this.moveDeadlineAt) return false;
+    void this.handleTimeout();
+    return true;
+  };
+
+  handleTimeout = async () => {
+    if (this.phase !== 'playing' || this.attemptSent || this.pendingAttempt) return;
+    this.moveDeadlineAt = undefined;
+    this.pausedMoveRemainingMs = undefined;
+    this.pendingPromotion = undefined;
+    this.phase = 'choice';
+    this.feedback = { kind: 'danger', text: 'Time expired - puzzle failed for this round.' };
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.updateTimerText();
+    this.redraw();
+    const pending = this.postAttempt('failed');
+    this.pendingAttempt = pending;
+    await pending;
+  };
+
   canPause = (): boolean =>
     !this.attemptSent && (this.phase === 'playing' || (this.phase === 'practice' && !this.practiceSolved));
 
@@ -216,8 +283,12 @@ export class WoodpeckerRunPage {
     this.pausedAt = Date.now();
     this.timerWasRunning = Boolean(this.timer);
     this.stopTimer();
+    if (this.moveDeadlineAt !== undefined) {
+      this.pausedMoveRemainingMs = Math.max(0, this.moveDeadlineAt - this.pausedAt);
+      this.moveDeadlineAt = undefined;
+    }
     this.pendingPromotion = undefined;
-    if (this.timerEl) this.timerEl.textContent = formatDuration(this.elapsedMs());
+    this.updateTimerText();
     this.board?.set({ movable: { color: undefined, dests: new Map() } });
     this.redraw();
   };
@@ -228,9 +299,15 @@ export class WoodpeckerRunPage {
     this.pausedMs += Math.max(0, now - this.pausedAt);
     this.paused = false;
     this.pausedAt = 0;
+    if (this.pausedMoveRemainingMs !== undefined) {
+      this.moveDeadlineAt = now + this.pausedMoveRemainingMs;
+      this.pausedMoveRemainingMs = undefined;
+    }
     this.syncBoard();
     if (this.timerWasRunning) this.startTimer();
     this.timerWasRunning = false;
+    this.updateTimerText();
+    this.checkMoveTimeout();
     this.redraw();
   };
 
@@ -267,6 +344,8 @@ export class WoodpeckerRunPage {
     this.pausedAt = 0;
     this.pausedMs = 0;
     this.timerWasRunning = false;
+    this.moveDeadlineAt = undefined;
+    this.pausedMoveRemainingMs = undefined;
     this.phase = 'playing';
     this.pendingPromotion = undefined;
     this.practiceSolved = false;
@@ -280,10 +359,11 @@ export class WoodpeckerRunPage {
 
   startTimer = () => {
     this.stopTimer();
+    this.updateTimerText();
     this.timer = setInterval(() => {
-      if (this.timerEl && !this.attemptSent && !this.paused)
-        this.timerEl.textContent = formatDuration(this.elapsedMs());
-    }, 250);
+      if (!this.timerEl || this.attemptSent || this.paused) return;
+      if (!this.checkMoveTimeout()) this.updateTimerText();
+    }, 100);
   };
 
   stopTimer = () => {
@@ -321,6 +401,7 @@ export class WoodpeckerRunPage {
     if (!session || this.pendingPromotion || this.paused) return;
     if (this.phase === 'choice' || this.phase === 'solution' || this.practiceSolved) return;
     if (this.phase === 'playing' && this.attemptSent) return;
+    if (this.checkMoveTimeout()) return;
     if (session.needsPromotion(orig, dest)) {
       this.pendingPromotion = { from: orig, to: dest };
       this.board?.set({ movable: { dests: new Map() } });
@@ -351,6 +432,7 @@ export class WoodpeckerRunPage {
       }
       this.redraw();
     } else if (result === 'solved') this.finishSolved();
+    else if (this.phase === 'playing' && this.isCompleteCalculation()) this.startMoveCountdown();
   };
 
   handleWrong = async () => {
@@ -360,6 +442,8 @@ export class WoodpeckerRunPage {
       this.redraw();
       return;
     }
+    this.moveDeadlineAt = undefined;
+    this.pausedMoveRemainingMs = undefined;
     this.phase = 'choice';
     this.feedback = { kind: 'danger', text: 'Wrong move - puzzle failed for this round.' };
     this.board?.set({ movable: { color: undefined, dests: new Map() } });
@@ -371,8 +455,12 @@ export class WoodpeckerRunPage {
 
   finishSolved = async () => {
     const solvedMs = this.elapsedMs();
+    this.moveDeadlineAt = undefined;
+    this.pausedMoveRemainingMs = undefined;
     this.feedback = { kind: 'success', text: `Solved in ${formatDuration(solvedMs)}.` };
     this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.stopTimer();
+    this.updateTimerText();
     const pending = this.postAttempt('solved');
     this.pendingAttempt = pending;
     const recorded = await pending;
@@ -385,6 +473,7 @@ export class WoodpeckerRunPage {
     if (this.attemptSent || !puzzle || !this.session) return false;
     this.attemptSent = true;
     this.stopTimer();
+    this.updateTimerText();
     const durationMs = this.elapsedMs();
     let recorded = false;
     try {
@@ -411,9 +500,12 @@ export class WoodpeckerRunPage {
     if (!puzzle || this.paused) return;
     this.phase = 'practice';
     this.practiceSolved = false;
+    this.moveDeadlineAt = undefined;
+    this.pausedMoveRemainingMs = undefined;
     this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
     this.feedback = { kind: 'info', text: 'Retry mode - this will not be counted in the stats.' };
     this.syncBoard();
+    this.updateTimerText();
     this.redraw();
   };
 
@@ -426,9 +518,10 @@ export class WoodpeckerRunPage {
   };
 
   choosePromotion = (role: string) => {
+    if (this.paused || this.checkMoveTimeout()) return;
     const pending = this.pendingPromotion;
     this.pendingPromotion = undefined;
-    if (!pending || this.paused) return;
+    if (!pending) return;
     this.applyMove(pending.from, pending.to, role);
     // Clear the promotion picker immediately, regardless of the move result.
     this.redraw();
@@ -458,6 +551,7 @@ export class WoodpeckerRunPage {
         ratingMax: data.set.ratingMax,
         puzzleCount: data.set.puzzleCount,
         repetitions: data.set.repetitions,
+        mode: data.set.mode,
       });
       page(`/endpoint/woodpecker/sets/${set.id}`);
     } catch (err) {
@@ -470,6 +564,11 @@ export class WoodpeckerRunPage {
     layout(
       this.app,
       h('div', [
+        breadcrumbs([
+          { label: 'Home', path: '/' },
+          { label: 'Woodpecker training', path: '/endpoint/woodpecker' },
+          { label: 'Run' },
+        ]),
         this.renderHeader(),
         this.error ? h('div.alert.alert-danger', this.error) : undefined,
         this.next?.done ? this.renderReport() : this.renderPuzzle(),
@@ -478,12 +577,17 @@ export class WoodpeckerRunPage {
 
   renderHeader = () => {
     const run = this.next?.run;
-    if (!run) return h('h1.mt-5', 'Woodpecker run');
+    if (!run) return h('h1.mt-3', 'Woodpecker run');
     const total = run.setSize * run.rounds;
     const done = run.solved + run.failed;
     const pct = total ? Math.round((done / total) * 100) : 0;
     return h('div', [
-      h('h1.mt-5', 'Woodpecker run'),
+      h('h1.mt-3', [
+        'Woodpecker run',
+        run.mode === 'completeCalculation'
+          ? h('span.badge.text-bg-info.align-middle.fs-6.ms-2', 'Complete calculation')
+          : undefined,
+      ]),
       h(
         'p.lead',
         `Round ${run.round} of ${run.rounds} · ${done} of ${total} puzzles · ${formatPercent(run.total ? run.solved / run.total : 0)} accuracy`,
@@ -624,6 +728,7 @@ export class WoodpeckerRunPage {
               hook: {
                 insert: vnode => {
                   this.timerEl = vnode.elm as HTMLElement;
+                  this.updateTimerText();
                 },
                 destroy: () => {
                   this.timerEl = undefined;
@@ -634,7 +739,7 @@ export class WoodpeckerRunPage {
               ? h('div.alert.alert-info', 'Paused - click Resume to continue.')
               : this.feedback
                 ? h(`div.alert.alert-${this.feedback.kind}`, this.feedback.text)
-                : h('p.text-body-secondary', 'Find the best move for the side to move.'),
+                : h('p.text-body-secondary', this.promptText()),
             this.solutionSan
               ? h('div.mb-3', [
                   h('strong.me-2', 'Solution:'),

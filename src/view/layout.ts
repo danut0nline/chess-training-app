@@ -11,7 +11,7 @@ export default function (app: App, body: MaybeVNodes): VNode {
 
 const renderNavBar = (app: App) =>
   h('header.navbar.navbar-expand-md.bg-body-tertiary', [
-    h('div.container', [
+    h('div.container.flex-wrap', [
       h(
         'a.navbar-brand',
         {
@@ -24,56 +24,20 @@ const renderNavBar = (app: App) =>
           'Puzzles with Woodpecker sets',
         ],
       ),
-      h(
-        'button.navbar-toggler',
-        {
-          attrs: {
-            type: 'button',
-            'data-bs-toggle': 'collapse',
-            'data-bs-target': '#navbarSupportedContent',
-            'aria-controls': 'navbarSupportedContent',
-            'aria-expanded': false,
-            'aria-label': 'Toggle navigation',
-          },
-        },
-        h('span.navbar-toggler-icon'),
-      ),
-      h('div#navbarSupportedContent.collapse.navbar-collapse', [
-        h('ul.navbar-nav.me-auto.mb-lg-0"', []),
+      h('div.ms-auto.d-flex.flex-wrap.align-items-center.gap-2', [
         endpointNav(),
-        h('ul.navbar-nav', [app.auth.me ? userNav(app.auth.me) : anonNav()]),
+        h('ul.navbar-nav.flex-row.align-items-center', [app.auth.me ? userNav(app.auth.me) : anonNav()]),
       ]),
     ]),
   ]);
 
 const endpointNav = () =>
-  h('ul.navbar-nav.me-3', [
-    h('li.nav-item.dropdown', [
-      h(
-        'a#navbarDropdown.nav-link.dropdown-toggle',
-        {
-          attrs: {
-            href: '#',
-            role: 'button',
-            'data-bs-toggle': 'dropdown',
-            'aria-expanded': false,
-          },
-        },
-        'Endpoints',
-      ),
-      h(
-        'ul.dropdown-menu',
-        {
-          attrs: {
-            'aria-labelledby': 'navbarDropdown',
-          },
-        },
-        endpoints.map(e =>
-          h('li', h('a.dropdown-item', { attrs: { ...href(e.path), title: e.desc } }, e.name)),
-        ),
-      ),
-    ]),
-  ]);
+  h(
+    'ul.navbar-nav.flex-row.flex-wrap.align-items-center',
+    endpoints.map(e =>
+      h('li.nav-item', h('a.nav-link', { attrs: { ...href(e.path), title: e.desc } }, e.name)),
+    ),
+  );
 
 const userNav = (me: Me) =>
   h('li.nav-item.dropdown', [
@@ -90,7 +54,7 @@ const userNav = (me: Me) =>
       me.username,
     ),
     h(
-      'ul.dropdown-menu',
+      'ul.dropdown-menu.dropdown-menu-end',
       {
         attrs: {
           'aria-labelledby': 'navbarDropdown',

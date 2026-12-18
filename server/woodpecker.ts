@@ -16,6 +16,7 @@ import type {
   NextPuzzle,
   Report,
   Run,
+  WoodpeckerMode,
   WoodpeckerSet,
 } from '../shared/woodpecker.ts';
 
@@ -38,6 +39,7 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     ratingMax: Number(row.rating_max),
     puzzleCount: Number(row.puzzle_count),
     repetitions: Number(row.repetitions),
+    mode: parseSetMode(row.mode),
     createdAt: Number(row.created_at),
   });
 
@@ -201,6 +203,7 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     return {
       id: String(run.id),
       setId: String(set.id),
+      mode: parseSetMode(set.mode),
       status: String(run.status) === 'finished' ? 'finished' : 'active',
       startedAt: Number(run.started_at),
       finishedAt: run.finished_at ? Number(run.finished_at) : undefined,
@@ -277,8 +280,8 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     await db.batch(
       [
         {
-          sql: `INSERT INTO sets (id, user_id, name, themes, rating_min, rating_max, puzzle_count, repetitions, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          sql: `INSERT INTO sets (id, user_id, name, themes, rating_min, rating_max, puzzle_count, repetitions, mode, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           args: [
             id,
             c.get('user').id,
@@ -288,6 +291,7 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
             parsed.ratingMax,
             ids.length,
             parsed.repetitions,
+            parsed.mode,
             now,
           ],
         },
@@ -526,6 +530,9 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
   return app;
 }
 
+const parseSetMode = (value: unknown): WoodpeckerMode =>
+  value === 'completeCalculation' ? 'completeCalculation' : 'normal';
+
 const validateCreateSet = (body: unknown): CreateSetInput | { error: string } => {
   if (typeof body !== 'object' || body === null) return { error: 'Expected an object' };
   const b = body as Record<string, unknown>;
@@ -544,7 +551,21 @@ const validateCreateSet = (body: unknown): CreateSetInput | { error: string } =>
   const repetitions = b.repetitions === undefined ? 4 : toInt(b.repetitions, 0);
   if (repetitions === undefined || repetitions < 1 || repetitions > MAX_REPETITIONS)
     return { error: `Repetitions must be 1-${MAX_REPETITIONS}` };
-  return { name, themes: [...new Set(themes)], ratingMin, ratingMax, puzzleCount, repetitions };
+  let mode: WoodpeckerMode = 'normal';
+  if (b.mode !== undefined) {
+    if (b.mode !== 'normal' && b.mode !== 'completeCalculation')
+      return { error: 'Mode must be normal or completeCalculation' };
+    mode = b.mode;
+  }
+  return {
+    name,
+    themes: [...new Set(themes)],
+    ratingMin,
+    ratingMax,
+    puzzleCount,
+    repetitions,
+    mode,
+  };
 };
 
 const validateAttempt = (body: unknown, rounds: number): AttemptInput | { error: string } => {

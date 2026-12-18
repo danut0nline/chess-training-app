@@ -3,6 +3,7 @@ import page from 'page';
 import { App } from '../app';
 import type { Me } from '../auth';
 import layout from '../view/layout';
+import { breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
 import { apiDelete, apiGet, apiPost } from '../woodpecker/api';
 import { formatPercent, themeLabel } from '../woodpecker/util';
@@ -66,7 +67,12 @@ export class WoodpeckerSetPage {
     layout(
       this.app,
       h('div', [
-        h('h1.mt-5', this.set?.name ?? 'Set'),
+        breadcrumbs([
+          { label: 'Home', path: '/' },
+          { label: 'Woodpecker training', path: '/endpoint/woodpecker' },
+          { label: this.set?.name ?? 'Set' },
+        ]),
+        h('h1.mt-3', this.set?.name ?? 'Set'),
         this.error ? h('div.alert.alert-danger', this.error) : undefined,
         this.set ? this.renderSet() : h('div.m-5', h('div.spinner-border', { attrs: { role: 'status' } })),
       ]),
@@ -83,7 +89,12 @@ export class WoodpeckerSetPage {
               : [h('span.badge.text-bg-secondary.me-1', 'All themes')]),
             h('span.text-body-secondary', `rating ${set.ratingMin}-${set.ratingMax}`),
           ]),
-          h('p.mb-3', `${set.puzzleCount} puzzles, repeated ${set.repetitions} times per run.`),
+          h('p.mb-3', [
+            `${set.puzzleCount} puzzles, repeated ${set.repetitions} times per run.`,
+            set.mode === 'completeCalculation'
+              ? ' Complete calculation mode: unlimited time before the first move, then 3 seconds per move.'
+              : ' Normal mode.',
+          ]),
           h('div.d-flex.gap-2', [
             h(
               'button.btn.btn-primary.btn-lg',

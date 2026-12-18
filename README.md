@@ -30,7 +30,7 @@ pnpm start
 ## Woodpecker puzzle training
 
 1. Import the puzzle library (one-time, see below).
-2. Create a set: pick themes, a rating range, the number of puzzles and repetitions.
+2. Create a set: pick themes, a rating range, the number of puzzles, repetitions and a mode. **Normal** mode has no per-move limit; **Complete calculation** gives unlimited time before your first move, then 3 seconds per move.
 3. Solve the set in rounds. Every puzzle is repeated in each round, and a wrong move fails it for that round (you can retry or view the solution; retries are not counted).
 4. After the run, the evaluation report ranks your weakest themes and can create a follow-up set from them.
 

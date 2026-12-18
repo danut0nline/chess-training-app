@@ -2,7 +2,6 @@ import { init, attributesModule, eventListenersModule, classModule, type VNode }
 import { loadingBody } from './view/util';
 import '../scss/style.scss';
 import 'bootstrap/js/dist/dropdown.js';
-import 'bootstrap/js/dist/collapse.js';
 import '@lichess-org/chessground/assets/chessground.base.css';
 import '@lichess-org/chessground/assets/chessground.brown.css';
 import '@lichess-org/chessground/assets/chessground.cburnett.css';

@@ -3,11 +3,12 @@ import page from 'page';
 import { App } from '../app';
 import type { Me } from '../auth';
 import layout from '../view/layout';
+import { breadcrumbs } from '../view/breadcrumbs';
 import * as form from '../view/form';
 import { href } from '../view/util';
 import { apiGet, apiPost } from '../woodpecker/api';
 import { themeLabel } from '../woodpecker/util';
-import { THEMES } from '../../shared/woodpecker';
+import { THEMES, WOODPECKER_MODES } from '../../shared/woodpecker';
 import type { LibraryInfo, WoodpeckerSet } from '../../shared/woodpecker';
 
 export class Woodpecker {
@@ -53,6 +54,7 @@ export class Woodpecker {
         ratingMax: Number(data.get('ratingMax')),
         puzzleCount: Number(data.get('puzzleCount')),
         repetitions: Number(data.get('repetitions')),
+        mode: String(data.get('mode') ?? 'normal'),
       });
       page(`/endpoint/woodpecker/sets/${set.id}`);
     } catch (err) {
@@ -66,16 +68,17 @@ export class Woodpecker {
     layout(
       this.app,
       h('div', [
-        h('h1.mt-5', 'Woodpecker training'),
+        breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Woodpecker training' }]),
+        h('h1.mt-3', 'Woodpecker training'),
         h(
           'p.lead',
           'Build a set from the Lichess puzzle database, then solve it in repeated cycles. Theme statistics show where you improve and where you struggle.',
         ),
+        h('h2.mt-5', 'Your sets'),
+        this.renderSets(),
         this.renderLibrary(),
         h('h2.mt-5', 'Create a set'),
         this.renderForm(),
-        h('h2.mt-5', 'Your sets'),
-        this.renderSets(),
       ]),
     );
 
@@ -99,6 +102,29 @@ export class Woodpecker {
       h('div.mb-3', [
         form.label('Name', 'name'),
         form.input('name', { required: true, placeholder: 'e.g. Forks and pins' }),
+      ]),
+      h('div.mb-3', [
+        form.label('Mode', 'mode'),
+        h(
+          'select#mode.form-select',
+          { attrs: { name: 'mode' } },
+          WOODPECKER_MODES.map(mode =>
+            h(
+              'option',
+              {
+                attrs: {
+                  value: mode.id,
+                  ...(mode.id === 'normal' ? { selected: 'selected' } : {}),
+                },
+              },
+              mode.label,
+            ),
+          ),
+        ),
+        h(
+          'p.form-text',
+          'Complete calculation: unlimited time before the first move, then 3 seconds per move.',
+        ),
       ]),
       h('div.mb-3', [
         form.label('Themes', 'themes'),
@@ -149,6 +175,9 @@ export class Woodpecker {
                 ? set.themes.map(t => h('span.badge.text-bg-secondary.me-1', themeLabel(t)))
                 : [h('span.badge.text-bg-secondary.me-1', 'All themes')]),
               h('span.text-body-secondary', ` rating ${set.ratingMin}-${set.ratingMax}`),
+              set.mode === 'completeCalculation'
+                ? h('span.badge.text-bg-info.ms-2', 'Complete calculation')
+                : undefined,
             ]),
           ],
         ),

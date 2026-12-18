@@ -3,6 +3,7 @@ import page from 'page';
 import { App } from '../app';
 import { apiUrl, type Me } from '../auth';
 import layout from '../view/layout';
+import { breadcrumbs } from '../view/breadcrumbs';
 import { timeFormat } from '../view/util';
 import { apiPost } from '../woodpecker/api';
 import { formatPercent, themeLabel } from '../woodpecker/util';
@@ -98,7 +99,8 @@ export class Stats {
     layout(
       this.app,
       h('div', [
-        h('h1.mt-5', 'Lichess stats'),
+        breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Lichess stats' }]),
+        h('h1.mt-3', 'Lichess stats'),
         h(
           'p.lead',
           'Your Lichess puzzle dashboard performance, grouped by theme. These stats are separate from Woodpecker stats.',

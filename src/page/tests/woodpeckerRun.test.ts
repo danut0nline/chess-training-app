@@ -15,6 +15,7 @@ const me: Me = { id: 'u1', username: 'User' } as Me;
 const run: Run = {
   id: 'run1',
   setId: 'set1',
+  mode: 'normal',
   status: 'active',
   startedAt: 1,
   rounds: 2,
@@ -75,6 +76,13 @@ const midPromotionPuzzle: NextPuzzle = {
     index: 1,
     roundTotal: 1,
   },
+};
+
+const completeRun: Run = { ...run, mode: 'completeCalculation' };
+
+const completeMidPromotionPuzzle: NextPuzzle = {
+  ...midPromotionPuzzle,
+  run: completeRun,
 };
 
 describe('WoodpeckerRunPage', () => {
@@ -332,6 +340,62 @@ describe('WoodpeckerRunPage', () => {
     expect(page.boardSize).toBe(340);
     expect(document.querySelector<HTMLElement>('.woodpecker-board')!.style.width).toBe('340px');
     expect(document.querySelector<HTMLInputElement>('#board-size')!.value).toBe('340');
+  });
+
+  it('complete calculation: unlimited before the first move, then 3 seconds per move', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...completeRun, solved: 1, total: 1 });
+    const page = await render(completeMidPromotionPuzzle);
+    expect(page.isCompleteCalculation()).toBe(true);
+    expect(document.body.textContent).toContain('Complete calculation');
+    expect(document.body.textContent).toContain('unlimited time before your first move');
+    expect(page.timerEl?.textContent).toBe('∞');
+    expect(page.checkMoveTimeout()).toBe(false);
+
+    page.onMove('g7' as Key, 'g8' as Key);
+    await vi.waitFor(() => expect(document.querySelectorAll('.promotion-overlay piece')).toHaveLength(4));
+    page.choosePromotion('q');
+
+    expect(page.moveDeadlineAt).toBeGreaterThan(Date.now());
+    expect(page.timerDisplayText()).toMatch(/^\d\.\ds$/);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('3 seconds per move'));
+  });
+
+  it('complete calculation: timeouts after the first move fail the puzzle', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...completeRun, failed: 1, total: 1 });
+    const page = await render(completeMidPromotionPuzzle);
+    page.onMove('g7' as Key, 'g8' as Key);
+    await vi.waitFor(() => expect(document.querySelectorAll('.promotion-overlay piece')).toHaveLength(4));
+    page.choosePromotion('q');
+    expect(page.moveDeadlineAt).toBeDefined();
+
+    page.moveDeadlineAt = Date.now() - 1;
+    expect(page.checkMoveTimeout()).toBe(true);
+
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
+    expect(vi.mocked(apiPost)).toHaveBeenCalledWith(
+      '/runs/run1/attempts',
+      expect.objectContaining({ puzzleId: 'p4', result: 'failed', movesPlayed: 1 }),
+    );
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Time expired'));
+    expect(document.body.textContent).toContain('Retry');
+    expect(document.body.textContent).toContain('Show solution');
+  });
+
+  it('complete calculation: solves a subsequent move within the deadline', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...completeRun, solved: 1, total: 1 });
+    const page = await render(completeMidPromotionPuzzle);
+    page.onMove('g7' as Key, 'g8' as Key);
+    await vi.waitFor(() => expect(document.querySelectorAll('.promotion-overlay piece')).toHaveLength(4));
+    page.choosePromotion('q');
+    expect(page.moveDeadlineAt).toBeDefined();
+
+    page.onMove('g8' as Key, 'b8' as Key);
+
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
+    expect(vi.mocked(apiPost)).toHaveBeenCalledWith(
+      '/runs/run1/attempts',
+      expect.objectContaining({ puzzleId: 'p4', result: 'solved' }),
+    );
   });
 
   it('hides the puzzle rating and themes by default and toggles them', async () => {

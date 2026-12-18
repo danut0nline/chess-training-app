@@ -227,6 +227,82 @@ describe('woodpecker', () => {
     expect(bobSet.status).toBe(404);
   });
 
+  it('persists the set mode and defaults to normal', async () => {
+    const { app } = await setup();
+    const cookie = await login(app);
+    const createSet = (body: Record<string, unknown>) =>
+      app.request(
+        'http://localhost/api/woodpecker/sets',
+        authed(cookie, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+      );
+
+    const normalRes = await createSet({
+      name: 'Normal set',
+      themes: [],
+      ratingMin: 1000,
+      ratingMax: 2000,
+      puzzleCount: 1,
+      repetitions: 1,
+    });
+    expect(normalRes.status).toBe(201);
+    const normalSet = await jsonOf<WoodpeckerSet>(normalRes);
+    expect(normalSet.mode).toBe('normal');
+    const normalRun = await jsonOf<Run>(
+      await app.request(
+        `http://localhost/api/woodpecker/sets/${normalSet.id}/runs`,
+        authed(cookie, { method: 'POST' }),
+      ),
+    );
+    expect(normalRun.mode).toBe('normal');
+    const normalNext = await jsonOf<NextPuzzle>(
+      await app.request(`http://localhost/api/woodpecker/runs/${normalRun.id}/next`, authed(cookie)),
+    );
+    expect(normalNext.run.mode).toBe('normal');
+
+    const completeRes = await createSet({
+      name: 'Complete calculation set',
+      themes: [],
+      ratingMin: 1000,
+      ratingMax: 2000,
+      puzzleCount: 1,
+      repetitions: 1,
+      mode: 'completeCalculation',
+    });
+    expect(completeRes.status).toBe(201);
+    const completeSet = await jsonOf<WoodpeckerSet>(completeRes);
+    expect(completeSet.mode).toBe('completeCalculation');
+    const completeDetail = await jsonOf<{ set: WoodpeckerSet }>(
+      await app.request(`http://localhost/api/woodpecker/sets/${completeSet.id}`, authed(cookie)),
+    );
+    expect(completeDetail.set.mode).toBe('completeCalculation');
+    const completeRun = await jsonOf<Run>(
+      await app.request(
+        `http://localhost/api/woodpecker/sets/${completeSet.id}/runs`,
+        authed(cookie, { method: 'POST' }),
+      ),
+    );
+    expect(completeRun.mode).toBe('completeCalculation');
+    const completeNext = await jsonOf<NextPuzzle>(
+      await app.request(`http://localhost/api/woodpecker/runs/${completeRun.id}/next`, authed(cookie)),
+    );
+    expect(completeNext.run.mode).toBe('completeCalculation');
+
+    const invalid = await createSet({
+      name: 'Invalid mode',
+      themes: [],
+      ratingMin: 1000,
+      ratingMax: 2000,
+      puzzleCount: 1,
+      repetitions: 1,
+      mode: 'blitz',
+    });
+    expect(invalid.status).toBe(422);
+  });
+
   it('validates set input', async () => {
     const { app } = await setup();
     const cookie = await login(app);

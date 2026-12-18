@@ -53,6 +53,7 @@ export const SCHEMA: string[] = [
     rating_max INTEGER NOT NULL,
     puzzle_count INTEGER NOT NULL,
     repetitions INTEGER NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'normal',
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_sets_user ON sets(user_id)`,

@@ -9,4 +9,9 @@ export function createDb(url: string, authToken?: string): Db {
 
 export async function migrate(db: Db): Promise<void> {
   for (const statement of SCHEMA) await db.execute(statement);
+  // Older databases predate sets.mode; add it with the normal-mode default.
+  const columns = await db.execute(`PRAGMA table_info('sets')`);
+  if (!columns.rows.some(row => String(row.name) === 'mode')) {
+    await db.execute(`ALTER TABLE sets ADD COLUMN mode TEXT NOT NULL DEFAULT 'normal'`);
+  }
 }

@@ -1,5 +1,28 @@
 // DTOs shared between the Hono backend and the Snabbdom frontend.
 
+export type WoodpeckerMode = 'normal' | 'completeCalculation';
+
+export interface WoodpeckerModeOption {
+  id: WoodpeckerMode;
+  label: string;
+  description: string;
+}
+
+export const WOODPECKER_MODES: WoodpeckerModeOption[] = [
+  {
+    id: 'normal',
+    label: 'Normal',
+    description: 'No per-move time limit.',
+  },
+  {
+    id: 'completeCalculation',
+    label: 'Complete calculation',
+    description: 'Unlimited time before the first move, then 3 seconds per move.',
+  },
+];
+
+export const COMPLETE_CALCULATION_MOVE_MS = 3000;
+
 export interface WoodpeckerSet {
   id: string;
   name: string;
@@ -8,6 +31,7 @@ export interface WoodpeckerSet {
   ratingMax: number;
   puzzleCount: number;
   repetitions: number;
+  mode: WoodpeckerMode;
   createdAt: number;
 }
 
@@ -18,11 +42,13 @@ export interface CreateSetInput {
   ratingMax: number;
   puzzleCount: number;
   repetitions: number;
+  mode: WoodpeckerMode;
 }
 
 export interface Run {
   id: string;
   setId: string;
+  mode: WoodpeckerMode;
   status: 'active' | 'finished';
   startedAt: number;
   finishedAt?: number;
