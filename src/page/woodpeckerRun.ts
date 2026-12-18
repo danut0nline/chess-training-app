@@ -9,6 +9,17 @@ import { apiUrl, type Me } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { href } from '../view/util';
+import {
+  BOARD_THEMES,
+  PIECE_SETS,
+  boardAppearanceStyle,
+  isBoardTheme,
+  isPieceSet,
+  loadBoardTheme,
+  loadPieceSet,
+  saveBoardTheme,
+  savePieceSet,
+} from '../board/themes';
 import { PuzzleSession } from '../puzzle/session';
 import { apiGet, apiPost } from '../woodpecker/api';
 import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
@@ -66,6 +77,8 @@ export class WoodpeckerRunPage {
   boardWrapEl?: HTMLElement;
   promotionOverlayEl?: HTMLElement;
   boardSize = loadBoardSize();
+  boardTheme = loadBoardTheme();
+  pieceSet = loadPieceSet();
   resizing?: { onMove: (event: Event) => void; onEnd: () => void };
   timerEl?: HTMLElement;
   timer?: ReturnType<typeof setInterval>;
@@ -109,6 +122,20 @@ export class WoodpeckerRunPage {
     this.boardSize = next;
     saveBoardSize(next);
     this.applyBoardSize();
+    this.redraw();
+  };
+
+  setBoardTheme = (theme: string) => {
+    if (!isBoardTheme(theme) || theme === this.boardTheme) return;
+    this.boardTheme = theme;
+    saveBoardTheme(theme);
+    this.redraw();
+  };
+
+  setPieceSet = (set: string) => {
+    if (!isPieceSet(set) || set === this.pieceSet) return;
+    this.pieceSet = set;
+    savePieceSet(set);
     this.redraw();
   };
 
@@ -648,7 +675,11 @@ export class WoodpeckerRunPage {
         h(
           'div.woodpecker-board',
           {
-            attrs: { style: `width: ${this.boardSize}px; max-width: 100%;` },
+            attrs: {
+              style: `width: ${this.boardSize}px; max-width: 100%; ${boardAppearanceStyle(this.boardTheme, this.pieceSet)};`,
+              'data-board': this.boardTheme,
+              'data-piece-set': this.pieceSet,
+            },
             hook: {
               insert: vnode => {
                 this.boardWrapEl = vnode.elm as HTMLElement;
@@ -702,6 +733,7 @@ export class WoodpeckerRunPage {
           ],
         ),
         this.renderBoardResize(),
+        this.renderBoardAppearance(),
       ]),
       h('div', { attrs: { style: 'flex: 1 1 280px; min-width: 280px; max-width: 100%;' } }, [
         h(
@@ -779,6 +811,54 @@ export class WoodpeckerRunPage {
         },
       }),
       h('span.text-body-secondary.small.text-nowrap', `${this.boardSize}px`),
+    ]);
+
+  renderBoardAppearance = () =>
+    h('div.d-flex.flex-wrap.align-items-center.gap-2.mb-4', [
+      h('label.form-label.small.mb-0.text-nowrap', { attrs: { for: 'board-theme' } }, 'Board theme'),
+      h(
+        'select#board-theme.form-select.form-select-sm.w-auto',
+        {
+          attrs: { 'aria-label': 'Board theme' },
+          on: {
+            change: (e: Event) => this.setBoardTheme((e.target as HTMLSelectElement).value),
+          },
+        },
+        BOARD_THEMES.map(theme =>
+          h(
+            'option',
+            {
+              attrs: {
+                value: theme.id,
+                ...(theme.id === this.boardTheme ? { selected: 'selected' } : {}),
+              },
+            },
+            theme.label,
+          ),
+        ),
+      ),
+      h('label.form-label.small.mb-0.text-nowrap.ms-2', { attrs: { for: 'piece-set' } }, 'Pieces'),
+      h(
+        'select#piece-set.form-select.form-select-sm.w-auto',
+        {
+          attrs: { 'aria-label': 'Piece set' },
+          on: {
+            change: (e: Event) => this.setPieceSet((e.target as HTMLSelectElement).value),
+          },
+        },
+        PIECE_SETS.map(set =>
+          h(
+            'option',
+            {
+              attrs: {
+                value: set.id,
+                ...(set.id === this.pieceSet ? { selected: 'selected' } : {}),
+              },
+            },
+            set.label,
+          ),
+        ),
+      ),
     ]);
 
   // Lichess-style promotion picker: the four pieces stacked over the promotion

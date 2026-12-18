@@ -350,6 +350,54 @@ describe('WoodpeckerRunPage', () => {
     expect(document.querySelector<HTMLInputElement>('#board-size')!.value).toBe('340');
   });
 
+  it('changes the board theme and piece set and persists them', async () => {
+    const page = await render(next);
+    const board = () => document.querySelector<HTMLElement>('.woodpecker-board')!;
+    expect(page.boardTheme).toBe('brown');
+    expect(page.pieceSet).toBe('cburnett');
+    expect(board().getAttribute('data-board')).toBe('brown');
+    expect(board().getAttribute('data-piece-set')).toBe('cburnett');
+    expect(board().getAttribute('style')).toContain('board/brown.png');
+    expect(board().getAttribute('style')).toContain('piece/cburnett/wK.svg');
+
+    const themeSelect = document.querySelector<HTMLSelectElement>('#board-theme')!;
+    themeSelect.value = 'blue2';
+    themeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(page.boardTheme).toBe('blue2');
+    expect(localStorage.getItem('woodpecker.boardTheme')).toBe('blue2');
+    expect(board().getAttribute('data-board')).toBe('blue2');
+    expect(board().getAttribute('style')).toContain('board/blue2.jpg');
+
+    const pieceSelect = document.querySelector<HTMLSelectElement>('#piece-set')!;
+    pieceSelect.value = 'merida';
+    pieceSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(page.pieceSet).toBe('merida');
+    expect(localStorage.getItem('woodpecker.pieceSet')).toBe('merida');
+    expect(board().getAttribute('data-piece-set')).toBe('merida');
+    expect(board().getAttribute('style')).toContain('piece/merida/wK.svg');
+    expect(board().getAttribute('style')).toContain('piece/merida/bQ.svg');
+  });
+
+  it('restores the saved board theme and piece set and ignores invalid values', async () => {
+    localStorage.setItem('woodpecker.boardTheme', 'green');
+    localStorage.setItem('woodpecker.pieceSet', 'staunty');
+    const page = await render(next);
+    expect(page.boardTheme).toBe('green');
+    expect(page.pieceSet).toBe('staunty');
+    expect(document.querySelector<HTMLSelectElement>('#board-theme')!.value).toBe('green');
+    expect(document.querySelector<HTMLSelectElement>('#piece-set')!.value).toBe('staunty');
+
+    localStorage.setItem('woodpecker.boardTheme', 'not-a-board');
+    localStorage.setItem('woodpecker.pieceSet', 'not-a-set');
+    const fallback = await render(next);
+    expect(fallback.boardTheme).toBe('brown');
+    expect(fallback.pieceSet).toBe('cburnett');
+    fallback.setBoardTheme('bogus');
+    fallback.setPieceSet('bogus');
+    expect(fallback.boardTheme).toBe('brown');
+    expect(fallback.pieceSet).toBe('cburnett');
+  });
+
   it('complete calculation: unlimited before the first move, then 3 seconds per move', async () => {
     vi.mocked(apiPost).mockResolvedValueOnce({ ...completeRun, solved: 1, total: 1 });
     const page = await render(completeMidPromotionPuzzle);

@@ -56,6 +56,17 @@ body > .container {
   .cg-wrap {
     width: 100%;
     aspect-ratio: 1 / 1;
+    cg-board {
+      background-image: var(--woodpecker-board-image);
+    }
+    @each $role in pawn, knight, bishop, rook, queen, king {
+      piece.#{$role}.white {
+        background-image: var(--woodpecker-piece-#{$role}-white);
+      }
+      piece.#{$role}.black {
+        background-image: var(--woodpecker-piece-#{$role}-black);
+      }
+    }
   }
   .board-resize-handle {
     position: absolute;
