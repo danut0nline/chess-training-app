@@ -15,7 +15,7 @@ export class App {
   constructor(config: Config, redraw: Redraw) {
     this.config = config;
     this.redraw = redraw;
-    this.auth = new Auth(config.lichessHost);
+    this.auth = new Auth();
   }
 
   notFound = () => this.redraw(layout(this, h('div', [h('h1.mt-5', 'Not Found')])));

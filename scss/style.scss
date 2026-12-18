@@ -50,6 +50,13 @@ body > .container {
   cursor: pointer;
 }
 
+.woodpecker-board {
+  max-width: 480px;
+  .cg-wrap {
+    aspect-ratio: 1 / 1;
+  }
+}
+
 .mono {
   font-family: var(--bs-font-monospace) !important;
 }

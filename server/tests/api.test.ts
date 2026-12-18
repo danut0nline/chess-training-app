@@ -1,0 +1,264 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import { createApp } from '../app.ts';
+import { loadConfig } from '../config.ts';
+import { createDb, migrate } from '../db.ts';
+import { createSession } from '../sessions.ts';
+import type { NextPuzzle, Report, Run, WoodpeckerSet } from '../../shared/woodpecker.ts';
+
+const KEY = 'dGVzdC1rZXktZm9yLXVuaXQtdGVzdHMtb25seS0xMjM0NTY3OA==';
+
+const jsonOf = <T>(res: Response): Promise<T> => res.json() as Promise<T>;
+
+const setup = async () => {
+  const db = createDb('file::memory:');
+  await migrate(db);
+  for (let i = 1; i <= 6; i++) {
+    await db.execute({
+      sql: 'INSERT INTO puzzles (id, fen, moves, rating) VALUES (?, ?, ?, ?)',
+      args: [`p${i}`, 'rk6/8/8/8/8/8/8/6K1 w - - 0 1', 'a1a2 a8a7', 1200 + i * 100],
+    });
+    await db.execute({
+      sql: 'INSERT INTO puzzle_themes (puzzle_id, theme) VALUES (?, ?)',
+      args: [`p${i}`, i % 2 ? 'fork' : 'pin'],
+    });
+  }
+
+  const fetchMock = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/api/token'))
+      return Response.json({ access_token: 'token-abc', refresh_token: 'refresh-abc', expires_in: 3600 });
+    if (url.endsWith('/api/account')) return Response.json({ id: 'alice', username: 'Alice' });
+    if (url.includes('/api/users')) return Response.json([{ id: 'alice', username: 'Alice' }]);
+    return Response.json({ error: 'unexpected' }, { status: 500 });
+  });
+
+  const config = loadConfig({
+    APP_URL: 'http://localhost:5173',
+    TOKEN_ENCRYPTION_KEY: KEY,
+    COOKIE_SECURE: 'false',
+  });
+  const app = createApp({ db, config, fetch: fetchMock as unknown as typeof fetch });
+  return { app, db, fetchMock };
+};
+
+const cookieOf = (res: Response): string => (res.headers.get('set-cookie') ?? '').split(';')[0];
+
+const authed = (cookie: string, init: RequestInit = {}): RequestInit => {
+  const headers = new Headers(init.headers);
+  headers.set('Cookie', cookie);
+  headers.set('X-Requested-With', 'fetch');
+  return { ...init, headers };
+};
+
+const login = async (app: ReturnType<typeof createApp>): Promise<string> => {
+  const start = await app.request('http://localhost/api/auth/login');
+  expect(start.status).toBe(302);
+  const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
+  const callback = await app.request(`http://localhost/api/auth/callback?code=abc&state=${state}`);
+  expect(callback.status).toBe(302);
+  return cookieOf(callback);
+};
+
+describe('auth', () => {
+  it('completes the OAuth callback and exposes the session', async () => {
+    const { app } = await setup();
+    const cookie = await login(app);
+    expect(cookie).toMatch(/^liu_session=/);
+    const me = await app.request('http://localhost/api/auth/me', authed(cookie));
+    expect(await jsonOf(me)).toEqual({ id: 'alice', username: 'Alice' });
+  });
+
+  it('rejects unknown or expired state', async () => {
+    const { app } = await setup();
+    const res = await app.request('http://localhost/api/auth/callback?code=abc&state=nope');
+    expect(res.status).toBe(400);
+  });
+
+  it('requires a session for protected routes', async () => {
+    const { app } = await setup();
+    const res = await app.request('http://localhost/api/woodpecker/sets');
+    expect(res.status).toBe(401);
+  });
+
+  it('logs out and clears the session', async () => {
+    const { app } = await setup();
+    const cookie = await login(app);
+    const out = await app.request('http://localhost/api/auth/logout', authed(cookie, { method: 'POST' }));
+    expect(out.status).toBe(200);
+    const me = await app.request('http://localhost/api/auth/me', authed(cookie));
+    expect(me.status).toBe(401);
+  });
+});
+
+describe('CSRF guard', () => {
+  it('rejects mutating requests without the custom header', async () => {
+    const { app } = await setup();
+    const cookie = await login(app);
+    const res = await app.request('http://localhost/api/woodpecker/sets', {
+      method: 'POST',
+      headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'x' }),
+    });
+    expect(res.status).toBe(403);
+  });
+});
+
+describe('lichess proxy', () => {
+  it('forwards allowlisted paths with the stored token', async () => {
+    const { app, fetchMock } = await setup();
+    const cookie = await login(app);
+    fetchMock.mockClear();
+    const res = await app.request('http://localhost/api/lichess/users?team=x', authed(cookie));
+    expect(res.status).toBe(200);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe('https://lichess.org/api/users?team=x');
+    expect(init?.headers).toMatchObject({ Authorization: 'Bearer token-abc' });
+  });
+
+  it('blocks non-allowlisted paths', async () => {
+    const { app } = await setup();
+    const cookie = await login(app);
+    const res = await app.request('http://localhost/api/lichess/token/admin-challenge/extra', authed(cookie));
+    expect(res.status).toBe(403);
+  });
+});
+
+describe('woodpecker', () => {
+  it('creates a set, runs it to completion and reports weaknesses', async () => {
+    const { app } = await setup();
+    const cookie = await login(app);
+
+    const created = await app.request(
+      'http://localhost/api/woodpecker/sets',
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Forks',
+          themes: ['fork'],
+          ratingMin: 1000,
+          ratingMax: 2000,
+          puzzleCount: 4,
+          repetitions: 2,
+        }),
+      }),
+    );
+    expect(created.status).toBe(201);
+    const set = await jsonOf<WoodpeckerSet>(created);
+    expect(set.puzzleCount).toBe(3); // only 3 fork puzzles exist
+    expect(set.repetitions).toBe(2);
+
+    const runRes = await app.request(
+      `http://localhost/api/woodpecker/sets/${set.id}/runs`,
+      authed(cookie, { method: 'POST' }),
+    );
+    const run = await jsonOf<Run>(runRes);
+    expect(run.status).toBe('active');
+
+    for (let i = 0; i < 6; i++) {
+      const nextRes = await app.request(
+        `http://localhost/api/woodpecker/runs/${run.id}/next`,
+        authed(cookie),
+      );
+      const next = await jsonOf<NextPuzzle>(nextRes);
+      expect(next.done).toBe(false);
+      const puzzle = next.puzzle!;
+      const attempt = await app.request(
+        `http://localhost/api/woodpecker/runs/${run.id}/attempts`,
+        authed(cookie, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            puzzleId: puzzle.id,
+            round: puzzle.round,
+            durationMs: 1000,
+            result: i % 2 ? 'failed' : 'solved',
+            movesPlayed: 2,
+          }),
+        }),
+      );
+      expect(attempt.status).toBe(200);
+      if (i === 0) {
+        const duplicate = await app.request(
+          `http://localhost/api/woodpecker/runs/${run.id}/attempts`,
+          authed(cookie, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              puzzleId: puzzle.id,
+              round: puzzle.round,
+              durationMs: 1000,
+              result: 'solved',
+              movesPlayed: 2,
+            }),
+          }),
+        );
+        expect(duplicate.status).toBe(409);
+      }
+    }
+
+    const done = await jsonOf<NextPuzzle>(
+      await app.request(`http://localhost/api/woodpecker/runs/${run.id}/next`, authed(cookie)),
+    );
+    expect(done.done).toBe(true);
+    expect(done.run.status).toBe('finished');
+
+    const report = await jsonOf<Report>(
+      await app.request(`http://localhost/api/woodpecker/runs/${run.id}/report`, authed(cookie)),
+    );
+    expect(report.attempts).toBe(6);
+    expect(report.solved).toBe(3);
+    expect(report.rounds).toHaveLength(2);
+    expect(report.themes[0].theme).toBe('fork');
+    expect(report.weaknesses[0].theme).toBe('fork');
+  });
+
+  it('only shows the current user data', async () => {
+    const { app, db } = await setup();
+    const aliceCookie = await login(app);
+    const created = await app.request(
+      'http://localhost/api/woodpecker/sets',
+      authed(aliceCookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Alice set',
+          themes: [],
+          ratingMin: 1000,
+          ratingMax: 2000,
+          puzzleCount: 2,
+          repetitions: 1,
+        }),
+      }),
+    );
+    const set = await jsonOf<WoodpeckerSet>(created);
+
+    await db.execute({
+      sql: 'INSERT INTO users (id, username, created_at, updated_at) VALUES (?, ?, ?, ?)',
+      args: ['bob', 'Bob', Date.now(), Date.now()],
+    });
+    const bobCookie = `liu_session=${await createSession(db, 'bob', 60_000)}`;
+
+    const bobList = await jsonOf<WoodpeckerSet[]>(
+      await app.request('http://localhost/api/woodpecker/sets', authed(bobCookie)),
+    );
+    expect(bobList).toEqual([]);
+    const bobSet = await app.request(`http://localhost/api/woodpecker/sets/${set.id}`, authed(bobCookie));
+    expect(bobSet.status).toBe(404);
+  });
+
+  it('validates set input', async () => {
+    const { app } = await setup();
+    const cookie = await login(app);
+    const res = await app.request(
+      'http://localhost/api/woodpecker/sets',
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: '', repetitions: 999 }),
+      }),
+    );
+    expect(res.status).toBe(422);
+  });
+});

@@ -1,17 +1,24 @@
 {
   "name": "lichess-api-ui",
   "private": true,
+  "type": "module",
   "license": "GPL-3.0-or-later",
   "dependencies": {
-    "@bity/oauth2-auth-code-pkce": "~2.13.0",
+    "@hono/vercel": "^1.0.1",
+    "@libsql/client": "^0.18.0",
+    "@lichess-org/chessground": "^10.5.0",
     "@lichess-org/types": "^2.0.86",
     "bootstrap": "~5.3.8",
     "cheerio": "^1.1.2",
+    "chess.js": "^1.4.0",
+    "hono": "^5.0.3",
     "openapi-fetch": "^0.15.0",
     "page": "~1.11.6",
     "snabbdom": "~3.6.3"
   },
   "devDependencies": {
+    "@hono/node-server": "^2.1.13",
+    "@types/node": "^26.6.12",
     "@types/page": "^1.11.9",
     "jsdom": "^27.0.0",
     "prettier": "^3.6.2",
@@ -25,11 +32,14 @@
     "build": "tsc && vite build",
     "check-format": "prettier --check .",
     "dev": "vite",
+    "dev:server": "node --env-file-if-exists=.env server/index.ts",
     "format": "prettier --write .",
+    "import-puzzles": "node --env-file-if-exists=.env scripts/import-puzzles.ts",
+    "migrate": "node --env-file-if-exists=.env scripts/migrate.ts",
     "preview": "vite preview",
     "test:watch": "vitest",
     "test": "vitest run",
-    "tsc": "tsc --noEmit"
+    "tsc": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json"
   },
   "packageManager": "pnpm@10.17.1+sha512.17c560fca4867ae9473a3899ad84a88334914f379be46d455cbf92e5cf4b39d34985d452d2583baf19967fa76cb5c17bc9e245529d0b98745721aa7200ecaf7a"
 }

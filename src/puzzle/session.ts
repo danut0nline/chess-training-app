@@ -1,0 +1,85 @@
+import { Chess, type Move, type Square } from 'chess.js';
+
+export type MoveResult = 'illegal' | 'wrong' | 'correct' | 'solved';
+
+export interface UciMove {
+  from: string;
+  to: string;
+  promotion?: string;
+}
+
+export const parseUci = (uci: string): UciMove => ({
+  from: uci.slice(0, 2),
+  to: uci.slice(2, 4),
+  ...(uci[4] ? { promotion: uci[4] } : {}),
+});
+
+// A Lichess puzzle's move list starts with the opponent's setup move, then
+// alternates user move / opponent reply, and ends with the user's move.
+export class PuzzleSession {
+  readonly game: Chess;
+  private readonly moves: string[];
+  private next = 0;
+  userMovesPlayed = 0;
+  lastMove?: { orig: string; dest: string };
+
+  constructor(fen: string, moves: string) {
+    this.game = new Chess(fen);
+    this.moves = moves.split(' ').filter(Boolean);
+    this.applyOpponentMove();
+  }
+
+  private applyOpponentMove() {
+    const uci = this.moves[this.next];
+    if (!uci) return;
+    try {
+      this.game.move(parseUci(uci));
+    } catch {
+      return;
+    }
+    this.lastMove = { orig: uci.slice(0, 2), dest: uci.slice(2, 4) };
+    this.next++;
+  }
+
+  fen = () => this.game.fen();
+
+  orientation = (): 'white' | 'black' => (this.game.turn() === 'w' ? 'white' : 'black');
+
+  turn = () => this.game.turn();
+
+  dests = (): Map<string, string[]> => {
+    const map = new Map<string, string[]>();
+    for (const move of this.game.moves({ verbose: true }) as Move[]) {
+      const dests = map.get(move.from) ?? [];
+      if (!dests.includes(move.to)) dests.push(move.to);
+      map.set(move.from, dests);
+    }
+    return map;
+  };
+
+  play = (from: string, to: string, promotion?: string): MoveResult => {
+    const expected = this.moves[this.next];
+    if (!expected) return 'solved';
+    try {
+      this.game.move({ from, to, ...(promotion ? { promotion } : {}) });
+    } catch {
+      return 'illegal';
+    }
+    const uci = from + to + (promotion ?? '');
+    if (uci !== expected) {
+      this.game.undo();
+      return 'wrong';
+    }
+    this.userMovesPlayed++;
+    this.lastMove = { orig: from, dest: to };
+    this.next++;
+    if (this.next >= this.moves.length) return 'solved';
+    this.applyOpponentMove();
+    return this.next >= this.moves.length ? 'solved' : 'correct';
+  };
+
+  needsPromotion = (from: string, to: string): boolean => {
+    const piece = this.game.get(from as Square);
+    return piece?.type === 'p' && (to[1] === '1' || to[1] === '8');
+  };
+}

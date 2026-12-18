@@ -22,4 +22,9 @@ export const endpoints: Endpoint[] = [
     desc: 'Create a private puzzle race with an invite link',
     path: '/endpoint/puzzle-race',
   },
+  {
+    name: 'Woodpecker training',
+    desc: 'Repeat puzzles in cycles and track theme weaknesses',
+    path: '/endpoint/woodpecker',
+  },
 ];

@@ -1,0 +1,90 @@
+// SQLite (libSQL/Turso) schema. All statements are idempotent.
+export const SCHEMA: string[] = [
+  `CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    access_token TEXT,
+    refresh_token TEXT,
+    token_expires_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`,
+  `CREATE TABLE IF NOT EXISTS oauth_states (
+    state TEXT PRIMARY KEY,
+    code_verifier TEXT NOT NULL,
+    redirect_to TEXT,
+    expires_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS puzzles (
+    id TEXT PRIMARY KEY,
+    fen TEXT NOT NULL,
+    moves TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    rating_deviation INTEGER NOT NULL DEFAULT 0,
+    popularity INTEGER,
+    plays INTEGER,
+    game_url TEXT,
+    opening_tags TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_puzzles_rating ON puzzles(rating)`,
+  `CREATE TABLE IF NOT EXISTS puzzle_themes (
+    puzzle_id TEXT NOT NULL,
+    theme TEXT NOT NULL,
+    PRIMARY KEY (puzzle_id, theme)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_puzzle_themes_theme ON puzzle_themes(theme)`,
+  `CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS sets (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    themes TEXT NOT NULL,
+    rating_min INTEGER NOT NULL,
+    rating_max INTEGER NOT NULL,
+    puzzle_count INTEGER NOT NULL,
+    repetitions INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_sets_user ON sets(user_id)`,
+  `CREATE TABLE IF NOT EXISTS set_puzzles (
+    set_id TEXT NOT NULL,
+    puzzle_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (set_id, puzzle_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_set_puzzles_set ON set_puzzles(set_id, position)`,
+  `CREATE TABLE IF NOT EXISTS runs (
+    id TEXT PRIMARY KEY,
+    set_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    seed TEXT NOT NULL,
+    status TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    report TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_runs_user ON runs(user_id, set_id)`,
+  `CREATE TABLE IF NOT EXISTS attempts (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    puzzle_id TEXT NOT NULL,
+    round INTEGER NOT NULL,
+    started_at INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    result TEXT NOT NULL,
+    moves_played INTEGER NOT NULL DEFAULT 0,
+    failed_at_move INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_attempts_run ON attempts(run_id, round)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_attempts_unique ON attempts(run_id, puzzle_id, round)`,
+];

@@ -8,6 +8,9 @@ import { BulkList } from './page/bulkList';
 import type { Me } from './auth';
 import { BulkShow } from './page/bulkShow';
 import { BASE_PATH } from './util';
+import { Woodpecker } from './page/woodpecker';
+import { WoodpeckerSetPage } from './page/woodpeckerSet';
+import { WoodpeckerRunPage } from './page/woodpeckerRun';
 
 export default function (app: App) {
   const withAuth = (f: (me: Me) => void) => {
@@ -33,6 +36,13 @@ export default function (app: App) {
   page('/endpoint/schedule-games/new', _ => withAuth(me => new BulkNew(app, me).redraw()));
   page('/endpoint/schedule-games/:id', ctx => withAuth(me => new BulkShow(app, me, ctx.params.id).redraw()));
   page('/endpoint/puzzle-race', _ => withAuth(me => new PuzzleRace(app, me).redraw()));
+  page('/endpoint/woodpecker', _ => withAuth(me => new Woodpecker(app, me).redraw()));
+  page('/endpoint/woodpecker/sets/:id', ctx =>
+    withAuth(me => new WoodpeckerSetPage(app, me, ctx.params.id).redraw()),
+  );
+  page('/endpoint/woodpecker/runs/:id', ctx =>
+    withAuth(me => new WoodpeckerRunPage(app, me, ctx.params.id).redraw()),
+  );
   page('/too-many-requests', _ => app.tooManyRequests());
   page('*', _ => app.notFound());
   page({ hashbang: true });

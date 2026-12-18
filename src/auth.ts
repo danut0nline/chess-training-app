@@ -1,75 +1,49 @@
-import { OAuth2AuthCodePKCE } from '@bity/oauth2-auth-code-pkce';
 import { BASE_PATH } from './util';
-
-export const scopes = ['challenge:bulk', 'racer:write', 'web:mod'];
-export const clientId = 'lichess-api-ui';
-export const clientUrl = `${location.protocol}//${location.host}${BASE_PATH || '/'}`;
 
 type HttpClient = (url: string, options?: RequestInit) => Promise<Response>;
 
 export interface Me {
   id: string;
   username: string;
-  httpClient: HttpClient; // with pre-set Authorization header
+  httpClient: HttpClient; // routes Lichess calls through the backend proxy
 }
+
+export const apiUrl = (path: string) => `${BASE_PATH}${path}`;
+
+export const apiFetch = (path: string, options: RequestInit = {}): Promise<Response> => {
+  const headers = new Headers(options.headers);
+  headers.set('X-Requested-With', 'fetch');
+  return fetch(apiUrl(path), { credentials: 'same-origin', ...options, headers });
+};
+
+// Existing pages build absolute Lichess URLs; the OAuth token never leaves the server.
+const proxyClient: HttpClient = (url, options) => {
+  const target = new URL(url, location.href);
+  return apiFetch(`/api/lichess${target.pathname.replace(/^\/api/, '')}${target.search}`, options);
+};
 
 export class Auth {
   me?: Me;
-  readonly lichessHost: string;
-  readonly oauth: OAuth2AuthCodePKCE;
-  constructor(lichessHost: string) {
-    this.lichessHost = lichessHost;
-
-    this.oauth = new OAuth2AuthCodePKCE({
-      authorizationUrl: `${this.lichessHost}/oauth`,
-      tokenUrl: `${this.lichessHost}/api/token`,
-      clientId,
-      scopes,
-      redirectUrl: clientUrl,
-      onAccessTokenExpiry: refreshAccessToken => refreshAccessToken(),
-      onInvalidGrant: console.warn,
-    });
-  }
 
   async init() {
     try {
-      const accessContext = await this.oauth.getAccessToken();
-      if (accessContext) await this.authenticate();
+      const res = await apiFetch('/api/auth/me');
+      if (res.ok) {
+        const user = (await res.json()) as { id: string; username: string };
+        this.me = { ...user, httpClient: proxyClient };
+      }
     } catch (err) {
       console.error(err);
-    }
-    if (!this.me) {
-      try {
-        const hasAuthCode = await this.oauth.isReturningFromAuthServer();
-        if (hasAuthCode) await this.authenticate();
-      } catch (err) {
-        console.error(err);
-      }
     }
   }
 
   async login() {
-    await this.oauth.fetchAuthorizationCode();
+    location.href = apiUrl('/api/auth/login');
   }
 
   async logout() {
-    if (this.me) await this.me.httpClient(`${this.lichessHost}/api/token`, { method: 'DELETE' });
+    await apiFetch('/api/auth/logout', { method: 'POST' });
     localStorage.clear();
     this.me = undefined;
   }
-
-  private authenticate = async () => {
-    const httpClient = this.oauth.decorateFetchHTTPClient(window.fetch);
-    const res = await httpClient(`${this.lichessHost}/api/account`);
-    if (res.status == 429) {
-      location.href = clientUrl + '#!/too-many-requests';
-      return;
-    }
-    const me = {
-      ...(await res.json()),
-      httpClient,
-    };
-    if (me.error) throw me.error;
-    this.me = me;
-  };
 }
