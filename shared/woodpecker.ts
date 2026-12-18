@@ -48,6 +48,7 @@ export interface CreateSetInput {
 export interface Run {
   id: string;
   setId: string;
+  setName: string;
   mode: WoodpeckerMode;
   status: 'active' | 'finished';
   startedAt: number;

@@ -203,6 +203,7 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     return {
       id: String(run.id),
       setId: String(set.id),
+      setName: String(set.name),
       mode: parseSetMode(set.mode),
       status: String(run.status) === 'finished' ? 'finished' : 'active',
       startedAt: Number(run.started_at),

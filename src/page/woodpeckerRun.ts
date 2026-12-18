@@ -608,25 +608,24 @@ export class WoodpeckerRunPage {
         breadcrumbs([
           { label: 'Home', path: '/' },
           { label: 'Woodpecker training', path: '/endpoint/woodpecker' },
-          { label: 'Run' },
+          { label: this.next?.run.setName ?? 'Run' },
         ]),
-        this.renderHeader(),
         this.error ? h('div.alert.alert-danger', this.error) : undefined,
-        this.next?.done ? this.renderReport() : this.renderPuzzle(),
+        this.next?.done ? h('div.mt-4', [this.renderHeader(), this.renderReport()]) : this.renderPuzzle(),
       ]),
     );
 
   renderHeader = () => {
     const run = this.next?.run;
-    if (!run) return h('h1.mt-3', 'Woodpecker run');
+    if (!run) return h('h2.h5.mb-2', 'Woodpecker run');
     const total = run.setSize * run.rounds;
     const done = run.solved + run.failed;
     const pct = total ? Math.round((done / total) * 100) : 0;
     return h('div', [
-      h('h1.mt-3', [
-        'Woodpecker run',
+      h('h2.h5.mb-2', [
+        run.setName,
         run.mode === 'completeCalculation'
-          ? h('span.badge.text-bg-info.align-middle.fs-6.ms-2', 'Complete calculation')
+          ? h('span.badge.text-bg-info.align-middle.ms-2', 'Complete calculation')
           : undefined,
       ]),
       h(
@@ -676,7 +675,7 @@ export class WoodpeckerRunPage {
 
   renderPuzzle = () => {
     const puzzle = this.next?.puzzle;
-    return h('div.d-flex.flex-wrap.gap-4.align-items-start', [
+    return h('div.d-flex.flex-wrap.gap-4.align-items-start.mt-4', [
       h('div', { attrs: { style: 'max-width: 100%;' } }, [
         h(
           'div.woodpecker-board',
@@ -742,6 +741,7 @@ export class WoodpeckerRunPage {
         this.renderBoardSettings(),
       ]),
       h('div', { attrs: { style: 'flex: 1 1 280px; min-width: 280px; max-width: 100%;' } }, [
+        this.renderHeader(),
         h(
           'div.card.mb-3',
           h('div.card-body', [

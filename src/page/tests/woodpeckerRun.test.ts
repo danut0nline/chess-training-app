@@ -24,6 +24,7 @@ const run: Run = {
   failed: 0,
   total: 0,
   setSize: 1,
+  setName: 'Test set',
 };
 
 // Black to move: the opponent plays Kh8, the user mates with Re8#.
@@ -133,6 +134,8 @@ describe('WoodpeckerRunPage', () => {
 
     const page = await render(next, secondPuzzle);
     expect(document.querySelector('.cg-wrap piece')).toBeTruthy();
+    expect(document.body.textContent).toContain('Test set');
+    expect(document.body.textContent).toContain('Round 1 of 2');
     expect(document.body.textContent).toContain('Puzzle 1 / 1');
 
     page.onMove('e1' as Key, 'e8' as Key);
