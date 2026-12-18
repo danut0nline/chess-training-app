@@ -37,6 +37,7 @@ export class WoodpeckerRunPage {
   phase: Phase = 'playing';
   pendingPromotion?: { from: string; to: string };
   practiceSolved = false;
+  showPuzzleRatingThemes = false;
   solutionSan?: string[];
   feedback?: { kind: 'success' | 'danger' | 'info'; text: string };
   attemptSent = false;
@@ -55,6 +56,11 @@ export class WoodpeckerRunPage {
   }
 
   redraw = () => this.app.redraw(this.render());
+
+  togglePuzzleRatingThemes = () => {
+    this.showPuzzleRatingThemes = !this.showPuzzleRatingThemes;
+    this.redraw();
+  };
 
   loadSubmissions = async () => {
     try {
@@ -380,8 +386,26 @@ export class WoodpeckerRunPage {
         h(
           'div.card.mb-3',
           h('div.card-body', [
-            h('h3.card-title', puzzle ? `Puzzle ${puzzle.index} / ${puzzle.roundTotal}` : 'Loading...'),
-            puzzle
+            h('div.d-flex.justify-content-between.align-items-center.mb-2', [
+              h(
+                'h3.card-title.mb-0',
+                puzzle ? `Puzzle ${puzzle.index} / ${puzzle.roundTotal}` : 'Loading...',
+              ),
+              puzzle
+                ? h(
+                    'button.btn.btn-sm.btn-outline-secondary',
+                    {
+                      attrs: {
+                        type: 'button',
+                        'aria-expanded': this.showPuzzleRatingThemes ? 'true' : 'false',
+                      },
+                      on: { click: this.togglePuzzleRatingThemes },
+                    },
+                    this.showPuzzleRatingThemes ? 'Hide rating & themes' : 'Show rating & themes',
+                  )
+                : undefined,
+            ]),
+            puzzle && this.showPuzzleRatingThemes
               ? h('div.mb-3', [
                   h('span.badge.text-bg-secondary.me-1', `Rating ${puzzle.rating}`),
                   ...puzzle.themes.map(t => h('span.badge.text-bg-secondary.me-1', themeLabel(t))),

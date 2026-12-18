@@ -203,6 +203,33 @@ describe('WoodpeckerRunPage', () => {
     );
   });
 
+  it('hides the puzzle rating and themes by default and toggles them', async () => {
+    await render(next);
+    expect(document.body.textContent).not.toContain('Rating 1500');
+    expect(document.body.textContent).not.toContain('Mate in 1');
+    expect(document.body.textContent).toContain('Show rating & themes');
+
+    const showButton = [...document.querySelectorAll('button')].find(
+      button => button.textContent === 'Show rating & themes',
+    );
+    expect(showButton).toBeTruthy();
+    showButton!.click();
+
+    expect(document.body.textContent).toContain('Rating 1500');
+    expect(document.body.textContent).toContain('Mate in 1');
+    expect(document.body.textContent).toContain('Hide rating & themes');
+
+    const hideButton = [...document.querySelectorAll('button')].find(
+      button => button.textContent === 'Hide rating & themes',
+    );
+    expect(hideButton).toBeTruthy();
+    hideButton!.click();
+
+    expect(document.body.textContent).not.toContain('Rating 1500');
+    expect(document.body.textContent).not.toContain('Mate in 1');
+    expect(document.body.textContent).toContain('Show rating & themes');
+  });
+
   it('shows Lichess sync status, reconnect link and retries pending results', async () => {
     vi.mocked(apiGet).mockResolvedValueOnce(next).mockResolvedValueOnce({
       sent: 0,
