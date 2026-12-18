@@ -57,6 +57,11 @@ const promotionPuzzle: NextPuzzle = {
   },
 };
 
+const secondPuzzle: NextPuzzle = {
+  ...next,
+  puzzle: { ...next.puzzle!, id: 'p3', index: 2, roundTotal: 2 },
+};
+
 describe('WoodpeckerRunPage', () => {
   let vnode: VNode;
   let patch: ReturnType<typeof init>;
@@ -72,8 +77,13 @@ describe('WoodpeckerRunPage', () => {
       redraw,
     }) as unknown as App;
 
-  const render = async (puzzle: NextPuzzle): Promise<WoodpeckerRunPage> => {
-    vi.mocked(apiGet).mockResolvedValueOnce(puzzle);
+  const render = async (puzzle: NextPuzzle, after: NextPuzzle = puzzle): Promise<WoodpeckerRunPage> => {
+    let nextCalls = 0;
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path.endsWith('/submissions')) return undefined as never;
+      nextCalls++;
+      return (nextCalls === 1 ? puzzle : after) as never;
+    });
     const page = new WoodpeckerRunPage(app(), me, 'run1');
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
     return page;
@@ -94,10 +104,10 @@ describe('WoodpeckerRunPage', () => {
     redraw(h('div')); // removes the board: fires chessground/timer destroy hooks
   });
 
-  it('renders the board and records a solved attempt', async () => {
+  it('renders the board, records a solved attempt and advances automatically', async () => {
     vi.mocked(apiPost).mockResolvedValueOnce({ ...run, solved: 1, total: 1 });
 
-    const page = await render(next);
+    const page = await render(next, secondPuzzle);
     expect(document.querySelector('.cg-wrap piece')).toBeTruthy();
     expect(document.body.textContent).toContain('Puzzle 1 / 1');
 
@@ -108,7 +118,10 @@ describe('WoodpeckerRunPage', () => {
       '/runs/run1/attempts',
       expect.objectContaining({ puzzleId: 'p1', round: 1, result: 'solved' }),
     );
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Solved in'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Puzzle 2 / 2'));
+    const nextCalls = vi.mocked(apiGet).mock.calls.filter(([path]) => path === '/runs/run1/next');
+    expect(nextCalls).toHaveLength(2);
+    expect(document.body.textContent).not.toContain('Next puzzle');
   });
 
   it('offers retry or solution after a wrong move and restores the position', async () => {
@@ -126,6 +139,7 @@ describe('WoodpeckerRunPage', () => {
       expect.objectContaining({ puzzleId: 'p1', result: 'failed', failedAtMove: 1 }),
     );
     await vi.waitFor(() => expect(document.body.textContent).toContain('Retry'));
+    expect(document.body.textContent).toContain('Next puzzle');
     expect(document.body.textContent).toContain('Show solution');
     expect(boardFen()).toBe(fenBefore);
 
@@ -136,6 +150,23 @@ describe('WoodpeckerRunPage', () => {
     page.onMove('e1' as Key, 'e8' as Key);
     await vi.waitFor(() => expect(document.body.textContent).toContain('Solved in practice'));
     expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('offers a next puzzle action after a failure and advances when clicked', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...run, failed: 1, total: 1 });
+
+    const page = await render(next, secondPuzzle);
+    page.onMove('e1' as Key, 'e7' as Key);
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Retry'));
+    const nextButton = [...document.querySelectorAll('button')].find(
+      button => button.textContent === 'Next puzzle',
+    );
+    expect(nextButton).toBeTruthy();
+    nextButton!.click();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Puzzle 2 / 2'));
+    expect(document.body.textContent).not.toContain('Retry');
   });
 
   it('shows the solution on request', async () => {
@@ -167,6 +198,9 @@ describe('WoodpeckerRunPage', () => {
       expect.objectContaining({ puzzleId: 'p2', result: 'solved' }),
     );
     await vi.waitFor(() => expect(document.querySelector('.promotion-overlay')).toBeNull());
+    await vi.waitFor(() =>
+      expect(vi.mocked(apiGet).mock.calls.filter(([path]) => path === '/runs/run1/next')).toHaveLength(2),
+    );
   });
 
   it('shows Lichess sync status, reconnect link and retries pending results', async () => {

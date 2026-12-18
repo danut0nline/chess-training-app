@@ -40,6 +40,7 @@ export class WoodpeckerRunPage {
   solutionSan?: string[];
   feedback?: { kind: 'success' | 'danger' | 'info'; text: string };
   attemptSent = false;
+  pendingAttempt?: Promise<boolean>;
   report?: Report;
   submissions?: LichessSubmissionSummary;
   syncing = false;
@@ -119,6 +120,7 @@ export class WoodpeckerRunPage {
     this.solutionSan = undefined;
     this.feedback = undefined;
     this.attemptSent = false;
+    this.pendingAttempt = undefined;
     this.startTimer();
     this.syncBoard();
   };
@@ -209,19 +211,25 @@ export class WoodpeckerRunPage {
     this.feedback = { kind: 'danger', text: 'Wrong move - puzzle failed for this round.' };
     this.board?.set({ movable: { color: undefined, dests: new Map() } });
     this.redraw();
-    await this.postAttempt('failed');
+    const pending = this.postAttempt('failed');
+    this.pendingAttempt = pending;
+    await pending;
   };
 
   finishSolved = async () => {
     const solvedMs = Math.min(Date.now() - this.startedAt, 60 * 60 * 1000);
     this.feedback = { kind: 'success', text: `Solved in ${formatDuration(solvedMs)}.` };
     this.board?.set({ movable: { color: undefined, dests: new Map() } });
-    await this.postAttempt('solved');
+    const pending = this.postAttempt('solved');
+    this.pendingAttempt = pending;
+    const recorded = await pending;
+    // Solving correctly moves on by itself; do not advance if recording failed.
+    if (recorded) await this.nextPuzzle();
   };
 
-  postAttempt = async (result: 'solved' | 'failed') => {
+  postAttempt = async (result: 'solved' | 'failed'): Promise<boolean> => {
     const puzzle = this.next?.puzzle;
-    if (this.attemptSent || !puzzle || !this.session) return;
+    if (this.attemptSent || !puzzle || !this.session) return false;
     this.attemptSent = true;
     this.stopTimer();
     const durationMs = Math.min(Date.now() - this.startedAt, 60 * 60 * 1000);
@@ -242,6 +250,7 @@ export class WoodpeckerRunPage {
     }
     if (recorded) void this.loadSubmissions();
     this.redraw();
+    return recorded;
   };
 
   retry = () => {
@@ -276,7 +285,11 @@ export class WoodpeckerRunPage {
     this.redraw();
   };
 
-  nextPuzzle = () => this.load();
+  nextPuzzle = async () => {
+    // Ensure a failed attempt is recorded before fetching the next puzzle.
+    if (this.pendingAttempt) await this.pendingAttempt;
+    await this.load();
+  };
 
   createFollowUp = async () => {
     const report = this.report;
@@ -438,6 +451,7 @@ export class WoodpeckerRunPage {
     if (this.phase === 'choice')
       return h('div.d-flex.gap-2', [
         h('button.btn.btn-warning', { on: { click: this.retry } }, 'Retry'),
+        h('button.btn.btn-outline-secondary', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
         h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution'),
       ]);
     if (this.phase === 'solution' || this.practiceSolved)
