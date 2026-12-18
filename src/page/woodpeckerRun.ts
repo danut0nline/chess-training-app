@@ -5,12 +5,13 @@ import type { Api } from '@lichess-org/chessground/api';
 import type { Config } from '@lichess-org/chessground/config';
 import type { Dests, Key } from '@lichess-org/chessground/types';
 import { App } from '../app';
-import type { Me } from '../auth';
+import { apiUrl, type Me } from '../auth';
 import layout from '../view/layout';
 import { href } from '../view/util';
 import { PuzzleSession } from '../puzzle/session';
 import { apiGet, apiPost } from '../woodpecker/api';
 import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
+import type { LichessSubmissionSummary } from '../../shared/lichess';
 import type { NextPuzzle, Report, Run, WoodpeckerSet } from '../../shared/woodpecker';
 
 type Phase = 'playing' | 'choice' | 'practice' | 'solution';
@@ -40,6 +41,8 @@ export class WoodpeckerRunPage {
   feedback?: { kind: 'success' | 'danger' | 'info'; text: string };
   attemptSent = false;
   report?: Report;
+  submissions?: LichessSubmissionSummary;
+  syncing = false;
   error?: string;
 
   constructor(app: App, me: Me, runId: string) {
@@ -47,9 +50,44 @@ export class WoodpeckerRunPage {
     this.me = me;
     this.runId = runId;
     this.load();
+    this.loadSubmissions();
   }
 
   redraw = () => this.app.redraw(this.render());
+
+  loadSubmissions = async () => {
+    try {
+      const summary = await apiGet<LichessSubmissionSummary>(`/runs/${this.runId}/submissions`);
+      if (summary) {
+        this.submissions = summary;
+        this.redraw();
+      }
+    } catch {
+      // Submission status is supplementary; never break the trainer over it.
+    }
+  };
+
+  retrySubmissions = async () => {
+    if (this.syncing) return;
+    this.syncing = true;
+    this.redraw();
+    try {
+      const summary = await apiPost<LichessSubmissionSummary>('/submissions/retry', {
+        runId: this.runId,
+      });
+      if (summary) this.submissions = summary;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.submissions = {
+        sent: this.submissions?.sent ?? 0,
+        pending: this.submissions?.pending ?? 0,
+        lastError: message,
+        needsReconnect: this.submissions?.needsReconnect ?? false,
+      };
+    }
+    this.syncing = false;
+    this.redraw();
+  };
 
   load = async () => {
     try {
@@ -187,6 +225,7 @@ export class WoodpeckerRunPage {
     this.attemptSent = true;
     this.stopTimer();
     const durationMs = Math.min(Date.now() - this.startedAt, 60 * 60 * 1000);
+    let recorded = false;
     try {
       const run = await apiPost<Run>(`/runs/${this.runId}/attempts`, {
         puzzleId: puzzle.id,
@@ -197,9 +236,11 @@ export class WoodpeckerRunPage {
         ...(result === 'failed' ? { failedAtMove: this.session.userMovesPlayed + 1 } : {}),
       });
       if (this.next) this.next.run = run;
+      recorded = true;
     } catch (err) {
       this.feedback = { kind: 'danger', text: err instanceof Error ? err.message : String(err) };
     }
+    if (recorded) void this.loadSubmissions();
     this.redraw();
   };
 
@@ -284,6 +325,19 @@ export class WoodpeckerRunPage {
         { attrs: { style: 'height: 8px' } },
         h('div.progress-bar', { attrs: { style: `width: ${pct}%` } }),
       ),
+      this.renderSubmissionLine(),
+    ]);
+  };
+
+  renderSubmissionLine = () => {
+    const s = this.submissions;
+    if (!s) return undefined;
+    return h('p.text-body-secondary.small.mb-3', [
+      h('span', `Lichess sync: ${s.sent} sent · ${s.pending} pending`),
+      s.lastError ? h('span.text-danger.ms-2', `Last error: ${s.lastError}`) : undefined,
+      s.needsReconnect
+        ? h('a.ms-2', { attrs: { href: apiUrl('/api/auth/login') } }, 'Reconnect Lichess')
+        : undefined,
     ]);
   };
 
@@ -402,6 +456,8 @@ export class WoodpeckerRunPage {
         statCard('Failed', `${report.failed}`),
         statCard('Total time', formatDuration(report.totalMs)),
       ]),
+      h('h3', 'Lichess sync'),
+      this.renderSubmissions(),
       h('h3', 'Rounds'),
       table(
         ['Round', 'Puzzles', 'Accuracy', 'Avg time'],
@@ -432,6 +488,36 @@ export class WoodpeckerRunPage {
         'Back to set',
       ),
     ]);
+  };
+
+  renderSubmissions = () => {
+    const s = this.submissions;
+    if (!s) return h('p.text-body-secondary', 'Loading Lichess sync status...');
+    return h(
+      'div.card.mb-4',
+      h('div.card-body', [
+        h('div.d-flex.align-items-center.gap-2.mb-2', [
+          h('span.badge.text-bg-success', `${s.sent} sent`),
+          h('span.badge.text-bg-secondary', `${s.pending} pending`),
+        ]),
+        s.lastError ? h('div.alert.alert-warning.mb-2', s.lastError) : undefined,
+        h('div.d-flex.gap-2', [
+          s.pending > 0
+            ? h(
+                'button.btn.btn-outline-primary',
+                {
+                  attrs: this.syncing ? { disabled: 'disabled' } : {},
+                  on: { click: this.retrySubmissions },
+                },
+                this.syncing ? 'Retrying...' : 'Retry pending',
+              )
+            : undefined,
+          s.needsReconnect
+            ? h('a.btn.btn-primary', { attrs: { href: apiUrl('/api/auth/login') } }, 'Reconnect Lichess')
+            : undefined,
+        ]),
+      ]),
+    );
   };
 
   renderWeaknesses = () => {

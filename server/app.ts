@@ -3,6 +3,7 @@ import { authRoutes } from './auth.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import type { Env } from './middleware.ts';
+import { statsRoutes } from './stats.ts';
 import { woodpeckerRoutes } from './woodpecker.ts';
 
 export interface AppDeps {
@@ -25,6 +26,7 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
 
   app.get('/api/health', c => c.json({ ok: true }));
   app.route('/api/auth', authRoutes({ db, config, fetch }));
-  app.route('/api/woodpecker', woodpeckerRoutes({ db, config }));
+  app.route('/api/woodpecker', woodpeckerRoutes({ db, config, fetch }));
+  app.route('/api/stats', statsRoutes({ db, config, fetch }));
   return app;
 }

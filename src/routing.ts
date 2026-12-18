@@ -6,6 +6,7 @@ import { BASE_PATH } from './util';
 import { Woodpecker } from './page/woodpecker';
 import { WoodpeckerSetPage } from './page/woodpeckerSet';
 import { WoodpeckerRunPage } from './page/woodpeckerRun';
+import { Stats } from './page/stats';
 
 export default function (app: App) {
   const withAuth = (f: (me: Me) => void) => {
@@ -33,6 +34,7 @@ export default function (app: App) {
   page('/endpoint/woodpecker/runs/:id', ctx =>
     withAuth(me => new WoodpeckerRunPage(app, me, ctx.params.id).redraw()),
   );
+  page('/endpoint/stats', _ => withAuth(me => new Stats(app, me).redraw()));
   page('/too-many-requests', _ => app.tooManyRequests());
   page('*', _ => app.notFound());
   page({ hashbang: true });

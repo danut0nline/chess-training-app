@@ -87,4 +87,24 @@ export const SCHEMA: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_attempts_run ON attempts(run_id, round)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_attempts_unique ON attempts(run_id, puzzle_id, round)`,
+  `CREATE TABLE IF NOT EXISTS lichess_submissions (
+    attempt_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    puzzle_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    error TEXT,
+    needs_reconnect INTEGER NOT NULL DEFAULT 0,
+    submitted_at INTEGER,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_lichess_submissions_user ON lichess_submissions(user_id, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_lichess_submissions_run ON lichess_submissions(run_id)`,
+  `CREATE TABLE IF NOT EXISTS lichess_dashboard (
+    user_id TEXT NOT NULL,
+    days INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, days)
+  )`,
 ];

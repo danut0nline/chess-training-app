@@ -5,9 +5,11 @@ import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
 import { buildReport, type Attempt } from './evaluation.ts';
+import { ReconnectError, submitPuzzleSolutions } from './lichess.ts';
 import { libraryInfo, pickPuzzles, puzzlesByIds, setPuzzleIds, themesForPuzzles } from './puzzles.ts';
 import { seededShuffle } from './random.ts';
 import { THEMES } from '../shared/woodpecker.ts';
+import type { LichessSubmissionSummary } from '../shared/lichess.ts';
 import type {
   AttemptInput,
   CreateSetInput,
@@ -20,9 +22,11 @@ import type {
 const MAX_SET_SIZE = 500;
 const MAX_REPETITIONS = 20;
 const MAX_ATTEMPT_MS = 60 * 60 * 1000;
+// lila validates `solutions.size < 100`, so 99 is the largest valid batch.
+const MAX_SUBMISSION_BATCH = 99;
 
-export function woodpeckerRoutes(deps: { db: Db; config: Config }): Hono<Env> {
-  const { db } = deps;
+export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof fetch }): Hono<Env> {
+  const { db, config, fetch: fetchImpl } = deps;
   const app = new Hono<Env>();
   app.use('*', requireUser(db));
 
@@ -59,6 +63,118 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config }): Hono<Env> {
       args: [setId],
     });
     return Number(res.rows[0]?.n ?? 0);
+  };
+
+  const submissionSummary = async (userId: string, runId?: string): Promise<LichessSubmissionSummary> => {
+    const scope = runId === undefined ? 'user_id = ?' : 'user_id = ? AND run_id = ?';
+    const args = runId === undefined ? [userId] : [userId, runId];
+    const counts = await db.execute({
+      sql: `SELECT status, COUNT(*) AS n FROM lichess_submissions WHERE ${scope} GROUP BY status`,
+      args,
+    });
+    let sent = 0;
+    let pending = 0;
+    for (const row of counts.rows) {
+      if (String(row.status) === 'sent') sent = Number(row.n);
+      else if (String(row.status) === 'pending') pending = Number(row.n);
+    }
+    let lastError: string | undefined;
+    let needsReconnect = false;
+    if (pending > 0) {
+      const latest = await db.execute({
+        sql: `SELECT error, needs_reconnect FROM lichess_submissions
+              WHERE ${scope} AND status = 'pending' AND error IS NOT NULL
+              ORDER BY updated_at DESC LIMIT 1`,
+        args,
+      });
+      const row = latest.rows[0];
+      if (row) {
+        lastError = String(row.error);
+        needsReconnect = Number(row.needs_reconnect) === 1;
+      }
+      if (!needsReconnect) {
+        const reconnect = await db.execute({
+          sql: `SELECT 1 AS ok FROM lichess_submissions
+                WHERE ${scope} AND status = 'pending' AND needs_reconnect = 1 LIMIT 1`,
+          args,
+        });
+        needsReconnect = reconnect.rows.length > 0;
+      }
+    }
+    return {
+      sent,
+      pending,
+      ...(lastError === undefined ? {} : { lastError }),
+      needsReconnect,
+    };
+  };
+
+  // Submits up to one Lichess batch of pending attempts for a user (optionally scoped
+  // to a run) and persists the outcome. Never throws for Lichess failures.
+  const flushPendingSubmissions = async (
+    userId: string,
+    runId?: string,
+  ): Promise<LichessSubmissionSummary> => {
+    const scope = runId === undefined ? 's.user_id = ?' : 's.user_id = ? AND s.run_id = ?';
+    const args = runId === undefined ? [userId] : [userId, runId];
+    const pending = await db.execute({
+      sql: `SELECT s.attempt_id, s.puzzle_id, a.result
+            FROM lichess_submissions s
+            JOIN attempts a ON a.id = s.attempt_id
+            WHERE ${scope} AND s.status = 'pending'
+            ORDER BY s.updated_at, s.attempt_id
+            LIMIT ${MAX_SUBMISSION_BATCH}`,
+      args,
+    });
+    if (!pending.rows.length) return submissionSummary(userId, runId);
+
+    const attemptIds = pending.rows.map(row => String(row.attempt_id));
+    const solutions = pending.rows.map(row => ({
+      id: String(row.puzzle_id),
+      win: String(row.result) === 'solved',
+      rated: true,
+    }));
+
+    try {
+      const accepted = await submitPuzzleSolutions(db, config, userId, fetchImpl, solutions);
+      const now = Date.now();
+      const acceptedAttempts = pending.rows.filter(row => accepted.has(String(row.puzzle_id)));
+      const rejectedAttempts = pending.rows.filter(row => !accepted.has(String(row.puzzle_id)));
+      if (acceptedAttempts.length) {
+        const acceptedIds = acceptedAttempts.map(row => String(row.attempt_id));
+        const placeholders = acceptedIds.map(() => '?').join(', ');
+        await db.execute({
+          sql: `UPDATE lichess_submissions
+                SET status = 'sent', error = NULL, needs_reconnect = 0, submitted_at = ?, updated_at = ?
+                WHERE attempt_id IN (${placeholders})`,
+          args: [now, now, ...acceptedIds],
+        });
+        await db.execute({ sql: 'DELETE FROM lichess_dashboard WHERE user_id = ?', args: [userId] });
+      }
+      if (rejectedAttempts.length) {
+        const rejectedIds = rejectedAttempts.map(row => String(row.attempt_id));
+        const rejectedPuzzles = [...new Set(rejectedAttempts.map(row => String(row.puzzle_id)))];
+        const placeholders = rejectedIds.map(() => '?').join(', ');
+        await db.execute({
+          sql: `UPDATE lichess_submissions
+                SET error = ?, needs_reconnect = 0, updated_at = ?
+                WHERE attempt_id IN (${placeholders})`,
+          args: [`Lichess did not accept puzzle ${rejectedPuzzles.join(', ')}`, now, ...rejectedIds],
+        });
+      }
+    } catch (err) {
+      const now = Date.now();
+      const message = err instanceof Error ? err.message : String(err);
+      const needsReconnect = err instanceof ReconnectError ? 1 : 0;
+      const placeholders = attemptIds.map(() => '?').join(', ');
+      await db.execute({
+        sql: `UPDATE lichess_submissions
+              SET error = ?, needs_reconnect = ?, updated_at = ?
+              WHERE attempt_id IN (${placeholders})`,
+        args: [message, needsReconnect, now, ...attemptIds],
+      });
+    }
+    return submissionSummary(userId, runId);
   };
 
   const runSummary = async (run: Row, set: Row): Promise<Run> => {
@@ -204,6 +320,10 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config }): Hono<Env> {
     await db.batch(
       [
         {
+          sql: 'DELETE FROM lichess_submissions WHERE run_id IN (SELECT id FROM runs WHERE set_id = ?)',
+          args: [String(set.id)],
+        },
+        {
           sql: 'DELETE FROM attempts WHERE run_id IN (SELECT id FROM runs WHERE set_id = ?)',
           args: [String(set.id)],
         },
@@ -251,6 +371,7 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config }): Hono<Env> {
     if (!run) return c.json({ error: 'Not found' }, 404);
     await db.batch(
       [
+        { sql: 'DELETE FROM lichess_submissions WHERE run_id = ?', args: [String(run.id)] },
         { sql: 'DELETE FROM attempts WHERE run_id = ?', args: [String(run.id)] },
         { sql: 'DELETE FROM runs WHERE id = ? AND user_id = ?', args: [String(run.id), c.get('user').id] },
       ],
@@ -312,12 +433,13 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config }): Hono<Env> {
     if (!belongs.rows.length) return c.json({ error: 'Puzzle does not belong to this set' }, 422);
 
     const now = Date.now();
+    const attemptId = randomUUID();
     try {
       await db.execute({
         sql: `INSERT INTO attempts (id, run_id, puzzle_id, round, started_at, duration_ms, result, moves_played, failed_at_move)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
-          randomUUID(),
+          attemptId,
           String(run.id),
           parsed.puzzleId,
           parsed.round,
@@ -333,11 +455,37 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config }): Hono<Env> {
       throw err;
     }
 
+    // Only the first attempt of a puzzle in a run is sent to Lichess; later
+    // repetitions are practice and should not rewrite Lichess history.
+    try {
+      const firstAttempt = await db.execute({
+        sql: 'SELECT COUNT(*) AS n FROM attempts WHERE run_id = ? AND puzzle_id = ?',
+        args: [String(run.id), parsed.puzzleId],
+      });
+      if (Number(firstAttempt.rows[0]?.n ?? 0) === 1) {
+        await db.execute({
+          sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
+                VALUES (?, ?, ?, ?, 'pending', ?)`,
+          args: [attemptId, c.get('user').id, String(run.id), parsed.puzzleId, Date.now()],
+        });
+      }
+    } catch (err) {
+      console.warn('Failed to queue puzzle result for Lichess', err);
+    }
+
     const summary = await runSummary(run, set);
     if (summary.total >= summary.setSize * summary.rounds && String(run.status) === 'active') {
       await finishRun(run, set);
       summary.status = 'finished';
       summary.finishedAt = Date.now();
+    }
+
+    // Best-effort sync: also flushes any results left pending from earlier
+    // failures. The local attempt has already succeeded at this point.
+    try {
+      await flushPendingSubmissions(c.get('user').id);
+    } catch (err) {
+      console.warn('Failed to sync puzzle results to Lichess', err);
     }
     return c.json(summary);
   });
@@ -349,6 +497,30 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config }): Hono<Env> {
     const set = await getSet(c.get('user').id, String(run.set_id));
     if (!set) return c.json({ error: 'Not found' }, 404);
     return c.json(await computeReport(run, set));
+  });
+
+  app.get('/runs/:id/submissions', async c => {
+    const run = await getRun(c.get('user').id, c.req.param('id'));
+    if (!run) return c.json({ error: 'Not found' }, 404);
+    return c.json(await submissionSummary(c.get('user').id, String(run.id)));
+  });
+
+  app.post('/submissions/retry', async c => {
+    let runId: string | undefined;
+    try {
+      const body: unknown = await c.req.json();
+      if (typeof body === 'object' && body !== null) {
+        const candidate = (body as Record<string, unknown>).runId;
+        if (typeof candidate === 'string' && candidate) runId = candidate;
+      }
+    } catch {
+      // Body is optional.
+    }
+    if (runId !== undefined) {
+      const run = await getRun(c.get('user').id, runId);
+      if (!run) return c.json({ error: 'Not found' }, 404);
+    }
+    return c.json(await flushPendingSubmissions(c.get('user').id, runId));
   });
 
   return app;

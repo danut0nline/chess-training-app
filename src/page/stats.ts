@@ -1,0 +1,239 @@
+import { h } from 'snabbdom';
+import { App } from '../app';
+import { apiUrl, type Me } from '../auth';
+import layout from '../view/layout';
+import { timeFormat } from '../view/util';
+import { formatPercent, themeLabel } from '../woodpecker/util';
+import { fetchStatsDashboard, StatsApiError } from '../stats/api';
+import { LICHESS_DASHBOARD_DAYS } from '../../shared/lichess';
+import type { PuzzlePerformance, StatsDashboard } from '../../shared/lichess';
+
+interface ThemeRow {
+  key: string;
+  theme: string;
+  results: PuzzlePerformance;
+}
+
+const accuracy = (results: PuzzlePerformance): number =>
+  results.nb > 0 ? results.firstWins / results.nb : 0;
+
+const failed = (results: PuzzlePerformance): number => Math.max(0, results.nb - results.firstWins);
+
+export class Stats {
+  readonly app: App;
+  readonly me: Me;
+  days = 30;
+  data?: StatsDashboard;
+  busy = false;
+  error?: string;
+  needsReconnect = false;
+  reconnectMessage?: string;
+
+  constructor(app: App, me: Me) {
+    this.app = app;
+    this.me = me;
+    this.load();
+  }
+
+  redraw = () => this.app.redraw(this.render());
+
+  load = async (refresh = false) => {
+    if (this.busy) return;
+    this.busy = true;
+    this.error = undefined;
+    this.redraw();
+    try {
+      this.data = await fetchStatsDashboard(this.days, refresh);
+      this.needsReconnect = false;
+      this.reconnectMessage = undefined;
+    } catch (err) {
+      if (err instanceof StatsApiError && err.code === 'reconnect') {
+        this.needsReconnect = true;
+        this.reconnectMessage = err.message;
+      } else {
+        this.error = err instanceof Error ? err.message : String(err);
+      }
+    }
+    this.busy = false;
+    this.redraw();
+  };
+
+  changeDays = (days: number) => {
+    if (days === this.days || this.busy) return;
+    this.days = days;
+    this.data = undefined;
+    this.error = undefined;
+    this.needsReconnect = false;
+    this.reconnectMessage = undefined;
+    void this.load();
+  };
+
+  render = () =>
+    layout(
+      this.app,
+      h('div', [
+        h('h1.mt-5', 'Lichess stats'),
+        h(
+          'p.lead',
+          'Your Lichess puzzle dashboard performance, grouped by theme. These stats are separate from Woodpecker stats.',
+        ),
+        this.renderControls(),
+        this.needsReconnect ? this.renderReconnect() : undefined,
+        this.error ? h('div.alert.alert-danger', this.error) : undefined,
+        this.data
+          ? this.renderDashboard(this.data)
+          : this.busy
+            ? h('div.m-5', h('div.spinner-border', { attrs: { role: 'status' } }))
+            : undefined,
+      ]),
+    );
+
+  renderControls = () => {
+    const data = this.data;
+    return h('div.d-flex.flex-wrap.align-items-center.gap-2.mb-3', [
+      h('label.form-label.mb-0', { attrs: { for: 'stats-days' } }, 'Period'),
+      h(
+        'select.form-select.w-auto',
+        {
+          attrs: { id: 'stats-days', ...(this.busy ? { disabled: 'disabled' } : {}) },
+          on: {
+            change: (e: Event) => this.changeDays(Number((e.target as HTMLSelectElement).value)),
+          },
+        },
+        LICHESS_DASHBOARD_DAYS.map(d =>
+          h(
+            'option',
+            { attrs: { value: d, ...(d === this.days ? { selected: 'selected' } : {}) } },
+            `${d} days`,
+          ),
+        ),
+      ),
+      h(
+        'button.btn.btn-outline-primary',
+        {
+          attrs: this.busy ? { disabled: 'disabled' } : {},
+          on: { click: () => this.load(true) },
+        },
+        this.busy ? 'Loading...' : 'Refresh',
+      ),
+      data
+        ? h(
+            'span.text-body-secondary.small.ms-2',
+            `Last updated ${timeFormat(new Date(data.fetchedAt))}${data.cached ? ' (cached)' : ''}`,
+          )
+        : undefined,
+    ]);
+  };
+
+  renderReconnect = () =>
+    h('div.alert.alert-warning', [
+      h(
+        'div.mb-2',
+        this.reconnectMessage ?? 'Reconnect Lichess to grant puzzle:read and puzzle:write access.',
+      ),
+      h('a.btn.btn-primary', { attrs: { href: apiUrl('/api/auth/login') } }, 'Reconnect Lichess'),
+    ]);
+
+  renderDashboard = (data: StatsDashboard) => {
+    const dashboard = data.dashboard;
+    const g = dashboard.global;
+    const themes: ThemeRow[] = Object.entries(dashboard.themes).map(([key, entry]) => ({
+      key,
+      theme: entry.theme || themeLabel(key),
+      results: entry.results,
+    }));
+    const ranked = themes
+      .filter(t => t.results.nb > g.nb / 40)
+      .sort((a, b) => a.results.performance - b.results.performance || b.results.nb - a.results.nb);
+    const improvement = ranked
+      .filter(t => failed(t.results) >= 3 && t.results.performance < g.performance)
+      .slice(0, 8);
+    const strengths = ranked
+      .filter(t => t.results.firstWins >= 3 && t.results.performance > g.performance)
+      .slice(-8)
+      .reverse();
+
+    return h('div', [
+      g.nb === 0 ? h('div.alert.alert-info', 'No puzzles played in this period.') : undefined,
+      h('div.row.mb-3', [
+        statCard('Performance', String(g.performance)),
+        statCard('Puzzles played', g.nb.toLocaleString()),
+        statCard('First-try wins', g.firstWins.toLocaleString()),
+        statCard('Failed', failed(g).toLocaleString()),
+        statCard('Accuracy', formatPercent(accuracy(g))),
+        statCard('Avg puzzle rating', String(g.puzzleRatingAvg)),
+        statCard('Replay wins', g.replayWins.toLocaleString()),
+      ]),
+      h('h2', 'Strengths'),
+      renderThemeList(strengths, 'text-bg-success', 'Not enough theme data to identify strengths yet.'),
+      h('h2', 'Improvement areas'),
+      renderThemeList(
+        improvement,
+        'text-bg-danger',
+        'Not enough theme data to identify improvement areas yet.',
+      ),
+      h('h2', 'Themes'),
+      this.renderThemes(themes),
+    ]);
+  };
+
+  renderThemes = (themes: ThemeRow[]) => {
+    if (!themes.length) return h('p.text-body-secondary', 'No theme data for this period.');
+    const rows = [...themes].sort(
+      (a, b) => accuracy(b.results) - accuracy(a.results) || b.results.nb - a.results.nb,
+    );
+    return h('table.table.table-sm.table-striped.mb-4', [
+      h(
+        'thead',
+        h(
+          'tr',
+          ['Theme', 'Played', 'First-try wins', 'Failed', 'Replay wins', 'Accuracy', 'Performance'].map(
+            label => h('th', label),
+          ),
+        ),
+      ),
+      h(
+        'tbody',
+        rows.map(t =>
+          h('tr', [
+            h('td', t.theme),
+            h('td', String(t.results.nb)),
+            h('td', String(t.results.firstWins)),
+            h('td', String(failed(t.results))),
+            h('td', String(t.results.replayWins)),
+            h('td', formatPercent(accuracy(t.results))),
+            h('td', String(t.results.performance)),
+          ]),
+        ),
+      ),
+    ]);
+  };
+}
+
+const statCard = (label: string, value: string) =>
+  h(
+    'div.col-6.col-md-3.mb-2',
+    h(
+      'div.card.text-center',
+      h('div.card-body', [h('div.display-6', value), h('div.text-body-secondary', label)]),
+    ),
+  );
+
+const renderThemeList = (items: ThemeRow[], badgeClass: string, empty: string) =>
+  items.length
+    ? h(
+        'div.list-group.mb-4',
+        items.map(t =>
+          h('div.list-group-item.d-flex.justify-content-between', [
+            h('span', t.theme),
+            h('span', [
+              h(`span.badge.${badgeClass}.me-2`, String(t.results.performance)),
+              h(
+                'span.text-body-secondary.small',
+                `${formatPercent(accuracy(t.results))} · ${t.results.nb} played`,
+              ),
+            ]),
+          ]),
+        ),
+      )
+    : h('p.text-body-secondary.mb-4', empty);

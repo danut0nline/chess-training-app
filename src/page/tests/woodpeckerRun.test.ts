@@ -168,4 +168,24 @@ describe('WoodpeckerRunPage', () => {
     );
     await vi.waitFor(() => expect(document.querySelector('.promotion-overlay')).toBeNull());
   });
+
+  it('shows Lichess sync status, reconnect link and retries pending results', async () => {
+    vi.mocked(apiGet).mockResolvedValueOnce(next).mockResolvedValueOnce({
+      sent: 0,
+      pending: 1,
+      lastError: 'Lichess puzzle submission failed (500)',
+      needsReconnect: true,
+    });
+    const page = new WoodpeckerRunPage(app(), me, 'run1');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Lichess sync: 0 sent · 1 pending'));
+    expect(document.body.textContent).toContain('Lichess puzzle submission failed (500)');
+    const reconnect = document.querySelector<HTMLAnchorElement>('a.ms-2');
+    expect(reconnect?.getAttribute('href')).toContain('/api/auth/login');
+
+    vi.mocked(apiPost).mockResolvedValueOnce({ sent: 1, pending: 0, needsReconnect: false });
+    await page.retrySubmissions();
+    expect(vi.mocked(apiPost)).toHaveBeenCalledWith('/submissions/retry', { runId: 'run1' });
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Lichess sync: 1 sent · 0 pending'));
+    expect(document.body.textContent).not.toContain('Reconnect Lichess');
+  });
 });

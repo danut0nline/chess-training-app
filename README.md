@@ -46,12 +46,21 @@ pnpm import-puzzles --limit 5000
 
 The import is idempotent and resumable.
 
+## Lichess puzzle sync and stats
+
+Woodpecker automatically submits the first attempt of each puzzle in a run (solved or failed) to your Lichess puzzle history as a rated puzzle result. Later repetitions are practice and are not re-sent. Failed submissions stay pending and are retried on the next attempt or with the **Retry pending** action on the run page.
+
+The **Lichess stats** endpoint (`/endpoint/stats`) loads your [Lichess puzzle dashboard](https://lichess.org/training/dashboard/30/dashboard) aggregate for a selectable lookback period, cached per user and refreshed on demand. Lichess stats are kept separate from Woodpecker stats.
+
+Both features require the `puzzle:read` and `puzzle:write` OAuth scopes (`OAUTH_SCOPES=puzzle:read puzzle:write`). Existing sessions need to log out and log back in once after enabling the scopes; the UI offers a **Reconnect Lichess** prompt if Lichess rejects the token.
+
 ## Configuration
 
 All configuration lives in `.env` (see `.env.example`) and is read by the API server:
 
 - `LICHESS_HOST` - Lichess instance (default `https://lichess.org`)
 - `APP_URL`, `OAUTH_CLIENT_ID`, `OAUTH_REDIRECT_URL` - OAuth (the redirect URL must be registered for the client)
+- `OAUTH_SCOPES` - set to `puzzle:read puzzle:write` for the Lichess dashboard stats and puzzle result sync; re-login once after changing it
 - `DATABASE_URL`, `DATABASE_AUTH_TOKEN` - `file:local.db` locally, Turso in production
 - `TOKEN_ENCRYPTION_KEY` - 32-byte base64 key; Lichess tokens are AES-GCM encrypted at rest
 
