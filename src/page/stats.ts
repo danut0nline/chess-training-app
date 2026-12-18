@@ -1,12 +1,15 @@
 import { h } from 'snabbdom';
+import page from 'page';
 import { App } from '../app';
 import { apiUrl, type Me } from '../auth';
 import layout from '../view/layout';
 import { timeFormat } from '../view/util';
+import { apiPost } from '../woodpecker/api';
 import { formatPercent, themeLabel } from '../woodpecker/util';
 import { fetchStatsDashboard, StatsApiError } from '../stats/api';
 import { LICHESS_DASHBOARD_DAYS } from '../../shared/lichess';
 import type { PuzzlePerformance, StatsDashboard } from '../../shared/lichess';
+import type { WoodpeckerSet } from '../../shared/woodpecker';
 
 interface ThemeRow {
   key: string;
@@ -28,6 +31,7 @@ export class Stats {
   error?: string;
   needsReconnect = false;
   reconnectMessage?: string;
+  creatingSet = false;
 
   constructor(app: App, me: Me) {
     this.app = app;
@@ -36,6 +40,28 @@ export class Stats {
   }
 
   redraw = () => this.app.redraw(this.render());
+
+  createImprovementSet = async (improvement: ThemeRow[]) => {
+    if (this.creatingSet || !improvement.length) return;
+    this.creatingSet = true;
+    this.error = undefined;
+    this.redraw();
+    try {
+      const set = await apiPost<WoodpeckerSet>('/sets', {
+        name: `Lichess improvement areas (${this.days} days)`,
+        themes: improvement.slice(0, 5).map(t => t.key),
+        ratingMin: 0,
+        ratingMax: 4000,
+        puzzleCount: 100,
+        repetitions: 4,
+      });
+      page(`/endpoint/woodpecker/sets/${set.id}`);
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+      this.creatingSet = false;
+      this.redraw();
+    }
+  };
 
   load = async (refresh = false) => {
     if (this.busy) return;
@@ -172,6 +198,21 @@ export class Stats {
         'text-bg-danger',
         'Not enough theme data to identify improvement areas yet.',
       ),
+      improvement.length
+        ? h(
+            'div.mb-4',
+            h(
+              'button.btn.btn-success',
+              {
+                attrs: this.creatingSet ? { disabled: 'disabled' } : {},
+                on: { click: () => this.createImprovementSet(improvement) },
+              },
+              this.creatingSet
+                ? 'Creating Woodpecker set...'
+                : 'Create Woodpecker set from top 5 improvement areas',
+            ),
+          )
+        : undefined,
       h('h2', 'Themes'),
       this.renderThemes(themes),
     ]);

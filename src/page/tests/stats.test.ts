@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 import { attributesModule, classModule, eventListenersModule, h, init, type VNode } from 'snabbdom';
+import navigate from 'page';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { App } from '../../app';
 import type { Me } from '../../auth';
 import type { PuzzleDashboard, StatsDashboard } from '../../../shared/lichess';
+import type { WoodpeckerSet } from '../../../shared/woodpecker';
+import { apiPost } from '../../woodpecker/api';
 import { fetchStatsDashboard, StatsApiError } from '../../stats/api';
 import { Stats } from '../stats';
 
+vi.mock('page', () => ({ default: vi.fn() }));
+vi.mock('../../woodpecker/api', () => ({ apiPost: vi.fn() }));
 vi.mock('../../stats/api', async importOriginal => {
   const actual = await importOriginal<typeof import('../../stats/api')>();
   return { ...actual, fetchStatsDashboard: vi.fn() };
@@ -62,6 +67,8 @@ describe('Stats page', () => {
     patch = init([attributesModule, eventListenersModule, classModule]);
     vnode = patch(document.getElementById('app')!, h('div'));
     vi.mocked(fetchStatsDashboard).mockReset();
+    vi.mocked(apiPost).mockReset();
+    vi.mocked(navigate).mockReset();
   });
 
   afterEach(() => {
@@ -118,6 +125,90 @@ describe('Stats page', () => {
     select.value = '7';
     select.dispatchEvent(new Event('change'));
     await vi.waitFor(() => expect(fetchStatsDashboard).toHaveBeenCalledWith(7, false));
+  });
+
+  it('creates a 100-puzzle Woodpecker set from the top 5 improvement areas', async () => {
+    const dashboard: PuzzleDashboard = {
+      days: 30,
+      global: {
+        nb: 100,
+        firstWins: 60,
+        replayWins: 0,
+        puzzleRatingAvg: 1500,
+        performance: 2000,
+      },
+      themes: {
+        fork: {
+          theme: 'Fork',
+          results: { nb: 10, firstWins: 5, replayWins: 0, puzzleRatingAvg: 1400, performance: 1500 },
+        },
+        pin: {
+          theme: 'Pin',
+          results: { nb: 10, firstWins: 5, replayWins: 0, puzzleRatingAvg: 1400, performance: 1550 },
+        },
+        skewer: {
+          theme: 'Skewer',
+          results: { nb: 10, firstWins: 5, replayWins: 0, puzzleRatingAvg: 1400, performance: 1600 },
+        },
+        trappedPiece: {
+          theme: 'Trapped piece',
+          results: { nb: 10, firstWins: 5, replayWins: 0, puzzleRatingAvg: 1400, performance: 1650 },
+        },
+        kingsideAttack: {
+          theme: 'Kingside attack',
+          results: { nb: 10, firstWins: 5, replayWins: 0, puzzleRatingAvg: 1400, performance: 1700 },
+        },
+        endgame: {
+          theme: 'Endgame',
+          results: { nb: 10, firstWins: 5, replayWins: 0, puzzleRatingAvg: 1400, performance: 1750 },
+        },
+      },
+    };
+    vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats({ dashboard }));
+    vi.mocked(apiPost).mockResolvedValueOnce({ id: 'set42' } as WoodpeckerSet);
+    await render();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Improvement areas'));
+    const button = [...document.querySelectorAll('button')].find(b =>
+      b.textContent?.includes('Create Woodpecker set'),
+    );
+    expect(button).toBeTruthy();
+    button!.click();
+
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
+    expect(apiPost).toHaveBeenCalledWith('/sets', {
+      name: 'Lichess improvement areas (30 days)',
+      themes: ['fork', 'pin', 'skewer', 'trappedPiece', 'kingsideAttack'],
+      ratingMin: 0,
+      ratingMax: 4000,
+      puzzleCount: 100,
+      repetitions: 4,
+    });
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/endpoint/woodpecker/sets/set42'));
+  });
+
+  it('does not offer Woodpecker set creation without improvement areas', async () => {
+    vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(
+      sampleStats({
+        dashboard: {
+          days: 30,
+          global: {
+            nb: 0,
+            firstWins: 0,
+            replayWins: 0,
+            puzzleRatingAvg: 0,
+            performance: 0,
+          },
+          themes: {},
+        },
+      }),
+    );
+    await render();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('No puzzles played in this period.'));
+    expect(
+      [...document.querySelectorAll('button')].some(b => b.textContent?.includes('Create Woodpecker set')),
+    ).toBe(false);
   });
 
   it('prompts to reconnect Lichess when the dashboard reports reconnect', async () => {
