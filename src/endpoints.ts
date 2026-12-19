@@ -7,7 +7,7 @@ interface Endpoint {
 export const endpoints: Endpoint[] = [
   {
     name: 'Daily plan',
-    desc: 'Review due puzzles plus ten random puzzles in your rating range',
+    desc: 'Review due puzzles plus a random or weakness-focused session in your rating range',
     path: '/endpoint/daily-plan',
   },
   {

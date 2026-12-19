@@ -1,4 +1,4 @@
-// Runs the schema migrations against DATABASE_URL (local file or Turso).
+// Runs the schema migrations against TURSO_DATABASE_URL (local file or Turso).
 import { loadConfig } from '../server/config.ts';
 import { createDb, migrate } from '../server/db.ts';
 

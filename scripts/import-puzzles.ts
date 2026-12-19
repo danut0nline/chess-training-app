@@ -2,7 +2,7 @@
 //   pnpm import-puzzles                        # full official dump from database.lichess.org
 //   pnpm import-puzzles --file sample.csv       # local CSV
 //   pnpm import-puzzles --limit 1000            # cap rows (useful against Turso)
-//   pnpm import-puzzles --db file:local.db      # override DATABASE_URL
+//   pnpm import-puzzles --db file:local.db      # override TURSO_DATABASE_URL
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import { createInterface } from 'node:readline';

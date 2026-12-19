@@ -29,22 +29,20 @@ export function weaknessScore(accuracy: number, avgMs: number, overallAvgMs: num
 
 const avg = (ns: number[]): number => (ns.length ? Math.round(ns.reduce((a, b) => a + b, 0) / ns.length) : 0);
 
-export function buildReport(input: ReportInput): Report {
-  const { attempts } = input;
+export interface ThemeAttempt {
+  puzzleId: string;
+  durationMs: number;
+  result: 'solved' | 'failed';
+}
 
-  const byRound = new Map<number, Attempt[]>();
-  const byTheme = new Map<string, Attempt[]>();
+export const themeStats = (attempts: ThemeAttempt[], themesByPuzzle: Map<string, string[]>): ThemeStat[] => {
+  const byTheme = new Map<string, ThemeAttempt[]>();
   for (const attempt of attempts) {
-    byRound.set(attempt.round, [...(byRound.get(attempt.round) ?? []), attempt]);
-    for (const theme of input.themesByPuzzle.get(attempt.puzzleId) ?? []) {
+    for (const theme of themesByPuzzle.get(attempt.puzzleId) ?? []) {
       byTheme.set(theme, [...(byTheme.get(theme) ?? []), attempt]);
     }
   }
-
-  const solvedTimes = attempts.filter(a => a.result === 'solved').map(a => a.durationMs);
-  const overallAvgMs = avg(solvedTimes.length ? solvedTimes : attempts.map(a => a.durationMs));
-
-  const themes: ThemeStat[] = [...byTheme.entries()]
+  return [...byTheme.entries()]
     .map(([theme, list]) => {
       const solved = list.filter(a => a.result === 'solved');
       return {
@@ -58,11 +56,32 @@ export function buildReport(input: ReportInput): Report {
       };
     })
     .sort((a, b) => b.attempts - a.attempts || a.theme.localeCompare(b.theme));
+};
 
-  const weaknesses: Weakness[] = themes
+// Weakest themes first. Shared by the Woodpecker report and the daily plan's
+// weakness-training session.
+export const rankWeaknesses = (
+  attempts: ThemeAttempt[],
+  themesByPuzzle: Map<string, string[]>,
+): Weakness[] => {
+  const solvedTimes = attempts.filter(a => a.result === 'solved').map(a => a.durationMs);
+  const overallAvgMs = avg(solvedTimes.length ? solvedTimes : attempts.map(a => a.durationMs));
+  return themeStats(attempts, themesByPuzzle)
     .filter(t => t.attempts >= MIN_THEME_ATTEMPTS)
     .map(t => ({ theme: t.theme, score: weaknessScore(t.accuracy, t.avgMs, overallAvgMs) }))
     .sort((a, b) => b.score - a.score);
+};
+
+export function buildReport(input: ReportInput): Report {
+  const { attempts } = input;
+
+  const byRound = new Map<number, Attempt[]>();
+  for (const attempt of attempts) {
+    byRound.set(attempt.round, [...(byRound.get(attempt.round) ?? []), attempt]);
+  }
+
+  const themes = themeStats(attempts, input.themesByPuzzle);
+  const weaknesses = rankWeaknesses(attempts, input.themesByPuzzle);
 
   const rounds: RoundStat[] = [...byRound.entries()]
     .sort((a, b) => a[0] - b[0])

@@ -216,7 +216,7 @@ import { z } from 'zod';
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']),
-  DATABASE_URL: z.string().url(),
+  TURSO_DATABASE_URL: z.string().url(),
   JWT_SECRET: z.string().min(32),
   API_KEY: z.string().min(16),
   PORT: z.coerce.number().default(3000),
@@ -236,7 +236,7 @@ export default env;
 
 # .env.example — template without secrets (DO commit this)
 NODE_ENV=development
-DATABASE_URL=postgresql://user:password@localhost:5432/mydb
+TURSO_DATABASE_URL=postgresql://user:password@localhost:5432/mydb
 JWT_SECRET=<generate-with-openssl-rand-hex-32>
 ```
 
@@ -248,6 +248,6 @@ JWT_SECRET=<generate-with-openssl-rand-hex-32>
 NEXT_PUBLIC_API_KEY=secret  // Don't put secrets here!
 
 // ✅ Server-only (not in client bundle)
-DATABASE_URL=postgresql://...
+TURSO_DATABASE_URL=postgresql://...
 JWT_SECRET=...
 ```

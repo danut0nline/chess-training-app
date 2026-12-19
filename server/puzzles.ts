@@ -56,18 +56,34 @@ export async function pickPuzzles(db: Db, opts: PickOptions): Promise<string[]> 
 
 export async function pickPuzzlesExcludingReviewCards(
   db: Db,
-  opts: { ratingMin: number; ratingMax: number; count: number; userId: string },
+  opts: {
+    ratingMin: number;
+    ratingMax: number;
+    count: number;
+    userId: string;
+    // Optional narrowing used by weakness training.
+    themes?: string[];
+    excludeIds?: string[];
+  },
 ): Promise<string[]> {
+  const themes = opts.themes ?? [];
+  const excludeIds = opts.excludeIds ?? [];
+  const themeJoin = themes.length ? 'JOIN puzzle_themes t ON t.puzzle_id = p.id' : '';
+  const themeFilter = themes.length ? `AND t.theme IN (${themes.map(() => '?').join(',')})` : '';
+  const excludeFilter = excludeIds.length ? `AND p.id NOT IN (${excludeIds.map(() => '?').join(',')})` : '';
+  const groupBy = themes.length ? 'GROUP BY p.id' : '';
   const res = await db.execute({
     sql: `SELECT id FROM (
-            SELECT p.id FROM puzzles p
+            SELECT p.id FROM puzzles p ${themeJoin}
             WHERE p.rating BETWEEN ? AND ?
               AND NOT EXISTS (
                 SELECT 1 FROM review_cards rc WHERE rc.user_id = ? AND rc.puzzle_id = p.id
               )
+              ${themeFilter} ${excludeFilter}
+            ${groupBy}
             LIMIT ${CANDIDATE_CAP}
           ) ORDER BY random() LIMIT ?`,
-    args: [opts.ratingMin, opts.ratingMax, opts.userId, opts.count],
+    args: [opts.ratingMin, opts.ratingMax, opts.userId, ...themes, ...excludeIds, opts.count],
   });
   return res.rows.map(r => String(r.id));
 }

@@ -15,7 +15,7 @@ Dev and data scripts:
 
 - `pnpm dev` — Hono + Vite UI and API on `localhost:8080` (Node 24 runs the TypeScript directly)
 - `pnpm start` — serve the built UI and API together from `dist/`
-- `pnpm migrate` — apply the SQLite schema to `DATABASE_URL`
+- `pnpm migrate` — apply the SQLite schema to `TURSO_DATABASE_URL`
 - `pnpm import-puzzles` — import the Lichess puzzle dump (supports `--file`, `--limit`, `--db`)
 
 Focused test runs (always run from the repository root):
@@ -45,7 +45,7 @@ Focused test runs (always run from the repository root):
 
 - **Server (`server/`, `api/index.ts`)**:
   - Hono API app assembled in `server/app.ts`; `server/index.ts` serves the UI and API together in Node (Vite middleware in dev, `dist/` in production), while `api/index.ts` remains the Vercel function entry (via `@hono/vercel`).
-  - Database is SQLite-compatible libSQL via `@libsql/client`: `file:local.db` locally, Turso in production (`DATABASE_URL`/`DATABASE_AUTH_TOKEN`). Schema lives in `server/schema.ts` and is applied with `pnpm migrate`.
+  - Database is SQLite-compatible libSQL via `@libsql/client`: `file:local.db` locally, Turso in production (`TURSO_DATABASE_URL`/`TURSO_AUTH_TOKEN`). Schema lives in `server/schema.ts` and is applied with `pnpm migrate`.
   - DTOs shared by server and frontend live in `shared/`.
   - Feature modules: the Woodpecker trainer (`server/woodpecker.ts` API, `server/puzzles.ts` set selection, `server/evaluation.ts` theme weakness report, `src/page/woodpecker*.ts`) and puzzle review (`server/review.ts` SM-2 scheduling API, `src/page/review*.ts`), with Lichess submission helpers shared in `server/submissions.ts`.
 - **Auth (`server/auth.ts`, `src/auth.ts`)**:

@@ -136,6 +136,9 @@ export const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS daily_plans (
     user_id TEXT NOT NULL,
     plan_date TEXT NOT NULL,
+    selection TEXT NOT NULL DEFAULT 'random',
+    mode TEXT NOT NULL DEFAULT 'mixed',
+    focus_themes TEXT,
     puzzle_rating INTEGER,
     rating_min INTEGER,
     rating_max INTEGER,
