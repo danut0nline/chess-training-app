@@ -1,0 +1,139 @@
+// @vitest-environment jsdom
+import { attributesModule, classModule, eventListenersModule, h, init, type VNode } from 'snabbdom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import page from 'page';
+import type { App } from '../../app';
+import type { Me } from '../../auth';
+import type { SolveOverview, SolveSessionSummary } from '../../../shared/solve';
+import { apiGet, apiPost } from '../../solve/api';
+import { SolvePage } from '../solve';
+
+vi.mock('../../solve/api', () => ({
+  apiGet: vi.fn(),
+  apiPost: vi.fn(),
+  apiDelete: vi.fn(),
+  SolveApiError: class SolveApiError extends Error {
+    needsReconnect: boolean;
+    constructor(message: string, needsReconnect = false) {
+      super(message);
+      this.needsReconnect = needsReconnect;
+    }
+  },
+}));
+vi.mock('page', () => ({ default: vi.fn() }));
+
+const me: Me = { id: 'u1', username: 'User' } as Me;
+
+const overview: SolveOverview = {
+  puzzleRating: 1500,
+  ratingMin: 1400,
+  ratingMax: 1600,
+  needsReconnect: false,
+};
+
+const session: SolveSessionSummary = {
+  id: 's1',
+  selection: 'random',
+  mode: 'mixed',
+  puzzleRating: 1500,
+  ratingMin: 1400,
+  ratingMax: 1600,
+  createdAt: 1,
+  counts: {
+    total: 10,
+    completed: 0,
+    solved: 0,
+    failed: 0,
+    normal: { total: 5, completed: 0, solved: 0, failed: 0 },
+    calculation: { total: 5, completed: 0, solved: 0, failed: 0 },
+  },
+};
+
+describe('SolvePage', () => {
+  let vnode: VNode;
+  let patch: ReturnType<typeof init>;
+
+  const redraw = (ui: VNode) => {
+    vnode = patch(vnode, ui);
+  };
+
+  const app = () =>
+    ({
+      auth: { me },
+      config: { lichessHost: 'https://lichess.org' },
+      redraw,
+    }) as unknown as App;
+
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="app"></div>';
+    patch = init([attributesModule, eventListenersModule, classModule]);
+    vnode = patch(document.getElementById('app')!, h('div'));
+    vi.mocked(apiGet).mockReset();
+    vi.mocked(apiPost).mockReset();
+    vi.mocked(page).mockReset();
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/overview') return overview as never;
+      return [session] as never;
+    });
+  });
+
+  afterEach(() => {
+    redraw(h('div'));
+  });
+
+  it('shows the rating band, session options and recent sessions', async () => {
+    new SolvePage(app(), me);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Lichess puzzle rating 1500'));
+
+    expect(document.body.textContent).toContain('puzzle band 1400-1600');
+    const selection = document.querySelector<HTMLSelectElement>('#solve-selection')!;
+    expect([...selection.options].map(option => option.textContent)).toEqual(['Random', 'Weakness training']);
+    const mode = document.querySelector<HTMLSelectElement>('#solve-mode')!;
+    expect([...mode.options].map(option => option.textContent)).toEqual([
+      'Mixed',
+      'Normal',
+      'Full calculation',
+    ]);
+    expect(document.body.textContent).toContain('Recent sessions');
+  });
+
+  it('starts a session with the selected options', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce(session);
+    new SolvePage(app(), me);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Lichess puzzle rating 1500'));
+
+    const selection = document.querySelector<HTMLSelectElement>('#solve-selection')!;
+    [...selection.options].find(option => option.value === 'weakness')!.selected = true;
+    selection.dispatchEvent(new Event('change'));
+    const mode = document.querySelector<HTMLSelectElement>('#solve-mode')!;
+    [...mode.options].find(option => option.value === 'normal')!.selected = true;
+    mode.dispatchEvent(new Event('change'));
+
+    const start = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      button => button.textContent === 'Start session',
+    )!;
+    expect(start.disabled).toBe(false);
+    start.click();
+
+    await vi.waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith('/sessions', { selection: 'weakness', mode: 'normal' }),
+    );
+    expect(vi.mocked(page)).toHaveBeenCalledWith('/endpoint/solve/runs/s1');
+  });
+
+  it('offers a reconnect prompt and disables starting without a rating', async () => {
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/overview')
+        return { needsReconnect: true, error: 'Lichess authorization is missing.' } as never;
+      return [] as never;
+    });
+    new SolvePage(app(), me);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Lichess authorization is missing'));
+
+    expect(document.querySelector('a[href="/api/auth/login"]')).toBeTruthy();
+    const start = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      button => button.textContent === 'Start session',
+    )!;
+    expect(start.disabled).toBe(true);
+  });
+});

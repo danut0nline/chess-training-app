@@ -57,10 +57,20 @@ The queue is seeded from existing failed attempts when the schema is applied, an
 The **Daily plan** endpoint (`/endpoint/daily-plan`) builds one guided session per browser-local calendar date:
 
 - every review card that was due when the plan was created,
-- then ten puzzles from your Lichess puzzle rating band (±100, widened stepwise only if the library is sparse): **Random** picks from the whole band, while **Weakness training** focuses on the themes you miss most (from Woodpecker, daily-plan and review attempts),
-- chosen as **Mixed** (half normal, half complete calculation), **Normal**, or **Full calculation**; random puzzles avoid cards already in your review queue.
+- five random normal-mode puzzles in your Lichess puzzle rating range (±100, widened stepwise if the library is sparse),
+- five random puzzles in Complete calculation mode from the same rating range, avoiding cards already in your review queue.
 
-The session options can be changed until the first puzzle of the day is attempted, after which the stored choice is kept. The plan is stored for the day, so the puzzles and progress stay stable across reloads and resume where you left off. Each item is attempted once; a failed random puzzle is queued for review, and results sync to Lichess like Woodpecker attempts. If your Lichess puzzle rating cannot be fetched, the review section still works and the random sections are filled into the same day's plan after reconnecting.
+The plan is stored for the day, so the puzzles and progress stay stable across reloads and resume where you left off. Each item is attempted once; a failed random puzzle is queued for review, and results sync to Lichess like Woodpecker attempts. If your Lichess puzzle rating cannot be fetched, the review section still works and the random sections are filled into the same day's plan after reconnecting.
+
+## Puzzle solving
+
+The **Puzzle solving** endpoint (`/endpoint/solve`) builds standalone sessions from the Lichess puzzle database:
+
+- puzzles stay within ±100 of your Lichess puzzle rating (the band widens only if the library is sparse),
+- **Random** picks from the whole band, while **Weakness training** focuses on the themes you miss most across Woodpecker, daily-plan, review and previous solving attempts,
+- choose **Mixed** (half normal, half complete calculation), **Normal**, or **Full calculation**.
+
+Sessions are stored, so you can resume one after a reload. Attempts feed the weakness ranking, failed puzzles join the review queue, and results sync to Lichess like the other trainers. The setup page lists your recent sessions.
 
 ## Lichess puzzle sync and stats
 

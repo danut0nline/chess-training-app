@@ -1,0 +1,237 @@
+import { h } from 'snabbdom';
+import page from 'page';
+import { App } from '../app';
+import { apiUrl, type Me } from '../auth';
+import layout from '../view/layout';
+import { breadcrumbs } from '../view/breadcrumbs';
+import { href, timeFormat } from '../view/util';
+import { apiDelete, apiGet, apiPost, SolveApiError } from '../solve/api';
+import { formatPercent, themeLabel } from '../woodpecker/util';
+import {
+  SOLVE_MODES,
+  SOLVE_SELECTIONS,
+  parseSolveMode,
+  parseSolveSelection,
+  type SolveMode,
+  type SolveOption,
+  type SolveOverview,
+  type SolveSelection,
+  type SolveSessionSummary,
+} from '../../shared/solve';
+
+export class SolvePage {
+  readonly app: App;
+  readonly me: Me;
+  selection: SolveSelection = 'random';
+  mode: SolveMode = 'mixed';
+  overview?: SolveOverview;
+  sessions?: SolveSessionSummary[];
+  busy = false;
+  error?: string;
+  errorNeedsReconnect = false;
+
+  constructor(app: App, me: Me) {
+    this.app = app;
+    this.me = me;
+    this.load();
+  }
+
+  redraw = () => this.app.redraw(this.render());
+
+  load = async () => {
+    try {
+      const [overview, sessions] = await Promise.all([
+        apiGet<SolveOverview>('/overview'),
+        apiGet<SolveSessionSummary[]>('/sessions'),
+      ]);
+      this.overview = overview;
+      this.sessions = sessions;
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+    }
+    this.redraw();
+  };
+
+  setSelection = (event: Event) => {
+    this.selection = parseSolveSelection((event.target as HTMLSelectElement).value);
+    this.redraw();
+  };
+
+  setMode = (event: Event) => {
+    this.mode = parseSolveMode((event.target as HTMLSelectElement).value);
+    this.redraw();
+  };
+
+  start = async () => {
+    if (this.busy) return;
+    this.busy = true;
+    this.error = undefined;
+    this.errorNeedsReconnect = false;
+    this.redraw();
+    try {
+      const session = await apiPost<SolveSessionSummary>('/sessions', {
+        selection: this.selection,
+        mode: this.mode,
+      });
+      page(`/endpoint/solve/runs/${session.id}`);
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+      this.errorNeedsReconnect = err instanceof SolveApiError && err.needsReconnect;
+      this.busy = false;
+      this.redraw();
+    }
+  };
+
+  remove = async (session: SolveSessionSummary) => {
+    if (!confirm('Delete this session and its attempts?')) return;
+    try {
+      await apiDelete(`/sessions/${session.id}`);
+      await this.load();
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+      this.redraw();
+    }
+  };
+
+  render = () =>
+    layout(
+      this.app,
+      h('div', [
+        breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Puzzle solving' }]),
+        h('h1.mt-3', 'Puzzle solving'),
+        h(
+          'p.lead',
+          'Solve a focused puzzle session picked from your Lichess rating band (±100). Choose random puzzles or weakness training, and normal or complete calculation mode.',
+        ),
+        this.error ? h('div.alert.alert-danger', this.error) : undefined,
+        this.renderOverview(),
+        this.renderOptions(),
+        h('h2.mt-5', 'Recent sessions'),
+        this.renderSessions(),
+      ]),
+    );
+
+  renderOverview = () => {
+    const overview = this.overview;
+    if (!overview) return undefined;
+    if (overview.needsReconnect)
+      return h('div.alert.alert-warning', [
+        h('div.mb-2', overview.error ?? 'Reconnect Lichess to load your puzzle rating.'),
+        h('a.btn.btn-sm.btn-primary', { attrs: { href: apiUrl('/api/auth/login') } }, 'Reconnect Lichess'),
+      ]);
+    return h(
+      'div.alert.alert-info',
+      overview.puzzleRating === undefined
+        ? 'No Lichess puzzle rating available yet.'
+        : `Lichess puzzle rating ${overview.puzzleRating} · puzzle band ${overview.ratingMin}-${overview.ratingMax}.`,
+    );
+  };
+
+  renderOptions = () =>
+    h(
+      'div.card.mb-4',
+      h('div.card-body', [
+        h('h2.h5.card-title', 'New session'),
+        h('div.row.g-3', [
+          this.renderOption(
+            'Puzzles',
+            'solve-selection',
+            SOLVE_SELECTIONS,
+            this.selection,
+            this.setSelection,
+          ),
+          this.renderOption('Calculation', 'solve-mode', SOLVE_MODES, this.mode, this.setMode),
+        ]),
+        h('div.mt-3', [
+          h(
+            'button.btn.btn-primary.btn-lg',
+            {
+              attrs: {
+                type: 'button',
+                ...(this.busy || this.overview?.puzzleRating === undefined ? { disabled: 'disabled' } : {}),
+              },
+              on: { click: this.start },
+            },
+            this.busy ? 'Starting...' : 'Start session',
+          ),
+        ]),
+      ]),
+    );
+
+  renderOption = <T extends string>(
+    label: string,
+    id: string,
+    options: SolveOption<T>[],
+    current: T,
+    onChange: (event: Event) => void,
+  ) =>
+    h('div.col-md-6', [
+      h('label.form-label', { attrs: { for: id } }, label),
+      h(
+        `select#${id}.form-select`,
+        { on: { change: onChange } },
+        options.map(option =>
+          h(
+            'option',
+            {
+              attrs: {
+                value: option.id,
+                ...(option.id === current ? { selected: 'selected' } : {}),
+              },
+            },
+            option.label,
+          ),
+        ),
+      ),
+      h('p.form-text.mb-0', options.find(option => option.id === current)?.description ?? ''),
+    ]);
+
+  renderSessions = () => {
+    if (this.sessions === undefined)
+      return h('div.m-5', h('div.spinner-border', { attrs: { role: 'status' } }));
+    if (!this.sessions.length) return h('p.text-body-secondary', 'No sessions yet.');
+    return h('div.list-group', [
+      ...this.sessions.map(session => {
+        const counts = session.counts;
+        const accuracy = counts.completed ? counts.solved / counts.completed : 0;
+        return h('div.list-group-item', [
+          h('div.d-flex.flex-wrap.justify-content-between.align-items-center.gap-2', [
+            h('div', [
+              h(
+                'a.fw-semibold',
+                { attrs: href(`/endpoint/solve/runs/${session.id}`) },
+                `${session.selection === 'weakness' ? 'Weakness training' : 'Random'} · ${
+                  session.mode === 'mixed'
+                    ? 'Mixed'
+                    : session.mode === 'normal'
+                      ? 'Normal'
+                      : 'Full calculation'
+                }`,
+              ),
+              h(
+                'span.text-body-secondary.ms-2',
+                `${counts.completed}/${counts.total} · ${formatPercent(accuracy)} accuracy`,
+              ),
+            ]),
+            h('div.d-flex.align-items-center.gap-2', [
+              h('span.text-body-secondary.small', timeFormat(new Date(session.createdAt))),
+              h(
+                'button.btn.btn-sm.btn-outline-danger',
+                { attrs: { type: 'button' }, on: { click: () => this.remove(session) } },
+                'Delete',
+              ),
+            ]),
+          ]),
+          h('div.mt-1', [
+            session.puzzleRating !== undefined
+              ? h('span.badge.text-bg-secondary.me-1', `Rating ${session.puzzleRating}`)
+              : undefined,
+            ...(session.focusThemes ?? []).map(theme =>
+              h('span.badge.text-bg-warning.me-1', themeLabel(theme)),
+            ),
+          ]),
+        ]);
+      }),
+    ]);
+  };
+}

@@ -10,6 +10,8 @@ import { Review } from './page/review';
 import { ReviewRunPage } from './page/reviewRun';
 import { DailyPlanPage } from './page/dailyPlan';
 import { DailyPlanRunPage } from './page/dailyPlanRun';
+import { SolvePage } from './page/solve';
+import { SolveRunPage } from './page/solveRun';
 import { Stats } from './page/stats';
 
 export default function (app: App) {
@@ -33,6 +35,8 @@ export default function (app: App) {
   });
   page('/endpoint/daily-plan', _ => withAuth(me => new DailyPlanPage(app, me).redraw()));
   page('/endpoint/daily-plan/run', _ => withAuth(me => new DailyPlanRunPage(app, me).redraw()));
+  page('/endpoint/solve', _ => withAuth(me => new SolvePage(app, me).redraw()));
+  page('/endpoint/solve/runs/:id', ctx => withAuth(me => new SolveRunPage(app, me, ctx.params.id).redraw()));
   page('/endpoint/woodpecker', _ => withAuth(me => new Woodpecker(app, me).redraw()));
   page('/endpoint/woodpecker/sets/:id', ctx =>
     withAuth(me => new WoodpeckerSetPage(app, me, ctx.params.id).redraw()),
