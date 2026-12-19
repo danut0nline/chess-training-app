@@ -73,6 +73,7 @@ describe('SolvePage', () => {
     vi.mocked(page).mockReset();
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === '/overview') return overview as never;
+      if (path.startsWith('/history')) return [] as never;
       return [session] as never;
     });
   });
@@ -125,6 +126,7 @@ describe('SolvePage', () => {
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === '/overview')
         return { needsReconnect: true, error: 'Lichess authorization is missing.' } as never;
+      if (path.startsWith('/history')) return [] as never;
       return [] as never;
     });
     new SolvePage(app(), me);

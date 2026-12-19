@@ -125,9 +125,12 @@ describe('SolveRunPage', () => {
     vi.mocked(apiPost).mockResolvedValueOnce(done.session);
 
     const page = await render(nextNormal, done);
-    expect(document.body.textContent).toContain('Puzzle 1 / 10');
+    expect(document.body.textContent).toContain('Puzzle 1');
+    expect(document.body.textContent).not.toContain('Puzzle 1 / 10');
     expect(document.body.textContent).toContain('Normal puzzle');
-    expect(document.body.textContent).toContain('0 of 10 complete');
+    expect(document.body.textContent).toContain('0 completed');
+    expect(document.body.textContent).toContain('0 solved');
+    expect(document.body.textContent).toContain('0 failed');
 
     page.onMove('e1' as Key, 'e8' as Key);
 

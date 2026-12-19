@@ -100,19 +100,18 @@ export interface SolveOption<T extends string> {
   description: string;
 }
 
-export const SOLVE_SESSION_SIZE = 10;
 export const SOLVE_BAND = 100;
 
 export const SOLVE_SELECTIONS: SolveOption<SolveSelection>[] = [
   {
     id: 'random',
     label: 'Random',
-    description: 'Ten random puzzles from your rating band.',
+    description: 'Random puzzles from your rating band.',
   },
   {
     id: 'weakness',
     label: 'Weakness training',
-    description: 'Ten puzzles from the themes you miss most, inside your rating band.',
+    description: 'Puzzles from the themes you miss most, inside your rating band.',
   },
 ];
 
@@ -140,9 +139,9 @@ export const parseSolveSelection = (value: unknown): SolveSelection =>
 export const parseSolveMode = (value: unknown): SolveMode =>
   value === 'normal' || value === 'completeCalculation' ? value : 'mixed';
 
-// How many normal and complete-calculation puzzles a session contains.
-export const solveSectionCounts = (mode: SolveMode): { normal: number; calculation: number } => {
-  if (mode === 'normal') return { normal: SOLVE_SESSION_SIZE, calculation: 0 };
-  if (mode === 'completeCalculation') return { normal: 0, calculation: SOLVE_SESSION_SIZE };
-  return { normal: SOLVE_SESSION_SIZE / 2, calculation: SOLVE_SESSION_SIZE / 2 };
+// Which puzzle kind to serve at a given 0-based position in the session.
+export const solveKindForPosition = (mode: SolveMode, position: number): SolveKind => {
+  if (mode === 'normal') return 'normal';
+  if (mode === 'completeCalculation') return 'calculation';
+  return position % 2 === 0 ? 'normal' : 'calculation';
 };

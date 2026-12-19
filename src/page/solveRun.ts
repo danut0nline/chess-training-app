@@ -73,6 +73,7 @@ export class SolveRunPage {
   pendingAttempt?: Promise<boolean>;
   submissions?: LichessSubmissionSummary;
   syncing = false;
+  finishing = false;
   error?: string;
 
   constructor(app: App, me: Me, sessionId: string) {
@@ -547,6 +548,20 @@ export class SolveRunPage {
     await this.load();
   };
 
+  finishSession = async () => {
+    if (this.finishing) return;
+    this.finishing = true;
+    this.redraw();
+    try {
+      await apiPost<SolveSessionSummary>(`/sessions/${this.sessionId}/finish`);
+      await this.load();
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+      this.finishing = false;
+      this.redraw();
+    }
+  };
+
   render = () =>
     layout(
       this.app,
@@ -576,7 +591,6 @@ export class SolveRunPage {
     const session = this.next?.session;
     if (!session) return h('h2.h5.mb-2', 'Puzzle solving');
     const counts = session.counts;
-    const pct = counts.total ? Math.round((counts.completed / counts.total) * 100) : 0;
     return h('div', [
       h('h2.h5.mb-2', [
         'Puzzle solving',
@@ -586,16 +600,9 @@ export class SolveRunPage {
       ]),
       h(
         'p.lead',
-        `${counts.completed} of ${counts.total} complete · ${counts.solved} solved · ${counts.failed} failed · ${formatPercent(counts.completed ? counts.solved / counts.completed : 0)} accuracy`,
+        `${counts.completed} completed · ${counts.solved} solved · ${counts.failed} failed · ${formatPercent(counts.completed ? counts.solved / counts.completed : 0)} accuracy`,
       ),
-      h('div.d-flex.align-items-center.gap-2.mb-4', [
-        h(
-          'div.progress.flex-grow-1',
-          { attrs: { style: 'height: 8px' } },
-          h('div.progress-bar', { attrs: { style: `width: ${pct}%` } }),
-        ),
-        this.renderPauseButton(),
-      ]),
+      h('div.d-flex.align-items-center.gap-2.mb-4', [this.renderPauseButton(), this.renderFinishButton()]),
     ]);
   };
 
@@ -613,6 +620,18 @@ export class SolveRunPage {
         on: { click: this.togglePause },
       },
       this.paused ? 'Resume' : 'Pause',
+    );
+  };
+
+  renderFinishButton = () => {
+    if (!this.next || this.next.done) return undefined;
+    return h(
+      'button.btn.btn-sm.btn-outline-secondary',
+      {
+        attrs: { type: 'button', ...(this.finishing ? { disabled: 'disabled' } : {}) },
+        on: { click: this.finishSession },
+      },
+      this.finishing ? 'Finishing...' : 'Finish session',
     );
   };
 
@@ -702,7 +721,7 @@ export class SolveRunPage {
           h('div.card-body', [
             h('div.d-flex.justify-content-between.align-items-center.mb-2', [
               h('h3.card-title.mb-0', [
-                puzzle ? `Puzzle ${puzzle.index} / ${puzzle.total}` : 'Loading...',
+                puzzle ? `Puzzle ${puzzle.index}` : 'Loading...',
                 puzzle ? h('span.badge.text-bg-info.align-middle.ms-2', kindLabel(puzzle.kind)) : undefined,
               ]),
               puzzle
@@ -899,17 +918,32 @@ export class SolveRunPage {
         h('button.btn.btn-warning', { on: { click: this.retry } }, 'Retry'),
         h('button.btn.btn-outline-secondary', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
         h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution'),
+        h(
+          'button.btn.btn-outline-secondary',
+          { attrs: this.finishing ? { disabled: 'disabled' } : {}, on: { click: this.finishSession } },
+          this.finishing ? 'Finishing...' : 'Finish session',
+        ),
         analyze,
       ]);
     }
     if (this.phase === 'practice' && !this.practiceSolved)
       return h('div.d-flex.flex-wrap.gap-2', [
         h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution'),
+        h(
+          'button.btn.btn-outline-secondary',
+          { attrs: this.finishing ? { disabled: 'disabled' } : {}, on: { click: this.finishSession } },
+          this.finishing ? 'Finishing...' : 'Finish session',
+        ),
         analyze,
       ]);
     if (this.phase === 'solution' || this.practiceSolved)
       return h('div.d-flex.flex-wrap.gap-2', [
         h('button.btn.btn-primary.btn-lg', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
+        h(
+          'button.btn.btn-outline-secondary',
+          { attrs: this.finishing ? { disabled: 'disabled' } : {}, on: { click: this.finishSession } },
+          this.finishing ? 'Finishing...' : 'Finish session',
+        ),
         analyze,
       ]);
     return undefined;

@@ -1,7 +1,12 @@
 import type { Config } from './config.ts';
 import { decrypt } from './crypto.ts';
 import type { Db } from './db.ts';
-import type { PuzzleDashboard, PuzzlePerformance, PuzzleThemeDashboard } from '../shared/lichess.ts';
+import type {
+  LichessPuzzleActivity,
+  PuzzleDashboard,
+  PuzzlePerformance,
+  PuzzleThemeDashboard,
+} from '../shared/lichess.ts';
 
 type FetchLike = typeof fetch;
 
@@ -68,6 +73,51 @@ export async function fetchPuzzleDashboard(
   if (!res.ok) throw new Error(`Lichess dashboard request failed (${res.status})`);
   return parseDashboard(await res.json(), days);
 }
+
+export async function fetchPuzzleActivity(
+  db: Db,
+  config: Config,
+  userId: string,
+  fetchImpl: FetchLike,
+  max = 20,
+): Promise<LichessPuzzleActivity[]> {
+  const capped = Math.max(1, Math.min(200, Math.floor(max)));
+  const res = await lichessApiFetch(db, config, userId, fetchImpl, `/api/puzzle/activity?max=${capped}`, {
+    headers: { Accept: 'application/x-ndjson' },
+  });
+  if (res.status === 404) return [];
+  if (!res.ok) throw new Error(`Lichess puzzle activity request failed (${res.status})`);
+  const text = await res.text();
+  return parsePuzzleActivity(text);
+}
+
+export const parsePuzzleActivity = (text: string): LichessPuzzleActivity[] => {
+  const out: LichessPuzzleActivity[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    const r = asRecord(raw);
+    if (!r) continue;
+    const puzzle = asRecord(r.puzzle);
+    if (!puzzle) continue;
+    const date = asFiniteNumber(r.date);
+    const win = r.win;
+    const puzzleId = typeof puzzle.id === 'string' ? puzzle.id : undefined;
+    const rating = asFiniteNumber(puzzle.rating);
+    const themes = Array.isArray(puzzle.themes)
+      ? puzzle.themes.filter((t): t is string => typeof t === 'string')
+      : [];
+    if (date === undefined || typeof win !== 'boolean' || !puzzleId || rating === undefined) continue;
+    out.push({ date, win, puzzleId, rating: Math.round(rating), themes });
+  }
+  return out;
+};
 
 export async function fetchPuzzleRating(
   db: Db,

@@ -6,7 +6,8 @@ import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
 import { apiDelete, apiGet, apiPost, SolveApiError } from '../solve/api';
-import { formatPercent, themeLabel } from '../woodpecker/util';
+import { themeLabel } from '../woodpecker/util';
+import type { LichessPuzzleActivity } from '../../shared/lichess';
 import {
   SOLVE_MODES,
   SOLVE_SELECTIONS,
@@ -26,6 +27,8 @@ export class SolvePage {
   mode: SolveMode = 'mixed';
   overview?: SolveOverview;
   sessions?: SolveSessionSummary[];
+  history?: LichessPuzzleActivity[];
+  historyError?: string;
   busy = false;
   error?: string;
   errorNeedsReconnect = false;
@@ -48,6 +51,17 @@ export class SolvePage {
       this.sessions = sessions;
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
+    }
+    this.redraw();
+    void this.loadHistory();
+  };
+
+  loadHistory = async () => {
+    try {
+      this.history = await apiGet<LichessPuzzleActivity[]>('/history?max=30');
+      this.historyError = undefined;
+    } catch (err) {
+      this.historyError = err instanceof Error ? err.message : String(err);
     }
     this.redraw();
   };
@@ -108,6 +122,8 @@ export class SolvePage {
         this.renderOptions(),
         h('h2.mt-5', 'Recent sessions'),
         this.renderSessions(),
+        h('h2.mt-5', 'Lichess puzzle history'),
+        this.renderHistory(),
       ]),
     );
 
@@ -193,7 +209,6 @@ export class SolvePage {
     return h('div.list-group', [
       ...this.sessions.map(session => {
         const counts = session.counts;
-        const accuracy = counts.completed ? counts.solved / counts.completed : 0;
         return h('div.list-group-item', [
           h('div.d-flex.flex-wrap.justify-content-between.align-items-center.gap-2', [
             h('div', [
@@ -210,7 +225,7 @@ export class SolvePage {
               ),
               h(
                 'span.text-body-secondary.ms-2',
-                `${counts.completed}/${counts.total} · ${formatPercent(accuracy)} accuracy`,
+                `${counts.solved} solved / ${counts.failed} failed (${counts.completed} completed)`,
               ),
             ]),
             h('div.d-flex.align-items-center.gap-2', [
@@ -233,5 +248,38 @@ export class SolvePage {
         ]);
       }),
     ]);
+  };
+
+  renderHistory = () => {
+    if (this.historyError) return h('div.alert.alert-warning', this.historyError);
+    if (this.history === undefined)
+      return h('div.m-5', h('div.spinner-border', { attrs: { role: 'status' } }));
+    if (!this.history.length) return h('p.text-body-secondary', 'No recent Lichess puzzle history.');
+    return h(
+      'div.list-group.mb-4',
+      this.history.map(item =>
+        h('div.list-group-item.d-flex.justify-content-between.align-items-center.gap-2', [
+          h('div', [
+            h('span.me-2', item.win ? '✅' : '❌'),
+            h(
+              'a',
+              {
+                attrs: {
+                  href: `https://lichess.org/training/${item.puzzleId}`,
+                  target: '_blank',
+                  rel: 'noopener noreferrer',
+                },
+              },
+              item.puzzleId,
+            ),
+            h('span.text-body-secondary.ms-2', `Rating ${item.rating}`),
+            ...(item.themes ?? [])
+              .slice(0, 4)
+              .map(theme => h('span.badge.text-bg-secondary.ms-1', themeLabel(theme))),
+          ]),
+          h('span.text-body-secondary.small', timeFormat(new Date(item.date))),
+        ]),
+      ),
+    );
   };
 }

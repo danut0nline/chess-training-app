@@ -4,7 +4,7 @@ import type { Row } from '@libsql/client';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
-import { fetchPuzzleRating } from './lichess.ts';
+import { fetchPuzzleActivity, fetchPuzzleRating, ReconnectError } from './lichess.ts';
 import { rankWeaknesses } from './evaluation.ts';
 import { pickPuzzlesExcludingReviewCards, puzzlesByIds, themesForPuzzles } from './puzzles.ts';
 import { queueFailedPuzzleStatement, type SqlStatement } from './review.ts';
@@ -13,7 +13,7 @@ import {
   SOLVE_BAND,
   parseSolveMode,
   parseSolveSelection,
-  solveSectionCounts,
+  solveKindForPosition,
   type SolveCounts,
   type SolveCreateInput,
   type SolveItem,
@@ -217,58 +217,28 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
         409,
       );
 
-    const sections = solveSectionCounts(parsed.mode);
-    const needed = sections.normal + sections.calculation;
     const focusThemes = parsed.selection === 'weakness' ? await weakThemes(userId) : [];
-    let picked = await pickBand(userId, rating, needed, focusThemes.length ? { themes: focusThemes } : {});
-    if (picked.ids.length < needed) {
-      // Not enough puzzles in the weak themes: fill the rest from the whole
-      // band instead of leaving the session short.
-      const filler = await pickBand(userId, rating, needed - picked.ids.length, {
-        excludeIds: picked.ids,
-      });
-      picked = {
-        ids: [...picked.ids, ...filler.ids],
-        ratingMin: Math.min(picked.ratingMin, filler.ratingMin),
-        ratingMax: Math.max(picked.ratingMax, filler.ratingMax),
-      };
-    }
-    if (picked.ids.length < needed)
-      return c.json(
-        {
-          error: `Not enough puzzles in the library to build a session (found ${picked.ids.length}, need ${needed}).`,
-        },
-        422,
-      );
+    const ratingMin = Math.max(0, rating - SOLVE_BAND);
+    const ratingMax = Math.min(MAX_RATING, rating + SOLVE_BAND);
 
     const id = randomUUID();
     const now = Date.now();
-    await db.batch(
-      [
-        {
-          sql: `INSERT INTO solve_sessions
-                  (id, user_id, selection, mode, puzzle_rating, rating_min, rating_max, focus_themes, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          args: [
-            id,
-            userId,
-            parsed.selection,
-            parsed.mode,
-            rating,
-            picked.ratingMin,
-            picked.ratingMax,
-            JSON.stringify(focusThemes),
-            now,
-          ],
-        },
-        ...picked.ids.map((puzzleId, position) => ({
-          sql: `INSERT INTO solve_session_items (session_id, position, kind, puzzle_id)
-                VALUES (?, ?, ?, ?)`,
-          args: [id, position, position < sections.normal ? 'normal' : 'calculation', puzzleId],
-        })),
+    await db.execute({
+      sql: `INSERT INTO solve_sessions
+              (id, user_id, selection, mode, puzzle_rating, rating_min, rating_max, focus_themes, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        id,
+        userId,
+        parsed.selection,
+        parsed.mode,
+        rating,
+        ratingMin,
+        ratingMax,
+        JSON.stringify(focusThemes),
+        now,
       ],
-      'write',
-    );
+    });
     const row = await getSessionRow(userId, id);
     return c.json(await summaryOfRow(row!), 201);
   });
@@ -297,27 +267,70 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
   });
 
   app.get('/sessions/:id/next', async c => {
-    const row = await getSessionRow(c.get('user').id, c.req.param('id'));
+    const userId = c.get('user').id;
+    const row = await getSessionRow(userId, c.req.param('id'));
     if (!row) return c.json({ error: 'Not found' }, 404);
-    const summary = await summaryOfRow(row);
+
+    const sessionId = String(row.id);
+    if (row.finished_at != null) {
+      const summary = await summaryOfRow(row);
+      return c.json({ done: true, session: summary } satisfies SolveNext);
+    }
+
     const pending = await db.execute({
       sql: `SELECT position, kind, puzzle_id FROM solve_session_items
             WHERE session_id = ? AND completed_at IS NULL
             ORDER BY position LIMIT 1`,
-      args: [String(row.id)],
+      args: [sessionId],
     });
-    const item = pending.rows[0];
-    if (!item) return c.json({ done: true, session: summary } satisfies SolveNext);
+    let item = pending.rows[0];
 
+    if (!item) {
+      const countRes = await db.execute({
+        sql: 'SELECT COUNT(*) AS n, COALESCE(MAX(position), -1) AS max_pos FROM solve_session_items WHERE session_id = ?',
+        args: [sessionId],
+      });
+      const position = Number(countRes.rows[0]?.n ?? 0);
+      const mode = parseSolveMode(row.mode);
+      const kind = solveKindForPosition(mode, position);
+      const focusThemes = parseFocusThemes(row.focus_themes);
+      const rating = row.puzzle_rating == null ? 1500 : Number(row.puzzle_rating);
+
+      const usedRes = await db.execute({
+        sql: 'SELECT puzzle_id FROM solve_session_items WHERE session_id = ?',
+        args: [sessionId],
+      });
+      const excludeIds = usedRes.rows.map(r => String(r.puzzle_id));
+
+      let picked = await pickBand(userId, rating, 1, {
+        excludeIds,
+        ...(focusThemes.length ? { themes: focusThemes } : {}),
+      });
+      if (!picked.ids.length && focusThemes.length) {
+        picked = await pickBand(userId, rating, 1, { excludeIds });
+      }
+      const puzzleId = picked.ids[0];
+      if (!puzzleId) return c.json({ error: 'No more puzzles available for this session.' }, 422);
+
+      await db.execute({
+        sql: `INSERT INTO solve_session_items (session_id, position, kind, puzzle_id)
+              VALUES (?, ?, ?, ?)`,
+        args: [sessionId, position, kind, puzzleId],
+      });
+      item = { position, kind, puzzle_id: puzzleId } as unknown as Row;
+    }
+
+    const summary = await summaryOfRow(row);
     const puzzleId = String(item.puzzle_id);
     const [puzzle] = await puzzlesByIds(db, [puzzleId]);
     if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
     const themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
     const kind = parseKind(item.kind);
     const position = Number(item.position);
+    const total = Math.max(summary.counts.total, position + 1);
     return c.json({
       done: false,
-      session: summary,
+      session: { ...summary, counts: { ...summary.counts, total } },
       puzzle: {
         ...puzzle,
         themes,
@@ -325,7 +338,7 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
         mode: kind === 'calculation' ? 'completeCalculation' : 'normal',
         position,
         index: position + 1,
-        total: summary.counts.total,
+        total,
       },
     } satisfies SolveNext);
   });
@@ -386,16 +399,7 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     if (parsed.result === 'failed') statements.push(queueFailedPuzzleStatement(userId, parsed.puzzleId, now));
     await db.batch(statements, 'write');
 
-    const remaining = await db.execute({
-      sql: 'SELECT COUNT(*) AS n FROM solve_session_items WHERE session_id = ? AND completed_at IS NULL',
-      args: [sessionId],
-    });
-    if (Number(remaining.rows[0]?.n ?? 0) === 0) {
-      await db.execute({
-        sql: 'UPDATE solve_sessions SET finished_at = ? WHERE id = ?',
-        args: [now, sessionId],
-      });
-    }
+    // Infinite sessions are finished explicitly by the user.
 
     // Best-effort sync: the local attempt has already been recorded.
     try {
@@ -405,6 +409,41 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     }
 
     const updated = await getSessionRow(userId, sessionId);
+    return c.json(await summaryOfRow(updated!));
+  });
+
+  app.get('/history', async c => {
+    try {
+      const max = toInt(c.req.query('max'), 1) ?? 30;
+      const items = await fetchPuzzleActivity(db, config, c.get('user').id, fetchImpl, Math.min(max, 200));
+      return c.json(items);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const needsReconnect = err instanceof ReconnectError;
+      return c.json({ error: message, needsReconnect }, needsReconnect ? 401 : 502);
+    }
+  });
+
+  app.post('/sessions/:id/finish', async c => {
+    const row = await getSessionRow(c.get('user').id, c.req.param('id'));
+    if (!row) return c.json({ error: 'Not found' }, 404);
+    const sessionId = String(row.id);
+    if (row.finished_at == null) {
+      await db.batch(
+        [
+          {
+            sql: 'DELETE FROM solve_session_items WHERE session_id = ? AND completed_at IS NULL',
+            args: [sessionId],
+          },
+          {
+            sql: 'UPDATE solve_sessions SET finished_at = ? WHERE id = ? AND user_id = ?',
+            args: [Date.now(), sessionId, c.get('user').id],
+          },
+        ],
+        'write',
+      );
+    }
+    const updated = await getSessionRow(c.get('user').id, c.req.param('id'));
     return c.json(await summaryOfRow(updated!));
   });
 

@@ -120,7 +120,7 @@ describe('puzzle solving api', () => {
     expect(res.status).toBe(401);
   });
 
-  it('reports the Lichess rating and the ±100 band', async () => {
+  it('reports the Lichess rating and the +/-100 band', async () => {
     const { app, cookie } = await setup();
     const overview = await getJson<SolveOverview>(app, cookie, '/api/solve/overview');
     expect(overview).toEqual({
@@ -140,7 +140,7 @@ describe('puzzle solving api', () => {
     expect(overview.puzzleRating).toBeUndefined();
   });
 
-  it('creates a mixed session with ten puzzles inside the rating band', async () => {
+  it('creates an infinite mixed session and serves puzzles on demand', async () => {
     const { app, cookie } = await setup();
     const res = await startSolveSession(app, cookie, { selection: 'random', mode: 'mixed' });
     expect(res.status).toBe(201);
@@ -151,39 +151,51 @@ describe('puzzle solving api', () => {
     expect(session.ratingMin).toBe(1400);
     expect(session.ratingMax).toBe(1600);
     expect(session.focusThemes).toBeUndefined();
-    expect(session.counts.total).toBe(10);
-    expect(session.counts.normal.total).toBe(5);
-    expect(session.counts.calculation.total).toBe(5);
+    expect(session.counts.total).toBe(0);
 
-    const detail = await getJson<SolveSession>(app, cookie, `/api/solve/sessions/${session.id}`);
-    expect(detail.items).toHaveLength(10);
-    expect(detail.items.every(item => item.rating >= 1400 && item.rating <= 1600)).toBe(true);
-    expect(detail.items.slice(0, 5).every(item => item.kind === 'normal')).toBe(true);
-    expect(detail.items.slice(5).every(item => item.kind === 'calculation')).toBe(true);
+    const first = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
+    expect(first.done).toBe(false);
+    expect(first.puzzle?.kind).toBe('normal');
+    expect(first.puzzle?.mode).toBe('normal');
+    expect(first.puzzle?.index).toBe(1);
 
-    const next = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
-    expect(next.done).toBe(false);
-    expect(next.puzzle?.kind).toBe('normal');
-    expect(next.puzzle?.mode).toBe('normal');
-    expect(next.puzzle?.total).toBe(10);
+    const solved = await postJson(app, cookie, `/api/solve/sessions/${session.id}/attempts`, {
+      puzzleId: first.puzzle!.id,
+      durationMs: 1200,
+      result: 'solved',
+      movesPlayed: 1,
+    });
+    expect(solved.status).toBe(200);
+
+    const second = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
+    expect(second.done).toBe(false);
+    expect(second.puzzle?.kind).toBe('calculation');
+    expect(second.puzzle?.mode).toBe('completeCalculation');
+    expect(second.puzzle?.index).toBe(2);
   });
 
-  it('creates single-mode sessions', async () => {
+  it('creates single-mode infinite sessions', async () => {
     const { app, cookie } = await setup();
     const normalRes = await startSolveSession(app, cookie, { selection: 'random', mode: 'normal' });
     const normal = await jsonOf<SolveSessionSummary>(normalRes);
-    expect(normal.counts.normal.total).toBe(10);
-    expect(normal.counts.calculation.total).toBe(0);
+    expect(normal.counts.total).toBe(0);
     const normalNext = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${normal.id}/next`);
     expect(normalNext.puzzle?.mode).toBe('normal');
+    await postJson(app, cookie, `/api/solve/sessions/${normal.id}/attempts`, {
+      puzzleId: normalNext.puzzle!.id,
+      durationMs: 1000,
+      result: 'solved',
+      movesPlayed: 1,
+    });
+    const normalNext2 = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${normal.id}/next`);
+    expect(normalNext2.puzzle?.mode).toBe('normal');
 
     const calcRes = await startSolveSession(app, cookie, {
       selection: 'random',
       mode: 'completeCalculation',
     });
     const calc = await jsonOf<SolveSessionSummary>(calcRes);
-    expect(calc.counts.normal.total).toBe(0);
-    expect(calc.counts.calculation.total).toBe(10);
+    expect(calc.counts.total).toBe(0);
     const calcNext = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${calc.id}/next`);
     expect(calcNext.puzzle?.kind).toBe('calculation');
     expect(calcNext.puzzle?.mode).toBe('completeCalculation');
@@ -196,8 +208,9 @@ describe('puzzle solving api', () => {
     const session = await jsonOf<SolveSessionSummary>(res);
     expect(session.selection).toBe('weakness');
     expect(session.focusThemes).toEqual(['fork']);
-    const detail = await getJson<SolveSession>(app, cookie, `/api/solve/sessions/${session.id}`);
-    expect(detail.items.every(item => item.themes.includes('fork'))).toBe(true);
+
+    const next = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
+    expect(next.puzzle?.themes).toContain('fork');
   });
 
   it('fills a weakness session from the band when weak themes are scarce', async () => {
@@ -206,9 +219,23 @@ describe('puzzle solving api', () => {
     const res = await startSolveSession(app, cookie, { selection: 'weakness', mode: 'mixed' });
     const session = await jsonOf<SolveSessionSummary>(res);
     expect(session.focusThemes).toEqual(['fork']);
+
+    const seen: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      const next = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
+      expect(next.done).toBe(false);
+      seen.push(next.puzzle!.id);
+      const recorded = await postJson(app, cookie, `/api/solve/sessions/${session.id}/attempts`, {
+        puzzleId: next.puzzle!.id,
+        durationMs: 1000,
+        result: 'solved',
+        movesPlayed: 1,
+      });
+      expect(recorded.status).toBe(200);
+    }
+    expect(new Set(seen).size).toBe(10);
     const detail = await getJson<SolveSession>(app, cookie, `/api/solve/sessions/${session.id}`);
-    expect(detail.items).toHaveLength(10);
-    expect(detail.items.filter(item => item.themes.includes('fork'))).toHaveLength(6);
+    expect(detail.items.filter(item => item.themes.includes('fork')).length).toBeGreaterThanOrEqual(1);
   });
 
   it('falls back to random puzzles when there is no weakness data', async () => {
@@ -217,10 +244,12 @@ describe('puzzle solving api', () => {
     const session = await jsonOf<SolveSessionSummary>(res);
     expect(session.selection).toBe('weakness');
     expect(session.focusThemes).toBeUndefined();
-    expect(session.counts.total).toBe(10);
+    const next = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
+    expect(next.done).toBe(false);
+    expect(next.puzzle?.id).toBeTruthy();
   });
 
-  it('records one attempt per puzzle, queues failures and completes the session', async () => {
+  it('records one attempt per puzzle, queues failures and finishes when requested', async () => {
     const { app, db, state, cookie } = await setup();
     const res = await startSolveSession(app, cookie, { selection: 'random', mode: 'mixed' });
     const session = await jsonOf<SolveSessionSummary>(res);
@@ -253,9 +282,9 @@ describe('puzzle solving api', () => {
     });
     expect(duplicate.status).toBe(409);
 
-    for (let guard = 0; guard < 20; guard++) {
+    for (let i = 0; i < 9; i++) {
       const current = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
-      if (current.done) break;
+      expect(current.done).toBe(false);
       const recorded = await postJson(app, cookie, `/api/solve/sessions/${session.id}/attempts`, {
         puzzleId: current.puzzle!.id,
         durationMs: 1200,
@@ -265,6 +294,8 @@ describe('puzzle solving api', () => {
       expect(recorded.status).toBe(200);
     }
 
+    const finishRes = await postJson(app, cookie, `/api/solve/sessions/${session.id}/finish`, {});
+    expect(finishRes.status).toBe(200);
     const finished = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
     expect(finished.done).toBe(true);
     expect(finished.session.counts).toMatchObject({
@@ -272,8 +303,6 @@ describe('puzzle solving api', () => {
       completed: 10,
       solved: 9,
       failed: 1,
-      normal: { total: 5, completed: 5 },
-      calculation: { total: 5, completed: 5 },
     });
     expect(finished.session.finishedAt).toBeDefined();
 

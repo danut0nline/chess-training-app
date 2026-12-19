@@ -32,5 +32,13 @@ export interface LichessSubmissionSummary {
   needsReconnect: boolean;
 }
 
+export interface LichessPuzzleActivity {
+  date: number;
+  win: boolean;
+  puzzleId: string;
+  rating: number;
+  themes: string[];
+}
+
 // Mirrors lila's PuzzleDashboard.dayChoices so invalid periods never reach Lichess.
 export const LICHESS_DASHBOARD_DAYS = [1, 2, 3, 7, 10, 14, 21, 30, 60, 90] as const;
