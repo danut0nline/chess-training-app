@@ -1,0 +1,175 @@
+﻿import { h } from 'snabbdom';
+import { App } from '../app';
+import layout from '../view/layout';
+import { breadcrumbs } from '../view/breadcrumbs';
+import { href } from '../view/util';
+
+export class Help {
+  readonly app: App;
+  constructor(app: App) {
+    this.app = app;
+  }
+
+  render = () =>
+    layout(
+      this.app,
+      h('div', [
+        breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Help' }]),
+        h('h1.mt-3', 'Help'),
+        h(
+          'p.lead',
+          'This app is a puzzle trainer built on the Lichess puzzle database. Each section focuses on a different way to practice.',
+        ),
+
+        h('h2.mt-4', 'Getting started'),
+        h('p', [
+          'Log in with your Lichess account to use the training sections. OAuth runs on the server; the browser only receives a session cookie and your Lichess token never reaches the page. Some features need the ',
+          h('code', 'puzzle:read'),
+          ' and ',
+          h('code', 'puzzle:write'),
+          ' scopes (configured by the server). If Lichess rejects a token after scopes change, log out and log back in once.',
+        ]),
+
+        section('Daily plan', '/endpoint/daily-plan', [
+          h(
+            'p',
+            'Builds one guided session per calendar day and keeps it stable across reloads so you can resume where you left off. Each item is attempted once.',
+          ),
+          h('ul', [
+            h('li', [
+              h('strong', 'Due reviews: '),
+              'every review card that was due when the plan was created.',
+            ]),
+            h('li', [
+              h('strong', 'Normal puzzles: '),
+              'five random puzzles in Normal mode, within about \u00b1100 of your Lichess puzzle rating (the range widens only if the library is sparse).',
+            ]),
+            h('li', [
+              h('strong', 'Complete calculation: '),
+              'five random puzzles in Complete calculation mode from the same rating range, avoiding cards already in your review queue.',
+            ]),
+          ]),
+          h(
+            'p.text-body-secondary',
+            'Failed random puzzles are added to the review queue. If your Lichess puzzle rating cannot be fetched, the review section still works and the random sections fill in after reconnecting.',
+          ),
+        ]),
+
+        section('Puzzle solving', '/endpoint/solve', [
+          h(
+            'p',
+            'Creates standalone sessions from the Lichess puzzle database. Sessions are stored, so you can resume one after a reload. The setup page also lists your recent sessions.',
+          ),
+          h('ul', [
+            h('li', [
+              h('strong', 'Selection: '),
+              h('em', 'Random'),
+              ' picks from the whole rating band; ',
+              h('em', 'Weakness training'),
+              ' focuses on themes you miss most across Woodpecker, daily plan, review and previous solving attempts.',
+            ]),
+            h('li', [
+              h('strong', 'Mode: '),
+              h('em', 'Mixed'),
+              ' (half Normal, half Complete calculation), ',
+              h('em', 'Normal'),
+              ', or ',
+              h('em', 'Full calculation'),
+              '.',
+            ]),
+            h('li', [
+              h('strong', 'Rating band: '),
+              'stays within about \u00b1100 of your Lichess puzzle rating.',
+            ]),
+          ]),
+          h(
+            'p.text-body-secondary',
+            'Attempts feed the weakness ranking, failed puzzles join the review queue, and results sync to Lichess.',
+          ),
+        ]),
+
+        section('Woodpecker training', '/endpoint/woodpecker', [
+          h(
+            'p',
+            'Repeat a fixed set of puzzles in cycles, inspired by the Woodpecker Method. The goal is to solve the same positions faster and more accurately on each pass.',
+          ),
+          h('ul', [
+            h('li', [
+              h('strong', 'Create a set: '),
+              'pick themes, a rating range, the number of puzzles, repetitions and a mode.',
+            ]),
+            h('li', [
+              h('strong', 'Modes: '),
+              h('em', 'Normal'),
+              ' has no per-move limit; ',
+              h('em', 'Complete calculation'),
+              ' gives unlimited time before your first move, then 3 seconds per move.',
+            ]),
+            h('li', [
+              h('strong', 'Rounds: '),
+              'every puzzle is repeated in each round. A wrong move fails it for that round (you can retry or view the solution; retries are not counted).',
+            ]),
+            h('li', [
+              h('strong', 'Evaluation: '),
+              'after a run, a report ranks your weakest themes and can create a follow-up set from them.',
+            ]),
+          ]),
+        ]),
+
+        section('Puzzle review', '/endpoint/review', [
+          h(
+            'p',
+            'Rework failed puzzles with spaced repetition (SM-2 style). There is one review card per puzzle.',
+          ),
+          h('ul', [
+            h('li', [
+              h('strong', 'Schedule: '),
+              'a first success is due after 1 day, then 6 days, then at growing intervals (interval \u00d7 ease). A failure resets the card to 1 day and lowers its ease.',
+            ]),
+            h('li', [
+              h('strong', 'Queue: '),
+              'seeded from existing failed attempts, and every new failed Woodpecker attempt is added automatically.',
+            ]),
+            h('li', [
+              h('strong', 'Counting: '),
+              'retries are practice and are not counted. Review results are submitted to Lichess as rated puzzle results too.',
+            ]),
+          ]),
+        ]),
+
+        section('Lichess stats', '/endpoint/stats', [
+          h(
+            'p',
+            'Shows your Lichess puzzle dashboard aggregate for a selectable lookback period, cached per user and refreshed on demand.',
+          ),
+          h('ul', [
+            h('li', [
+              h('strong', 'Source: '),
+              "data comes from your Lichess puzzle dashboard, not from this app's local attempts.",
+            ]),
+            h('li', [h('strong', 'Separation: '), 'Lichess stats are kept separate from Woodpecker stats.']),
+          ]),
+          h(
+            'p.text-body-secondary',
+            'Requires the puzzle:read and puzzle:write OAuth scopes and a connected Lichess session.',
+          ),
+        ]),
+
+        h('h2.mt-4', 'Lichess sync'),
+        h('p', [
+          'The trainer submits the first attempt of each puzzle in a run (solved or failed) to your Lichess puzzle history as a rated result. Later repetitions are practice and are not re-sent. Failed submissions stay pending and can be retried from the run page. This needs the ',
+          h('code', 'puzzle:read'),
+          ' and ',
+          h('code', 'puzzle:write'),
+          ' scopes.',
+        ]),
+      ]),
+    );
+
+  redraw = () => this.app.redraw(this.render());
+}
+
+const section = (title: string, path: string, body: ReturnType<typeof h>[]) =>
+  h('div.card.mb-4', [
+    h('div.card-body', [h('h2.h4.card-title', h('a', { attrs: href(path) }, title)), ...body]),
+  ]);

@@ -30,4 +30,9 @@ export const endpoints: Endpoint[] = [
     desc: 'Your Lichess puzzle dashboard performance by theme',
     path: '/endpoint/stats',
   },
+  {
+    name: 'Help',
+    desc: 'What each section does and how to use it',
+    path: '/endpoint/help',
+  },
 ];

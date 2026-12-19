@@ -2,6 +2,8 @@
 
 A Woodpecker-style puzzle trainer built on the [Lichess puzzle database](https://database.lichess.org/#puzzles), with a Hono server and SQLite storage.
 
+**Live:** https://woodpecker-chess-sets.vercel.app/
+
 Create sets by theme and rating, solve them in repeated cycles, and get a per-theme evaluation of your weak areas after each run.
 
 ## Run it on your machine

@@ -13,6 +13,7 @@ import { DailyPlanRunPage } from './page/dailyPlanRun';
 import { SolvePage } from './page/solve';
 import { SolveRunPage } from './page/solveRun';
 import { Stats } from './page/stats';
+import { Help } from './page/help';
 
 export default function (app: App) {
   const withAuth = (f: (me: Me) => void) => {
@@ -47,6 +48,7 @@ export default function (app: App) {
   page('/endpoint/review', _ => withAuth(me => new Review(app, me).redraw()));
   page('/endpoint/review/run', _ => withAuth(me => new ReviewRunPage(app, me).redraw()));
   page('/endpoint/stats', _ => withAuth(me => new Stats(app, me).redraw()));
+  page('/endpoint/help', _ => new Help(app).redraw());
   page('/too-many-requests', _ => app.tooManyRequests());
   page('*', _ => app.notFound());
   page({ hashbang: true });
