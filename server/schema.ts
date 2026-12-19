@@ -136,9 +136,6 @@ export const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS daily_plans (
     user_id TEXT NOT NULL,
     plan_date TEXT NOT NULL,
-    selection TEXT NOT NULL DEFAULT 'random',
-    mode TEXT NOT NULL DEFAULT 'mixed',
-    focus_themes TEXT,
     puzzle_rating INTEGER,
     rating_min INTEGER,
     rating_max INTEGER,
@@ -171,6 +168,42 @@ export const SCHEMA: string[] = [
     failed_at_move INTEGER
   )`,
   `CREATE INDEX IF NOT EXISTS idx_daily_plan_attempts_user ON daily_plan_attempts(user_id, plan_date)`,
+  `CREATE TABLE IF NOT EXISTS solve_sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    selection TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    puzzle_rating INTEGER,
+    rating_min INTEGER,
+    rating_max INTEGER,
+    focus_themes TEXT,
+    created_at INTEGER NOT NULL,
+    finished_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_solve_sessions_user ON solve_sessions(user_id, created_at)`,
+  `CREATE TABLE IF NOT EXISTS solve_session_items (
+    session_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    puzzle_id TEXT NOT NULL,
+    completed_at INTEGER,
+    result TEXT,
+    PRIMARY KEY (session_id, position),
+    UNIQUE (session_id, puzzle_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS solve_attempts (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    puzzle_id TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    result TEXT NOT NULL,
+    moves_played INTEGER NOT NULL DEFAULT 0,
+    failed_at_move INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_solve_attempts_session ON solve_attempts(session_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_solve_attempts_user ON solve_attempts(user_id, started_at)`,
   // Seed the review queue from failures that predate the feature. due_at 0
   // means "due now"; OR IGNORE keeps existing schedules untouched on later
   // migrations.

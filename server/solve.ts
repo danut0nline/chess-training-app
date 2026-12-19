@@ -1,0 +1,489 @@
+import { Hono } from 'hono';
+import { randomUUID } from 'node:crypto';
+import type { Row } from '@libsql/client';
+import type { Config } from './config.ts';
+import type { Db } from './db.ts';
+import { requireUser, type Env } from './middleware.ts';
+import { fetchPuzzleRating } from './lichess.ts';
+import { rankWeaknesses } from './evaluation.ts';
+import { pickPuzzlesExcludingReviewCards, puzzlesByIds, themesForPuzzles } from './puzzles.ts';
+import { queueFailedPuzzleStatement, type SqlStatement } from './review.ts';
+import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
+import {
+  SOLVE_BAND,
+  parseSolveMode,
+  parseSolveSelection,
+  solveSectionCounts,
+  type SolveCounts,
+  type SolveCreateInput,
+  type SolveItem,
+  type SolveKind,
+  type SolveNext,
+  type SolveOverview,
+  type SolveResult,
+  type SolveSectionCount,
+  type SolveSession,
+  type SolveSessionSummary,
+  type SolveAttemptInput,
+} from '../shared/solve.ts';
+
+const MAX_ATTEMPT_MS = 60 * 60 * 1000;
+const MAX_RATING = 4000;
+// How many of the weakest themes a weakness-training session targets.
+const WEAKNESS_THEME_LIMIT = 5;
+
+interface PickedBand {
+  ids: string[];
+  ratingMin: number;
+  ratingMax: number;
+}
+
+export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch }): Hono<Env> {
+  const { db, config, fetch: fetchImpl } = deps;
+  const app = new Hono<Env>();
+  app.use('*', requireUser(db));
+
+  const getSessionRow = async (userId: string, sessionId: string): Promise<Row | undefined> => {
+    const res = await db.execute({
+      sql: 'SELECT * FROM solve_sessions WHERE id = ? AND user_id = ?',
+      args: [sessionId, userId],
+    });
+    return res.rows[0];
+  };
+
+  const pickBand = async (
+    userId: string,
+    rating: number,
+    count: number,
+    opts: { themes?: string[]; excludeIds?: string[] } = {},
+  ): Promise<PickedBand> => {
+    const center = Math.min(MAX_RATING, Math.max(0, rating));
+    let picked: PickedBand = {
+      ids: [],
+      ratingMin: Math.max(0, center - SOLVE_BAND),
+      ratingMax: Math.min(MAX_RATING, center + SOLVE_BAND),
+    };
+    for (let radius = SOLVE_BAND; ; radius += SOLVE_BAND) {
+      const ratingMin = Math.max(0, center - radius);
+      const ratingMax = Math.min(MAX_RATING, center + radius);
+      const ids = await pickPuzzlesExcludingReviewCards(db, {
+        ratingMin,
+        ratingMax,
+        count,
+        userId,
+        ...opts,
+      });
+      picked = { ids, ratingMin, ratingMax };
+      if (ids.length >= count || (ratingMin === 0 && ratingMax === MAX_RATING)) return picked;
+    }
+  };
+
+  // Themes the user misses most across every solving surface: Woodpecker
+  // runs, daily-plan sessions and spaced-repetition reviews.
+  const weakThemes = async (userId: string): Promise<string[]> => {
+    const res = await db.execute({
+      sql: `SELECT puzzle_id, duration_ms, result FROM (
+              SELECT a.puzzle_id, a.duration_ms, a.result
+              FROM attempts a JOIN runs r ON r.id = a.run_id
+              WHERE r.user_id = ?
+              UNION ALL
+              SELECT puzzle_id, duration_ms, result FROM daily_plan_attempts WHERE user_id = ?
+              UNION ALL
+              SELECT puzzle_id, duration_ms, result FROM review_attempts WHERE user_id = ?
+              UNION ALL
+              SELECT puzzle_id, duration_ms, result FROM solve_attempts WHERE user_id = ?
+            )`,
+      args: [userId, userId, userId, userId],
+    });
+    const attempts = res.rows.map(row => ({
+      puzzleId: String(row.puzzle_id),
+      durationMs: Number(row.duration_ms),
+      result: String(row.result) === 'solved' ? ('solved' as const) : ('failed' as const),
+    }));
+    if (!attempts.length) return [];
+    const themes = await themesForPuzzles(db, [...new Set(attempts.map(attempt => attempt.puzzleId))]);
+    return rankWeaknesses(attempts, themes)
+      .slice(0, WEAKNESS_THEME_LIMIT)
+      .map(weakness => weakness.theme);
+  };
+
+  const sessionItems = async (sessionId: string): Promise<SolveItem[]> => {
+    const res = await db.execute({
+      sql: `SELECT i.position, i.kind, i.puzzle_id, i.completed_at, i.result, p.rating
+            FROM solve_session_items i LEFT JOIN puzzles p ON p.id = i.puzzle_id
+            WHERE i.session_id = ?
+            ORDER BY i.position`,
+      args: [sessionId],
+    });
+    const ids = res.rows.map(row => String(row.puzzle_id));
+    const themes = await themesForPuzzles(db, ids);
+    return res.rows.map(row => {
+      const puzzleId = String(row.puzzle_id);
+      return {
+        position: Number(row.position),
+        kind: parseKind(row.kind),
+        puzzleId,
+        rating: row.rating == null ? 0 : Number(row.rating),
+        themes: themes.get(puzzleId) ?? [],
+        completed: row.completed_at != null,
+        ...(row.result == null ? {} : { result: parseResult(row.result) }),
+        ...(row.completed_at == null ? {} : { completedAt: Number(row.completed_at) }),
+      };
+    });
+  };
+
+  const summaryOfRow = async (row: Row): Promise<SolveSessionSummary> => {
+    const items = await sessionItems(String(row.id));
+    const focusThemes = parseFocusThemes(row.focus_themes);
+    return {
+      id: String(row.id),
+      selection: parseSolveSelection(row.selection),
+      mode: parseSolveMode(row.mode),
+      ...(focusThemes.length ? { focusThemes } : {}),
+      ...(row.puzzle_rating == null ? {} : { puzzleRating: Number(row.puzzle_rating) }),
+      ...(row.rating_min == null ? {} : { ratingMin: Number(row.rating_min) }),
+      ...(row.rating_max == null ? {} : { ratingMax: Number(row.rating_max) }),
+      createdAt: Number(row.created_at),
+      ...(row.finished_at == null ? {} : { finishedAt: Number(row.finished_at) }),
+      counts: countItems(items),
+    };
+  };
+
+  const loadSession = async (userId: string, sessionId: string): Promise<SolveSession | undefined> => {
+    const row = await getSessionRow(userId, sessionId);
+    if (!row) return undefined;
+    const summary = await summaryOfRow(row);
+    const items = await sessionItems(sessionId);
+    return { ...summary, items };
+  };
+
+  app.get('/overview', async c => {
+    try {
+      const rating = await fetchPuzzleRating(db, config, c.get('user').id, fetchImpl);
+      if (rating === undefined)
+        return c.json({
+          needsReconnect: true,
+          error:
+            'Your Lichess account has no puzzle rating yet. Solve a rated puzzle to unlock puzzle solving.',
+        } satisfies SolveOverview);
+      return c.json({
+        puzzleRating: rating,
+        ratingMin: Math.max(0, rating - SOLVE_BAND),
+        ratingMax: Math.min(MAX_RATING, rating + SOLVE_BAND),
+        needsReconnect: false,
+      } satisfies SolveOverview);
+    } catch (err) {
+      return c.json({
+        needsReconnect: true,
+        error: err instanceof Error ? err.message : String(err),
+      } satisfies SolveOverview);
+    }
+  });
+
+  app.get('/sessions', async c => {
+    const res = await db.execute({
+      sql: 'SELECT * FROM solve_sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 20',
+      args: [c.get('user').id],
+    });
+    const summaries: SolveSessionSummary[] = [];
+    for (const row of res.rows) summaries.push(await summaryOfRow(row));
+    return c.json(summaries);
+  });
+
+  app.post('/sessions', async c => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const parsed = validateCreate(body);
+    if ('error' in parsed) return c.json({ error: parsed.error }, 422);
+
+    const userId = c.get('user').id;
+    let rating: number | undefined;
+    try {
+      rating = await fetchPuzzleRating(db, config, userId, fetchImpl);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err), needsReconnect: true }, 409);
+    }
+    if (rating === undefined)
+      return c.json(
+        {
+          error:
+            'Your Lichess account has no puzzle rating yet. Solve a rated puzzle to unlock puzzle solving.',
+          needsReconnect: true,
+        },
+        409,
+      );
+
+    const sections = solveSectionCounts(parsed.mode);
+    const needed = sections.normal + sections.calculation;
+    const focusThemes = parsed.selection === 'weakness' ? await weakThemes(userId) : [];
+    let picked = await pickBand(userId, rating, needed, focusThemes.length ? { themes: focusThemes } : {});
+    if (picked.ids.length < needed) {
+      // Not enough puzzles in the weak themes: fill the rest from the whole
+      // band instead of leaving the session short.
+      const filler = await pickBand(userId, rating, needed - picked.ids.length, {
+        excludeIds: picked.ids,
+      });
+      picked = {
+        ids: [...picked.ids, ...filler.ids],
+        ratingMin: Math.min(picked.ratingMin, filler.ratingMin),
+        ratingMax: Math.max(picked.ratingMax, filler.ratingMax),
+      };
+    }
+    if (picked.ids.length < needed)
+      return c.json(
+        {
+          error: `Not enough puzzles in the library to build a session (found ${picked.ids.length}, need ${needed}).`,
+        },
+        422,
+      );
+
+    const id = randomUUID();
+    const now = Date.now();
+    await db.batch(
+      [
+        {
+          sql: `INSERT INTO solve_sessions
+                  (id, user_id, selection, mode, puzzle_rating, rating_min, rating_max, focus_themes, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            id,
+            userId,
+            parsed.selection,
+            parsed.mode,
+            rating,
+            picked.ratingMin,
+            picked.ratingMax,
+            JSON.stringify(focusThemes),
+            now,
+          ],
+        },
+        ...picked.ids.map((puzzleId, position) => ({
+          sql: `INSERT INTO solve_session_items (session_id, position, kind, puzzle_id)
+                VALUES (?, ?, ?, ?)`,
+          args: [id, position, position < sections.normal ? 'normal' : 'calculation', puzzleId],
+        })),
+      ],
+      'write',
+    );
+    const row = await getSessionRow(userId, id);
+    return c.json(await summaryOfRow(row!), 201);
+  });
+
+  app.get('/sessions/:id', async c => {
+    const session = await loadSession(c.get('user').id, c.req.param('id'));
+    if (!session) return c.json({ error: 'Not found' }, 404);
+    return c.json(session);
+  });
+
+  app.delete('/sessions/:id', async c => {
+    const row = await getSessionRow(c.get('user').id, c.req.param('id'));
+    if (!row) return c.json({ error: 'Not found' }, 404);
+    await db.batch(
+      [
+        { sql: 'DELETE FROM solve_attempts WHERE session_id = ?', args: [String(row.id)] },
+        { sql: 'DELETE FROM solve_session_items WHERE session_id = ?', args: [String(row.id)] },
+        {
+          sql: 'DELETE FROM solve_sessions WHERE id = ? AND user_id = ?',
+          args: [String(row.id), c.get('user').id],
+        },
+      ],
+      'write',
+    );
+    return c.json({ ok: true });
+  });
+
+  app.get('/sessions/:id/next', async c => {
+    const row = await getSessionRow(c.get('user').id, c.req.param('id'));
+    if (!row) return c.json({ error: 'Not found' }, 404);
+    const summary = await summaryOfRow(row);
+    const pending = await db.execute({
+      sql: `SELECT position, kind, puzzle_id FROM solve_session_items
+            WHERE session_id = ? AND completed_at IS NULL
+            ORDER BY position LIMIT 1`,
+      args: [String(row.id)],
+    });
+    const item = pending.rows[0];
+    if (!item) return c.json({ done: true, session: summary } satisfies SolveNext);
+
+    const puzzleId = String(item.puzzle_id);
+    const [puzzle] = await puzzlesByIds(db, [puzzleId]);
+    if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+    const themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
+    const kind = parseKind(item.kind);
+    const position = Number(item.position);
+    return c.json({
+      done: false,
+      session: summary,
+      puzzle: {
+        ...puzzle,
+        themes,
+        kind,
+        mode: kind === 'calculation' ? 'completeCalculation' : 'normal',
+        position,
+        index: position + 1,
+        total: summary.counts.total,
+      },
+    } satisfies SolveNext);
+  });
+
+  app.post('/sessions/:id/attempts', async c => {
+    const row = await getSessionRow(c.get('user').id, c.req.param('id'));
+    if (!row) return c.json({ error: 'Not found' }, 404);
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const parsed = validateAttempt(body);
+    if ('error' in parsed) return c.json({ error: parsed.error }, 422);
+
+    const userId = c.get('user').id;
+    const sessionId = String(row.id);
+    const itemRes = await db.execute({
+      sql: 'SELECT completed_at FROM solve_session_items WHERE session_id = ? AND puzzle_id = ?',
+      args: [sessionId, parsed.puzzleId],
+    });
+    const item = itemRes.rows[0];
+    if (!item) return c.json({ error: 'Puzzle does not belong to this session' }, 422);
+    if (item.completed_at != null) return c.json({ error: 'Puzzle already completed' }, 409);
+
+    const now = Date.now();
+    const attemptId = randomUUID();
+    const statements: SqlStatement[] = [
+      {
+        sql: `INSERT INTO solve_attempts
+                (id, session_id, user_id, puzzle_id, started_at, duration_ms, result, moves_played, failed_at_move)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          attemptId,
+          sessionId,
+          userId,
+          parsed.puzzleId,
+          now - parsed.durationMs,
+          parsed.durationMs,
+          parsed.result,
+          parsed.movesPlayed,
+          parsed.failedAtMove ?? null,
+        ],
+      },
+      {
+        sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
+              VALUES (?, ?, '', ?, 'pending', ?)`,
+        args: [attemptId, userId, parsed.puzzleId, now],
+      },
+      {
+        sql: `UPDATE solve_session_items SET completed_at = ?, result = ?
+              WHERE session_id = ? AND puzzle_id = ? AND completed_at IS NULL`,
+        args: [now, parsed.result, sessionId, parsed.puzzleId],
+      },
+    ];
+    if (parsed.result === 'failed') statements.push(queueFailedPuzzleStatement(userId, parsed.puzzleId, now));
+    await db.batch(statements, 'write');
+
+    const remaining = await db.execute({
+      sql: 'SELECT COUNT(*) AS n FROM solve_session_items WHERE session_id = ? AND completed_at IS NULL',
+      args: [sessionId],
+    });
+    if (Number(remaining.rows[0]?.n ?? 0) === 0) {
+      await db.execute({
+        sql: 'UPDATE solve_sessions SET finished_at = ? WHERE id = ?',
+        args: [now, sessionId],
+      });
+    }
+
+    // Best-effort sync: the local attempt has already been recorded.
+    try {
+      await flushPendingSubmissions(db, config, fetchImpl, userId);
+    } catch (err) {
+      console.warn('Failed to sync puzzle result to Lichess', err);
+    }
+
+    const updated = await getSessionRow(userId, sessionId);
+    return c.json(await summaryOfRow(updated!));
+  });
+
+  app.get('/submissions', async c => c.json(await submissionSummary(db, c.get('user').id)));
+
+  app.post('/submissions/retry', async c =>
+    c.json(await flushPendingSubmissions(db, config, fetchImpl, c.get('user').id)),
+  );
+
+  return app;
+}
+
+const parseKind = (value: unknown): SolveKind => (value === 'calculation' ? 'calculation' : 'normal');
+
+const parseResult = (value: unknown): SolveResult => (value === 'solved' ? 'solved' : 'failed');
+
+const parseFocusThemes = (value: unknown): string[] => {
+  if (value == null) return [];
+  try {
+    const parsed: unknown = JSON.parse(String(value));
+    return Array.isArray(parsed) ? parsed.filter((theme): theme is string => typeof theme === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+
+const sectionCount = (items: SolveItem[], kind: SolveKind): SolveSectionCount => {
+  const matching = items.filter(item => item.kind === kind);
+  return {
+    total: matching.length,
+    completed: matching.filter(item => item.completed).length,
+    solved: matching.filter(item => item.result === 'solved').length,
+    failed: matching.filter(item => item.result === 'failed').length,
+  };
+};
+
+const countItems = (items: SolveItem[]): SolveCounts => ({
+  total: items.length,
+  completed: items.filter(item => item.completed).length,
+  solved: items.filter(item => item.result === 'solved').length,
+  failed: items.filter(item => item.result === 'failed').length,
+  normal: sectionCount(items, 'normal'),
+  calculation: sectionCount(items, 'calculation'),
+});
+
+const validateCreate = (body: unknown): SolveCreateInput | { error: string } => {
+  if (typeof body !== 'object' || body === null) return { error: 'Expected an object' };
+  const b = body as Record<string, unknown>;
+  return {
+    selection: parseSolveSelection(b.selection),
+    mode: parseSolveMode(b.mode),
+  };
+};
+
+const validateAttempt = (body: unknown): SolveAttemptInput | { error: string } => {
+  if (typeof body !== 'object' || body === null) return { error: 'Expected an object' };
+  const b = body as Record<string, unknown>;
+  if (typeof b.puzzleId !== 'string' || !b.puzzleId) return { error: 'puzzleId is required' };
+  const durationMs = toInt(b.durationMs, 0);
+  if (durationMs === undefined || durationMs > MAX_ATTEMPT_MS) return { error: 'Invalid duration' };
+  if (b.result !== 'solved' && b.result !== 'failed') return { error: 'result must be solved or failed' };
+  const movesPlayed = toInt(b.movesPlayed, 0);
+  if (movesPlayed === undefined) return { error: 'Invalid movesPlayed' };
+  let failedAtMove: number | undefined;
+  if (b.failedAtMove !== undefined) {
+    failedAtMove = toInt(b.failedAtMove, 0);
+    if (failedAtMove === undefined) return { error: 'Invalid failedAtMove' };
+  }
+  return {
+    puzzleId: b.puzzleId,
+    durationMs,
+    result: b.result,
+    movesPlayed,
+    ...(failedAtMove === undefined ? {} : { failedAtMove }),
+  };
+};
+
+const toInt = (value: unknown, min: number): number | undefined => {
+  const n =
+    typeof value === 'number' ? Math.floor(value) : typeof value === 'string' ? parseInt(value, 10) : NaN;
+  return Number.isFinite(n) && n >= min ? n : undefined;
+};

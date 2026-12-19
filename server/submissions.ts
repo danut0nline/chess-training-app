@@ -65,15 +65,17 @@ export async function flushPendingSubmissions(
 ): Promise<LichessSubmissionSummary> {
   const scope = runId === undefined ? 's.user_id = ?' : 's.user_id = ? AND s.run_id = ?';
   const args = runId === undefined ? [userId] : [userId, runId];
-  // Attempts come from Woodpecker runs, review sessions, or daily plans.
+  // Attempts come from Woodpecker runs, review sessions, daily plans or the
+  // standalone puzzle-solving section.
   const pending = await db.execute({
-    sql: `SELECT s.attempt_id, s.puzzle_id, COALESCE(a.result, r.result, d.result) AS result
+    sql: `SELECT s.attempt_id, s.puzzle_id, COALESCE(a.result, r.result, d.result, v.result) AS result
           FROM lichess_submissions s
           LEFT JOIN attempts a ON a.id = s.attempt_id
           LEFT JOIN review_attempts r ON r.id = s.attempt_id
           LEFT JOIN daily_plan_attempts d ON d.id = s.attempt_id
+          LEFT JOIN solve_attempts v ON v.id = s.attempt_id
           WHERE ${scope} AND s.status = 'pending'
-            AND (a.result IS NOT NULL OR r.result IS NOT NULL OR d.result IS NOT NULL)
+            AND (a.result IS NOT NULL OR r.result IS NOT NULL OR d.result IS NOT NULL OR v.result IS NOT NULL)
           ORDER BY s.updated_at, s.attempt_id
           LIMIT ${MAX_SUBMISSION_BATCH}`,
     args,

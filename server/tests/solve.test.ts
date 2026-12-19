@@ -1,0 +1,309 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import { createApp } from '../app.ts';
+import { loadConfig } from '../config.ts';
+import { createDb, migrate } from '../db.ts';
+import { createSession } from '../sessions.ts';
+import type { SolveNext, SolveOverview, SolveSession, SolveSessionSummary } from '../../shared/solve.ts';
+
+const KEY = 'dGVzdC1rZXktZm9yLXVuaXQtdGVzdHMtb25seS0xMjM0NTY3OA==';
+
+const jsonOf = <T>(res: Response): Promise<T> => res.json() as Promise<T>;
+
+const addPuzzle = async (db: ReturnType<typeof createDb>, id: string, rating: number, theme: string) => {
+  await db.execute({
+    sql: 'INSERT INTO puzzles (id, fen, moves, rating) VALUES (?, ?, ?, ?)',
+    args: [id, 'rk6/8/8/8/8/8/8/6K1 w - - 0 1', 'a1a2 a8a7', rating],
+  });
+  await db.execute({
+    sql: 'INSERT INTO puzzle_themes (puzzle_id, theme) VALUES (?, ?)',
+    args: [id, theme],
+  });
+};
+
+const setup = async (opts: { puzzles?: number } = {}) => {
+  const db = createDb('file::memory:');
+  await migrate(db);
+  const puzzleCount = opts.puzzles ?? 24;
+  for (let i = 1; i <= puzzleCount; i++)
+    await addPuzzle(db, `p${i}`, 1450 + (i - 1) * 5, i % 2 ? 'fork' : 'pin');
+
+  const state = {
+    puzzleRating: 1500 as number | undefined | null,
+    accountStatus: 200,
+    submissions: 0,
+  };
+  const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/api/token')) {
+      if (init?.method === 'DELETE') return Response.json({ ok: true });
+      return Response.json({ access_token: 'token-abc', refresh_token: 'refresh-abc', expires_in: 3600 });
+    }
+    if (url.endsWith('/api/account')) {
+      if (state.accountStatus >= 400)
+        return Response.json({ error: 'account failed' }, { status: state.accountStatus });
+      return Response.json({
+        id: 'alice',
+        username: 'Alice',
+        ...(state.puzzleRating == null ? {} : { perfs: { puzzle: { rating: state.puzzleRating } } }),
+      });
+    }
+    if (url.includes('/api/puzzle/batch/mix')) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { solutions?: { id: string }[] };
+      state.submissions++;
+      return Response.json({ rounds: (body.solutions ?? []).map(s => ({ id: s.id })) });
+    }
+    return Response.json({ error: 'unexpected' }, { status: 500 });
+  });
+
+  const config = loadConfig({
+    APP_URL: 'http://localhost:8080',
+    TOKEN_ENCRYPTION_KEY: KEY,
+    COOKIE_SECURE: 'false',
+  });
+  const app = createApp({ db, config, fetch: fetchMock as unknown as typeof fetch });
+  const cookieOf = (res: Response): string => (res.headers.get('set-cookie') ?? '').split(';')[0];
+  const start = await app.request('http://localhost/api/auth/login');
+  const oauthState = new URL(start.headers.get('location')!).searchParams.get('state')!;
+  const callback = await app.request(`http://localhost/api/auth/callback?code=abc&state=${oauthState}`);
+  const cookie = cookieOf(callback);
+  return { app, db, state, cookie };
+};
+
+const authed = (cookie: string, init: RequestInit = {}): RequestInit => {
+  const headers = new Headers(init.headers);
+  headers.set('Cookie', cookie);
+  headers.set('X-Requested-With', 'fetch');
+  return { ...init, headers };
+};
+
+const getJson = async <T>(app: ReturnType<typeof createApp>, cookie: string, path: string): Promise<T> =>
+  jsonOf<T>(await app.request(`http://localhost${path}`, authed(cookie)));
+
+const postJson = async (
+  app: ReturnType<typeof createApp>,
+  cookie: string,
+  path: string,
+  body: unknown,
+): Promise<Response> =>
+  app.request(
+    `http://localhost${path}`,
+    authed(cookie, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  );
+
+let attemptSeq = 0;
+const addAttempt = async (
+  db: ReturnType<typeof createDb>,
+  userId: string,
+  puzzleId: string,
+  result: 'solved' | 'failed',
+) => {
+  attemptSeq++;
+  await db.execute({
+    sql: `INSERT INTO review_attempts (id, user_id, puzzle_id, started_at, duration_ms, result, moves_played)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    args: [`ra${attemptSeq}`, userId, puzzleId, Date.now(), 1000, result, 1],
+  });
+};
+
+const startSolveSession = (app: ReturnType<typeof createApp>, cookie: string, body: unknown) =>
+  postJson(app, cookie, '/api/solve/sessions', body);
+
+describe('puzzle solving api', () => {
+  it('requires a session', async () => {
+    const { app } = await setup();
+    const res = await app.request('http://localhost/api/solve/overview');
+    expect(res.status).toBe(401);
+  });
+
+  it('reports the Lichess rating and the ±100 band', async () => {
+    const { app, cookie } = await setup();
+    const overview = await getJson<SolveOverview>(app, cookie, '/api/solve/overview');
+    expect(overview).toEqual({
+      puzzleRating: 1500,
+      ratingMin: 1400,
+      ratingMax: 1600,
+      needsReconnect: false,
+    });
+  });
+
+  it('reports a reconnect when the Lichess account cannot be loaded', async () => {
+    const { app, state, cookie } = await setup();
+    state.accountStatus = 401;
+    const overview = await getJson<SolveOverview>(app, cookie, '/api/solve/overview');
+    expect(overview.needsReconnect).toBe(true);
+    expect(overview.error).toBeTruthy();
+    expect(overview.puzzleRating).toBeUndefined();
+  });
+
+  it('creates a mixed session with ten puzzles inside the rating band', async () => {
+    const { app, cookie } = await setup();
+    const res = await startSolveSession(app, cookie, { selection: 'random', mode: 'mixed' });
+    expect(res.status).toBe(201);
+    const session = await jsonOf<SolveSessionSummary>(res);
+    expect(session.selection).toBe('random');
+    expect(session.mode).toBe('mixed');
+    expect(session.puzzleRating).toBe(1500);
+    expect(session.ratingMin).toBe(1400);
+    expect(session.ratingMax).toBe(1600);
+    expect(session.focusThemes).toBeUndefined();
+    expect(session.counts.total).toBe(10);
+    expect(session.counts.normal.total).toBe(5);
+    expect(session.counts.calculation.total).toBe(5);
+
+    const detail = await getJson<SolveSession>(app, cookie, `/api/solve/sessions/${session.id}`);
+    expect(detail.items).toHaveLength(10);
+    expect(detail.items.every(item => item.rating >= 1400 && item.rating <= 1600)).toBe(true);
+    expect(detail.items.slice(0, 5).every(item => item.kind === 'normal')).toBe(true);
+    expect(detail.items.slice(5).every(item => item.kind === 'calculation')).toBe(true);
+
+    const next = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
+    expect(next.done).toBe(false);
+    expect(next.puzzle?.kind).toBe('normal');
+    expect(next.puzzle?.mode).toBe('normal');
+    expect(next.puzzle?.total).toBe(10);
+  });
+
+  it('creates single-mode sessions', async () => {
+    const { app, cookie } = await setup();
+    const normalRes = await startSolveSession(app, cookie, { selection: 'random', mode: 'normal' });
+    const normal = await jsonOf<SolveSessionSummary>(normalRes);
+    expect(normal.counts.normal.total).toBe(10);
+    expect(normal.counts.calculation.total).toBe(0);
+    const normalNext = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${normal.id}/next`);
+    expect(normalNext.puzzle?.mode).toBe('normal');
+
+    const calcRes = await startSolveSession(app, cookie, {
+      selection: 'random',
+      mode: 'completeCalculation',
+    });
+    const calc = await jsonOf<SolveSessionSummary>(calcRes);
+    expect(calc.counts.normal.total).toBe(0);
+    expect(calc.counts.calculation.total).toBe(10);
+    const calcNext = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${calc.id}/next`);
+    expect(calcNext.puzzle?.kind).toBe('calculation');
+    expect(calcNext.puzzle?.mode).toBe('completeCalculation');
+  });
+
+  it('focuses weakness training on the themes you miss most', async () => {
+    const { app, db, cookie } = await setup();
+    for (let i = 0; i < 3; i++) await addAttempt(db, 'alice', 'p1', 'failed');
+    const res = await startSolveSession(app, cookie, { selection: 'weakness', mode: 'mixed' });
+    const session = await jsonOf<SolveSessionSummary>(res);
+    expect(session.selection).toBe('weakness');
+    expect(session.focusThemes).toEqual(['fork']);
+    const detail = await getJson<SolveSession>(app, cookie, `/api/solve/sessions/${session.id}`);
+    expect(detail.items.every(item => item.themes.includes('fork'))).toBe(true);
+  });
+
+  it('fills a weakness session from the band when weak themes are scarce', async () => {
+    const { app, db, cookie } = await setup({ puzzles: 12 });
+    for (let i = 0; i < 3; i++) await addAttempt(db, 'alice', 'p1', 'failed');
+    const res = await startSolveSession(app, cookie, { selection: 'weakness', mode: 'mixed' });
+    const session = await jsonOf<SolveSessionSummary>(res);
+    expect(session.focusThemes).toEqual(['fork']);
+    const detail = await getJson<SolveSession>(app, cookie, `/api/solve/sessions/${session.id}`);
+    expect(detail.items).toHaveLength(10);
+    expect(detail.items.filter(item => item.themes.includes('fork'))).toHaveLength(6);
+  });
+
+  it('falls back to random puzzles when there is no weakness data', async () => {
+    const { app, cookie } = await setup();
+    const res = await startSolveSession(app, cookie, { selection: 'weakness', mode: 'mixed' });
+    const session = await jsonOf<SolveSessionSummary>(res);
+    expect(session.selection).toBe('weakness');
+    expect(session.focusThemes).toBeUndefined();
+    expect(session.counts.total).toBe(10);
+  });
+
+  it('records one attempt per puzzle, queues failures and completes the session', async () => {
+    const { app, db, state, cookie } = await setup();
+    const res = await startSolveSession(app, cookie, { selection: 'random', mode: 'mixed' });
+    const session = await jsonOf<SolveSessionSummary>(res);
+
+    const next = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
+    const failedId = next.puzzle!.id;
+    const failed = await postJson(app, cookie, `/api/solve/sessions/${session.id}/attempts`, {
+      puzzleId: failedId,
+      durationMs: 1500,
+      result: 'failed',
+      movesPlayed: 0,
+      failedAtMove: 1,
+    });
+    expect(failed.status).toBe(200);
+    const failedSummary = await jsonOf<SolveSessionSummary>(failed);
+    expect(failedSummary.counts.completed).toBe(1);
+    expect(failedSummary.counts.failed).toBe(1);
+
+    const queued = await db.execute({
+      sql: 'SELECT * FROM review_cards WHERE user_id = ? AND puzzle_id = ?',
+      args: ['alice', failedId],
+    });
+    expect(queued.rows).toHaveLength(1);
+
+    const duplicate = await postJson(app, cookie, `/api/solve/sessions/${session.id}/attempts`, {
+      puzzleId: failedId,
+      durationMs: 1000,
+      result: 'solved',
+      movesPlayed: 1,
+    });
+    expect(duplicate.status).toBe(409);
+
+    for (let guard = 0; guard < 20; guard++) {
+      const current = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
+      if (current.done) break;
+      const recorded = await postJson(app, cookie, `/api/solve/sessions/${session.id}/attempts`, {
+        puzzleId: current.puzzle!.id,
+        durationMs: 1200,
+        result: 'solved',
+        movesPlayed: 1,
+      });
+      expect(recorded.status).toBe(200);
+    }
+
+    const finished = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
+    expect(finished.done).toBe(true);
+    expect(finished.session.counts).toMatchObject({
+      total: 10,
+      completed: 10,
+      solved: 9,
+      failed: 1,
+      normal: { total: 5, completed: 5 },
+      calculation: { total: 5, completed: 5 },
+    });
+    expect(finished.session.finishedAt).toBeDefined();
+
+    const submissions = await db.execute('SELECT status FROM lichess_submissions WHERE user_id = ?', [
+      'alice',
+    ]);
+    expect(submissions.rows).toHaveLength(10);
+    expect(submissions.rows.every(row => String(row.status) === 'sent')).toBe(true);
+    expect(state.submissions).toBeGreaterThan(0);
+  });
+
+  it('does not let another user see or attempt the session', async () => {
+    const { app, db, cookie } = await setup();
+    const res = await startSolveSession(app, cookie, { selection: 'random', mode: 'mixed' });
+    const session = await jsonOf<SolveSessionSummary>(res);
+
+    await db.execute({
+      sql: 'INSERT INTO users (id, username, created_at, updated_at) VALUES (?, ?, ?, ?)',
+      args: ['bob', 'Bob', Date.now(), Date.now()],
+    });
+    const bobCookie = `liu_session=${await createSession(db, 'bob', 60_000)}`;
+
+    const seen = await app.request(`http://localhost/api/solve/sessions/${session.id}`, authed(bobCookie));
+    expect(seen.status).toBe(404);
+    const attempted = await postJson(app, bobCookie, `/api/solve/sessions/${session.id}/attempts`, {
+      puzzleId: 'p1',
+      durationMs: 1000,
+      result: 'solved',
+      movesPlayed: 1,
+    });
+    expect(attempted.status).toBe(404);
+  });
+});
