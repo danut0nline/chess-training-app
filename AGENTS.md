@@ -44,7 +44,7 @@ Focused test runs (always run from the repository root):
 ## Backend, Auth & Data
 
 - **Server (`server/`, `api/index.ts`)**:
-  - Hono API app assembled in `server/app.ts`; `server/index.ts` serves the UI and API together in Node (Vite middleware in dev, `dist/` in production), while `api/index.ts` remains the Vercel function entry (via `@hono/vercel`).
+  - Hono API app assembled in `server/app.ts`; `server/index.ts` serves the UI and API together in Node (Vite middleware in dev, `dist/` in production), while `api/index.ts` adapts Vercel's Node request/response with `@hono/node-server`.
   - Database is SQLite-compatible libSQL via `@libsql/client`: `file:local.db` locally, Turso in production (`TURSO_DATABASE_URL`/`TURSO_AUTH_TOKEN`). Schema lives in `server/schema.ts` and is applied with `pnpm migrate`.
   - DTOs shared by server and frontend live in `shared/`.
   - Feature modules: the Woodpecker trainer (`server/woodpecker.ts` API, `server/puzzles.ts` set selection, `server/evaluation.ts` theme weakness report, `src/page/woodpecker*.ts`) and puzzle review (`server/review.ts` SM-2 scheduling API, `src/page/review*.ts`), with Lichess submission helpers shared in `server/submissions.ts`.

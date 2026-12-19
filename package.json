@@ -4,7 +4,6 @@
   "type": "module",
   "license": "GPL-3.0-or-later",
   "dependencies": {
-    "@hono/vercel": "^1.0.1",
     "@hono/node-server": "^2.1.13",
     "@libsql/client": "^0.18.0",
     "@lichess-org/chessground": "^10.5.0",

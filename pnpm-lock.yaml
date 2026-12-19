@@ -11,9 +11,6 @@ importers:
       '@hono/node-server':
         specifier: ^2.1.13
         version: 2.1.13(hono@5.0.3)
-      '@hono/vercel':
-        specifier: ^1.0.1
-        version: 1.0.1(hono@5.0.3)
       '@libsql/client':
         specifier: ^0.18.0
         version: 0.18.0
@@ -270,12 +267,6 @@ packages:
     engines: {node: '>=20'}
     peerDependencies:
       hono: ^4 || ^5.0.0-0
-
-  '@hono/vercel@1.0.1':
-    resolution: {integrity: sha512-2g9P7VOHB7k99t20vZd6Mv8Pvq/PwgTYI29NBgDPohUy4KNceylHW7hCSrD7Q8XrbFo0p+Na2ScymTFDCRX3Uw==}
-    engines: {node: '>=16.9.0'}
-    peerDependencies:
-      hono: '>=4.13.9 || ^5.0.0-0'
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1210,10 +1201,6 @@ snapshots:
     optional: true
 
   '@hono/node-server@2.1.13(hono@5.0.3)':
-    dependencies:
-      hono: 5.0.3
-
-  '@hono/vercel@1.0.1(hono@5.0.3)':
     dependencies:
       hono: 5.0.3
 
