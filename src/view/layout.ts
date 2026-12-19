@@ -5,8 +5,8 @@ import { type MaybeVNodes } from '../interfaces';
 import { endpoints } from '../endpoints';
 import { href } from './util';
 
-export default function (app: App, body: MaybeVNodes): VNode {
-  return h('body', [renderNavBar(app), h('div.container', body), renderFooter(app)]);
+export default function (app: App, body: MaybeVNodes, footer?: MaybeVNodes): VNode {
+  return h('body', [renderNavBar(app), h('div.container', body), renderFooter(app, footer)]);
 }
 
 const renderNavBar = (app: App) =>
@@ -87,7 +87,7 @@ const anonNav = () =>
     ),
   );
 
-const renderFooter = (app: App) =>
+const renderFooter = (app: App, extra?: MaybeVNodes) =>
   h(
     'footer.bd-footer.py-4.py-md-5.mt-5.bg-body-tertiary',
     h('div.container.py-4.py-md-5.px-4.px-md-3.text-body-secondary', [
@@ -103,6 +103,7 @@ const renderFooter = (app: App) =>
         ]),
         h('div.col.mb-3', [h('h5', 'Configuration'), h('code', JSON.stringify(app.config, null, 2))]),
       ]),
+      extra ? h('div.mt-3', extra) : undefined,
     ]),
   );
 const linkLi = (href: string, text: string) => h('li.mb-2', h('a', { attrs: { href } }, text));

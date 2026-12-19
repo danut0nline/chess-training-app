@@ -584,6 +584,7 @@ export class WoodpeckerRunPage {
         this.error ? h('div.alert.alert-danger', this.error) : undefined,
         this.next?.done ? h('div.mt-4', [this.renderHeader(), this.renderReport()]) : this.renderPuzzle(),
       ]),
+      this.renderSubmissionLine(),
     );
 
   renderHeader = () => {
@@ -611,7 +612,6 @@ export class WoodpeckerRunPage {
         ),
         this.renderPauseButton(),
       ]),
-      this.renderSubmissionLine(),
     ]);
   };
 

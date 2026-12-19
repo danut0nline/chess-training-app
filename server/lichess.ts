@@ -69,6 +69,27 @@ export async function fetchPuzzleDashboard(
   return parseDashboard(await res.json(), days);
 }
 
+export async function fetchPuzzleRating(
+  db: Db,
+  config: Config,
+  userId: string,
+  fetchImpl: FetchLike,
+): Promise<number | undefined> {
+  const res = await lichessApiFetch(db, config, userId, fetchImpl, '/api/account');
+  if (!res.ok) throw new Error(`Lichess account request failed (${res.status})`);
+  let raw: unknown;
+  try {
+    raw = await res.json();
+  } catch {
+    throw new Error('Unexpected Lichess account response');
+  }
+  const body = asRecord(raw);
+  const perfs = asRecord(body?.perfs);
+  const puzzle = asRecord(perfs?.puzzle);
+  const rating = asFiniteNumber(puzzle?.rating);
+  return rating !== undefined && rating > 0 ? Math.round(rating) : undefined;
+}
+
 export interface LichessSolution {
   id: string;
   win: boolean;

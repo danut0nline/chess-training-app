@@ -8,6 +8,8 @@ import { WoodpeckerSetPage } from './page/woodpeckerSet';
 import { WoodpeckerRunPage } from './page/woodpeckerRun';
 import { Review } from './page/review';
 import { ReviewRunPage } from './page/reviewRun';
+import { DailyPlanPage } from './page/dailyPlan';
+import { DailyPlanRunPage } from './page/dailyPlanRun';
 import { Stats } from './page/stats';
 
 export default function (app: App) {
@@ -29,6 +31,8 @@ export default function (app: App) {
     await app.auth.logout();
     location.href = BASE_PATH;
   });
+  page('/endpoint/daily-plan', _ => withAuth(me => new DailyPlanPage(app, me).redraw()));
+  page('/endpoint/daily-plan/run', _ => withAuth(me => new DailyPlanRunPage(app, me).redraw()));
   page('/endpoint/woodpecker', _ => withAuth(me => new Woodpecker(app, me).redraw()));
   page('/endpoint/woodpecker/sets/:id', ctx =>
     withAuth(me => new WoodpeckerSetPage(app, me, ctx.params.id).redraw()),

@@ -54,6 +54,24 @@ export async function pickPuzzles(db: Db, opts: PickOptions): Promise<string[]> 
   return res.rows.map(r => String(r.id));
 }
 
+export async function pickPuzzlesExcludingReviewCards(
+  db: Db,
+  opts: { ratingMin: number; ratingMax: number; count: number; userId: string },
+): Promise<string[]> {
+  const res = await db.execute({
+    sql: `SELECT id FROM (
+            SELECT p.id FROM puzzles p
+            WHERE p.rating BETWEEN ? AND ?
+              AND NOT EXISTS (
+                SELECT 1 FROM review_cards rc WHERE rc.user_id = ? AND rc.puzzle_id = p.id
+              )
+            LIMIT ${CANDIDATE_CAP}
+          ) ORDER BY random() LIMIT ?`,
+    args: [opts.ratingMin, opts.ratingMax, opts.userId, opts.count],
+  });
+  return res.rows.map(r => String(r.id));
+}
+
 export async function setPuzzleIds(db: Db, setId: string): Promise<string[]> {
   const res = await db.execute({
     sql: 'SELECT puzzle_id FROM set_puzzles WHERE set_id = ? ORDER BY position',

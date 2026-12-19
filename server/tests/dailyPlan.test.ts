@@ -1,0 +1,393 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import { createApp } from '../app.ts';
+import { loadConfig } from '../config.ts';
+import { createDb, migrate } from '../db.ts';
+import { createSession } from '../sessions.ts';
+import type { DailyPlan, DailyPlanNext, DailyPlanSummary } from '../../shared/dailyPlan.ts';
+
+const KEY = 'dGVzdC1rZXktZm9yLXVuaXQtdGVzdHMtb25seS0xMjM0NTY3OA==';
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DATE = '2026-12-19';
+
+const jsonOf = <T>(res: Response): Promise<T> => res.json() as Promise<T>;
+
+const addPuzzle = async (db: ReturnType<typeof createDb>, id: string, rating: number, theme = 'fork') => {
+  await db.execute({
+    sql: 'INSERT INTO puzzles (id, fen, moves, rating) VALUES (?, ?, ?, ?)',
+    args: [id, 'rk6/8/8/8/8/8/8/6K1 w - - 0 1', 'a1a2 a8a7', rating],
+  });
+  await db.execute({
+    sql: 'INSERT INTO puzzle_themes (puzzle_id, theme) VALUES (?, ?)',
+    args: [id, theme],
+  });
+};
+
+const setup = async (opts: { puzzles?: number; inBand?: number } = {}) => {
+  const db = createDb('file::memory:');
+  await migrate(db);
+  const puzzleCount = opts.puzzles ?? 16;
+  if (opts.inBand !== undefined) {
+    for (let i = 1; i <= opts.inBand; i++) await addPuzzle(db, `p${i}`, 1500, i % 2 ? 'fork' : 'pin');
+    for (let i = opts.inBand + 1; i <= puzzleCount; i++)
+      await addPuzzle(db, `p${i}`, 1350, i % 2 ? 'fork' : 'pin');
+  } else {
+    for (let i = 1; i <= puzzleCount; i++) await addPuzzle(db, `p${i}`, 1450 + (i - 1) * 5);
+  }
+
+  const state = {
+    puzzleRating: 1500 as number | undefined | null,
+    accountStatus: 200,
+    submissions: 0,
+  };
+  const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/api/token')) {
+      if (init?.method === 'DELETE') return Response.json({ ok: true });
+      return Response.json({ access_token: 'token-abc', refresh_token: 'refresh-abc', expires_in: 3600 });
+    }
+    if (url.endsWith('/api/account')) {
+      if (state.accountStatus >= 400)
+        return Response.json({ error: 'account failed' }, { status: state.accountStatus });
+      return Response.json({
+        id: 'alice',
+        username: 'Alice',
+        ...(state.puzzleRating == null ? {} : { perfs: { puzzle: { rating: state.puzzleRating } } }),
+      });
+    }
+    if (url.includes('/api/puzzle/batch/mix')) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { solutions?: { id: string }[] };
+      state.submissions++;
+      return Response.json({ rounds: (body.solutions ?? []).map(s => ({ id: s.id })) });
+    }
+    return Response.json({ error: 'unexpected' }, { status: 500 });
+  });
+
+  const config = loadConfig({
+    APP_URL: 'http://localhost:8080',
+    TOKEN_ENCRYPTION_KEY: KEY,
+    COOKIE_SECURE: 'false',
+  });
+  const app = createApp({ db, config, fetch: fetchMock as unknown as typeof fetch });
+  const cookieOf = (res: Response): string => (res.headers.get('set-cookie') ?? '').split(';')[0];
+  const start = await app.request('http://localhost/api/auth/login');
+  const oauthState = new URL(start.headers.get('location')!).searchParams.get('state')!;
+  const callback = await app.request(`http://localhost/api/auth/callback?code=abc&state=${oauthState}`);
+  const cookie = cookieOf(callback);
+  return { app, db, state, cookie };
+};
+
+const authed = (cookie: string, init: RequestInit = {}): RequestInit => {
+  const headers = new Headers(init.headers);
+  headers.set('Cookie', cookie);
+  headers.set('X-Requested-With', 'fetch');
+  return { ...init, headers };
+};
+
+const getJson = async <T>(app: ReturnType<typeof createApp>, cookie: string, path: string): Promise<T> =>
+  jsonOf<T>(await app.request(`http://localhost${path}`, authed(cookie)));
+
+const postJson = async <T>(
+  app: ReturnType<typeof createApp>,
+  cookie: string,
+  path: string,
+  body: unknown,
+): Promise<T> =>
+  jsonOf<T>(
+    await app.request(
+      `http://localhost${path}`,
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    ),
+  );
+
+const addReviewCard = async (
+  db: ReturnType<typeof createDb>,
+  userId: string,
+  puzzleId: string,
+  dueAt: number,
+  now = Date.now(),
+) => {
+  await db.execute({
+    sql: `INSERT INTO review_cards (user_id, puzzle_id, due_at, interval_days, ease, reps, lapses, last_result, created_at)
+          VALUES (?, ?, ?, 1, 2.5, 1, 0, 'failed', ?)`,
+    args: [userId, puzzleId, dueAt, now],
+  });
+};
+
+describe('daily plan api', () => {
+  it('requires a session and validates the date', async () => {
+    const { app, cookie } = await setup();
+    const res = await app.request(`http://localhost/api/daily-plan/overview?date=${DATE}`);
+    expect(res.status).toBe(401);
+    const invalid = await app.request(
+      'http://localhost/api/daily-plan/overview?date=2026-02-30',
+      authed(cookie),
+    );
+    expect(invalid.status).toBe(422);
+  });
+
+  it('builds a stable daily plan with due reviews and ten distinct random puzzles', async () => {
+    const { app, db, cookie } = await setup();
+    const now = Date.now();
+    await addReviewCard(db, 'alice', 'p1', now - 2000, now);
+    await addReviewCard(db, 'alice', 'p2', now - 1000, now);
+    await addReviewCard(db, 'alice', 'p3', now + DAY_MS, now); // not due, but still excluded from random
+
+    const plan = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    expect(plan.date).toBe(DATE);
+    expect(plan.puzzleRating).toBe(1500);
+    expect(plan.ratingMin).toBe(1400);
+    expect(plan.ratingMax).toBe(1600);
+    expect(plan.needsReconnect).toBe(false);
+    expect(plan.randomError).toBeUndefined();
+
+    expect(plan.counts.review.total).toBe(2);
+    expect(plan.items.slice(0, 2).map(item => [item.kind, item.puzzleId])).toEqual([
+      ['review', 'p1'],
+      ['review', 'p2'],
+    ]);
+    expect(plan.counts.rating.total).toBe(5);
+    expect(plan.counts.calculation.total).toBe(5);
+    expect(plan.counts.total).toBe(12);
+
+    const random = plan.items.filter(item => item.kind !== 'review');
+    expect(random.every(item => item.kind === 'rating' || item.kind === 'calculation')).toBe(true);
+    expect(random.every(item => item.rating >= 1400 && item.rating <= 1600)).toBe(true);
+    expect(new Set(random.map(item => item.puzzleId)).size).toBe(10);
+    expect(random.some(item => ['p1', 'p2', 'p3'].includes(item.puzzleId))).toBe(false);
+    expect(plan.items.slice(2, 7).every(item => item.kind === 'rating')).toBe(true);
+    expect(plan.items.slice(7).every(item => item.kind === 'calculation')).toBe(true);
+
+    const again = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    expect(again.createdAt).toBe(plan.createdAt);
+    expect(again.items).toEqual(plan.items);
+
+    const next = await getJson<DailyPlanNext>(app, cookie, `/api/daily-plan/next?date=${DATE}`);
+    expect(next.done).toBe(false);
+    expect(next.puzzle?.id).toBe('p1');
+    expect(next.puzzle?.kind).toBe('review');
+    expect(next.puzzle?.mode).toBe('normal');
+    expect(next.puzzle?.index).toBe(1);
+    expect(next.puzzle?.total).toBe(12);
+  });
+
+  it('widens the rating band stepwise until ten random puzzles are available', async () => {
+    const { app, cookie } = await setup({ puzzles: 10, inBand: 3 });
+    const plan = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    expect(plan.puzzleRating).toBe(1500);
+    expect(plan.ratingMin).toBe(1300);
+    expect(plan.ratingMax).toBe(1700);
+    expect(plan.counts.rating.total).toBe(5);
+    expect(plan.counts.calculation.total).toBe(5);
+    expect(new Set(plan.items.map(item => item.puzzleId)).size).toBe(10);
+  });
+
+  it('reports an error when fewer than ten random puzzles exist in the library', async () => {
+    const { app, cookie } = await setup({ puzzles: 6 });
+    const plan = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    expect(plan.counts.total).toBe(0);
+    expect(plan.randomError).toContain('Not enough puzzles');
+    expect(plan.needsReconnect).toBe(false);
+  });
+
+  it('keeps reviews available when Lichess rating fails and fills random sections after reconnect', async () => {
+    const { app, db, state, cookie } = await setup();
+    const now = Date.now();
+    await addReviewCard(db, 'alice', 'p1', now - 1000, now);
+    state.accountStatus = 401;
+
+    const partial = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    expect(partial.needsReconnect).toBe(true);
+    expect(partial.randomError).toBeTruthy();
+    expect(partial.counts.review.total).toBe(1);
+    expect(partial.counts.rating.total).toBe(0);
+    expect(partial.counts.calculation.total).toBe(0);
+    expect(partial.items.map(item => item.puzzleId)).toEqual(['p1']);
+
+    const reviewed = await postJson<DailyPlanSummary>(app, cookie, '/api/daily-plan/attempts', {
+      date: DATE,
+      puzzleId: 'p1',
+      durationMs: 1000,
+      result: 'solved',
+      movesPlayed: 1,
+    });
+    expect(reviewed.counts.review.completed).toBe(1);
+    expect(reviewed.needsReconnect).toBe(true);
+
+    state.accountStatus = 200;
+    const full = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    expect(full.needsReconnect).toBe(false);
+    expect(full.randomError).toBeUndefined();
+    expect(full.counts.review.total).toBe(1);
+    expect(full.counts.review.completed).toBe(1);
+    expect(full.counts.rating.total).toBe(5);
+    expect(full.counts.calculation.total).toBe(5);
+    expect(full.counts.total).toBe(11);
+    expect(full.items[0]).toMatchObject({ puzzleId: 'p1', completed: true, result: 'solved' });
+    expect(full.items.slice(1).some(item => item.puzzleId === 'p1')).toBe(false);
+  });
+
+  it('marks a review done when it was answered on the regular review page', async () => {
+    const { app, db, cookie } = await setup();
+    const now = Date.now();
+    await addReviewCard(db, 'alice', 'p1', now - 1000, now);
+    const plan = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    expect(plan.counts.review.total).toBe(1);
+
+    await postJson<unknown>(app, cookie, '/api/review/attempts', {
+      puzzleId: 'p1',
+      durationMs: 500,
+      result: 'solved',
+      movesPlayed: 1,
+    });
+
+    const refreshed = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    expect(refreshed.counts.review.completed).toBe(1);
+    expect(refreshed.items[0]).toMatchObject({ puzzleId: 'p1', completed: true, result: 'solved' });
+    const next = await getJson<DailyPlanNext>(app, cookie, `/api/daily-plan/next?date=${DATE}`);
+    expect(next.puzzle?.kind).toBe('rating');
+  });
+
+  it('records one attempt per item, queues failures, syncs to Lichess and completes the plan', async () => {
+    const { app, db, state, cookie } = await setup();
+    const now = Date.now();
+    await addReviewCard(db, 'alice', 'p1', now - 1000, now);
+
+    const plan = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    expect(plan.counts.total).toBe(11);
+
+    // Review item: solved, advances the review schedule and marks the plan done.
+    const reviewNext = await getJson<DailyPlanNext>(app, cookie, `/api/daily-plan/next?date=${DATE}`);
+    expect(reviewNext.puzzle?.id).toBe('p1');
+    await postJson<DailyPlanSummary>(app, cookie, '/api/daily-plan/attempts', {
+      date: DATE,
+      puzzleId: 'p1',
+      durationMs: 1000,
+      result: 'solved',
+      movesPlayed: 1,
+    });
+    const card = await db.execute(`SELECT * FROM review_cards WHERE user_id = 'alice' AND puzzle_id = 'p1'`);
+    expect(Number(card.rows[0].due_at)).toBeGreaterThan(now + DAY_MS - 5000);
+    expect(Number(card.rows[0].reps)).toBe(2);
+    const reviewAttempts = await db.execute('SELECT COUNT(*) AS n FROM review_attempts');
+    expect(Number(reviewAttempts.rows[0].n)).toBe(1);
+
+    // First random rating puzzle: failed, becomes due for review immediately.
+    const ratingNext = await getJson<DailyPlanNext>(app, cookie, `/api/daily-plan/next?date=${DATE}`);
+    expect(ratingNext.puzzle?.kind).toBe('rating');
+    expect(ratingNext.puzzle?.mode).toBe('normal');
+    expect(ratingNext.puzzle?.index).toBe(2);
+    const failedPuzzleId = ratingNext.puzzle!.id;
+    const failedSummary = await postJson<DailyPlanSummary>(app, cookie, '/api/daily-plan/attempts', {
+      date: DATE,
+      puzzleId: failedPuzzleId,
+      durationMs: 1500,
+      result: 'failed',
+      movesPlayed: 0,
+      failedAtMove: 1,
+    });
+    expect(failedSummary.counts.completed).toBe(2);
+    expect(failedSummary.counts.rating.failed).toBe(1);
+
+    const queued = await db.execute({
+      sql: 'SELECT * FROM review_cards WHERE user_id = ? AND puzzle_id = ?',
+      args: ['alice', failedPuzzleId],
+    });
+    expect(queued.rows).toHaveLength(1);
+    expect(String(queued.rows[0].last_result)).toBe('failed');
+    expect(Number(queued.rows[0].due_at)).toBeLessThanOrEqual(Date.now());
+    const dailyAttempt = await db.execute({
+      sql: 'SELECT * FROM daily_plan_attempts WHERE user_id = ? AND puzzle_id = ?',
+      args: ['alice', failedPuzzleId],
+    });
+    expect(dailyAttempt.rows).toHaveLength(1);
+    expect(String(dailyAttempt.rows[0].kind)).toBe('rating');
+
+    const duplicate = await app.request(
+      `http://localhost/api/daily-plan/attempts`,
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: DATE,
+          puzzleId: failedPuzzleId,
+          durationMs: 1000,
+          result: 'solved',
+          movesPlayed: 1,
+        }),
+      }),
+    );
+    expect(duplicate.status).toBe(409);
+
+    // Exhaust the remaining items; calculation items use completeCalculation.
+    let calculationChecked = false;
+    for (let guard = 0; guard < 20; guard++) {
+      const next = await getJson<DailyPlanNext>(app, cookie, `/api/daily-plan/next?date=${DATE}`);
+      if (next.done) break;
+      if (next.puzzle!.kind === 'calculation') {
+        calculationChecked = true;
+        expect(next.puzzle!.mode).toBe('completeCalculation');
+      }
+      await postJson<DailyPlanSummary>(app, cookie, '/api/daily-plan/attempts', {
+        date: DATE,
+        puzzleId: next.puzzle!.id,
+        durationMs: 1200,
+        result: 'solved',
+        movesPlayed: 1,
+      });
+    }
+    expect(calculationChecked).toBe(true);
+
+    const finished = await getJson<DailyPlanNext>(app, cookie, `/api/daily-plan/next?date=${DATE}`);
+    expect(finished.done).toBe(true);
+    expect(finished.plan.counts).toMatchObject({
+      total: 11,
+      completed: 11,
+      solved: 10,
+      failed: 1,
+      review: { total: 1, completed: 1, solved: 1, failed: 0 },
+      rating: { total: 5, completed: 5, solved: 4, failed: 1 },
+      calculation: { total: 5, completed: 5, solved: 5, failed: 0 },
+    });
+
+    const submissions = await db.execute('SELECT status FROM lichess_submissions WHERE user_id = ?', [
+      'alice',
+    ]);
+    expect(submissions.rows).toHaveLength(11);
+    expect(submissions.rows.every(row => String(row.status) === 'sent')).toBe(true);
+    expect(state.submissions).toBeGreaterThan(0);
+  });
+
+  it('does not let another user attempt or see the plan', async () => {
+    const { app, db, cookie } = await setup();
+    const now = Date.now();
+    await addReviewCard(db, 'alice', 'p1', now - 1000, now);
+    const plan = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    expect(plan.items[0].puzzleId).toBe('p1');
+
+    await db.execute({
+      sql: 'INSERT INTO users (id, username, created_at, updated_at) VALUES (?, ?, ?, ?)',
+      args: ['bob', 'Bob', now, now],
+    });
+    const bobCookie = `liu_session=${await createSession(db, 'bob', 60_000)}`;
+    const res = await app.request(
+      'http://localhost/api/daily-plan/attempts',
+      authed(bobCookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: DATE,
+          puzzleId: 'p1',
+          durationMs: 1000,
+          result: 'solved',
+          movesPlayed: 1,
+        }),
+      }),
+    );
+    expect(res.status).toBe(404);
+  });
+});

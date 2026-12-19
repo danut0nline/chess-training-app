@@ -52,6 +52,16 @@ Failed puzzles are collected into a spaced-repetition queue with one card per pu
 
 The queue is seeded from existing failed attempts when the schema is applied, and every new failed Woodpecker attempt is added automatically. Review results are submitted to Lichess as rated puzzle results too.
 
+## Daily plan
+
+The **Daily plan** endpoint (`/endpoint/daily-plan`) builds one guided session per browser-local calendar date:
+
+- every review card that was due when the plan was created,
+- five random normal-mode puzzles in your Lichess puzzle rating range (±100, widened stepwise if the library is sparse),
+- five random puzzles in Complete calculation mode from the same rating range, avoiding cards already in your review queue.
+
+The plan is stored for the day, so the puzzles and progress stay stable across reloads and resume where you left off. Each item is attempted once; a failed random puzzle is queued for review, and results sync to Lichess like Woodpecker attempts. If your Lichess puzzle rating cannot be fetched, the review section still works and the random sections are filled into the same day's plan after reconnecting.
+
 ## Lichess puzzle sync and stats
 
 Woodpecker automatically submits the first attempt of each puzzle in a run (solved or failed) to your Lichess puzzle history as a rated puzzle result. Later repetitions are practice and are not re-sent. Failed submissions stay pending and are retried on the next attempt or with the **Retry pending** action on the run page.

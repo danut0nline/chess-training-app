@@ -6,6 +6,11 @@ interface Endpoint {
 
 export const endpoints: Endpoint[] = [
   {
+    name: 'Daily plan',
+    desc: 'Review due puzzles plus ten random puzzles in your rating range',
+    path: '/endpoint/daily-plan',
+  },
+  {
     name: 'Woodpecker training',
     desc: 'Repeat puzzles in cycles and track theme weaknesses',
     path: '/endpoint/woodpecker',

@@ -482,6 +482,7 @@ export class ReviewRunPage {
             ? this.renderSummary()
             : this.renderPuzzle(),
       ]),
+      this.renderSubmissionLine(),
     );
   };
 
@@ -503,7 +504,6 @@ export class ReviewRunPage {
         ),
         this.renderPauseButton(),
       ]),
-      this.renderSubmissionLine(),
     ]);
   };
 

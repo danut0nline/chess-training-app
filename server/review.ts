@@ -61,6 +61,85 @@ export function nextSchedule(state: ReviewState, result: ReviewResult, now: numb
   };
 }
 
+export interface SqlStatement {
+  sql: string;
+  args: (string | number | null)[];
+}
+
+// Shared with Woodpecker and daily-plan attempts: a failed puzzle becomes due
+// immediately; an existing schedule is pulled forward and receives a lapse.
+export const queueFailedPuzzleStatement = (userId: string, puzzleId: string, now: number): SqlStatement => ({
+  sql: `INSERT INTO review_cards (user_id, puzzle_id, due_at, interval_days, ease, reps, lapses, last_result, created_at)
+        VALUES (?, ?, ?, 1, 2.5, 0, 1, 'failed', ?)
+        ON CONFLICT(user_id, puzzle_id) DO UPDATE SET
+          due_at = MIN(review_cards.due_at, excluded.due_at),
+          interval_days = 1,
+          ease = MAX(1.3, review_cards.ease - 0.2),
+          reps = 0,
+          lapses = review_cards.lapses + 1,
+          last_result = 'failed'`,
+  args: [userId, puzzleId, now, now],
+});
+
+export const prepareReviewAttempt = (
+  userId: string,
+  card: Row,
+  parsed: ReviewAttemptInput,
+  now: number,
+): { attemptId: string; schedule: ReviewSchedule; statements: SqlStatement[] } => {
+  const schedule = nextSchedule(
+    {
+      ease: Number(card.ease),
+      intervalDays: Number(card.interval_days),
+      reps: Number(card.reps),
+      lapses: Number(card.lapses),
+    },
+    parsed.result,
+    now,
+  );
+  const attemptId = randomUUID();
+  const statements: SqlStatement[] = [
+    {
+      sql: `INSERT INTO review_attempts (id, user_id, puzzle_id, started_at, duration_ms, result, moves_played, failed_at_move)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        attemptId,
+        userId,
+        parsed.puzzleId,
+        now - parsed.durationMs,
+        parsed.durationMs,
+        parsed.result,
+        parsed.movesPlayed,
+        parsed.failedAtMove ?? null,
+      ],
+    },
+    {
+      sql: `UPDATE review_cards
+            SET due_at = ?, interval_days = ?, ease = ?, reps = ?, lapses = ?, last_result = ?, last_reviewed_at = ?
+            WHERE user_id = ? AND puzzle_id = ?`,
+      args: [
+        schedule.dueAt,
+        schedule.intervalDays,
+        schedule.ease,
+        schedule.reps,
+        schedule.lapses,
+        parsed.result,
+        now,
+        userId,
+        parsed.puzzleId,
+      ],
+    },
+    {
+      // Review attempts share the submission queue with run attempts; an
+      // empty run_id keeps them out of per-run scopes.
+      sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
+            VALUES (?, ?, '', ?, 'pending', ?)`,
+      args: [attemptId, userId, parsed.puzzleId, now],
+    },
+  ];
+  return { attemptId, schedule, statements };
+};
+
 export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch }): Hono<Env> {
   const { db, config, fetch: fetchImpl } = deps;
   const app = new Hono<Env>();
@@ -155,59 +234,8 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
     if (!card) return c.json({ error: 'Not found' }, 404);
 
     const now = Date.now();
-    const schedule = nextSchedule(
-      {
-        ease: Number(card.ease),
-        intervalDays: Number(card.interval_days),
-        reps: Number(card.reps),
-        lapses: Number(card.lapses),
-      },
-      parsed.result,
-      now,
-    );
-    const attemptId = randomUUID();
-    await db.batch(
-      [
-        {
-          sql: `INSERT INTO review_attempts (id, user_id, puzzle_id, started_at, duration_ms, result, moves_played, failed_at_move)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          args: [
-            attemptId,
-            userId,
-            parsed.puzzleId,
-            now - parsed.durationMs,
-            parsed.durationMs,
-            parsed.result,
-            parsed.movesPlayed,
-            parsed.failedAtMove ?? null,
-          ],
-        },
-        {
-          sql: `UPDATE review_cards
-                SET due_at = ?, interval_days = ?, ease = ?, reps = ?, lapses = ?, last_result = ?, last_reviewed_at = ?
-                WHERE user_id = ? AND puzzle_id = ?`,
-          args: [
-            schedule.dueAt,
-            schedule.intervalDays,
-            schedule.ease,
-            schedule.reps,
-            schedule.lapses,
-            parsed.result,
-            now,
-            userId,
-            parsed.puzzleId,
-          ],
-        },
-        {
-          // Review attempts share the submission queue with run attempts; an
-          // empty run_id keeps them out of per-run scopes.
-          sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
-                VALUES (?, ?, '', ?, 'pending', ?)`,
-          args: [attemptId, userId, parsed.puzzleId, now],
-        },
-      ],
-      'write',
-    );
+    const prepared = prepareReviewAttempt(userId, card, parsed, now);
+    await db.batch(prepared.statements, 'write');
 
     // Best-effort sync, like Woodpecker attempts: the local review already
     // succeeded at this point.
@@ -220,8 +248,8 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
     const counts = await countsFor(userId);
     return c.json({
       ...counts,
-      dueAt: schedule.dueAt,
-      intervalDays: schedule.intervalDays,
+      dueAt: prepared.schedule.dueAt,
+      intervalDays: prepared.schedule.intervalDays,
     } satisfies ReviewAttemptResult);
   });
 

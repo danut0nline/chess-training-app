@@ -133,6 +133,41 @@ export const SCHEMA: string[] = [
     failed_at_move INTEGER
   )`,
   `CREATE INDEX IF NOT EXISTS idx_review_attempts_user ON review_attempts(user_id, started_at)`,
+  `CREATE TABLE IF NOT EXISTS daily_plans (
+    user_id TEXT NOT NULL,
+    plan_date TEXT NOT NULL,
+    puzzle_rating INTEGER,
+    rating_min INTEGER,
+    rating_max INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, plan_date)
+  )`,
+  `CREATE TABLE IF NOT EXISTS daily_plan_items (
+    user_id TEXT NOT NULL,
+    plan_date TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    puzzle_id TEXT NOT NULL,
+    completed_at INTEGER,
+    result TEXT,
+    PRIMARY KEY (user_id, plan_date, position),
+    UNIQUE (user_id, plan_date, puzzle_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_daily_plan_items_plan ON daily_plan_items(user_id, plan_date, position)`,
+  `CREATE TABLE IF NOT EXISTS daily_plan_attempts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    plan_date TEXT NOT NULL,
+    puzzle_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    result TEXT NOT NULL,
+    moves_played INTEGER NOT NULL DEFAULT 0,
+    failed_at_move INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_daily_plan_attempts_user ON daily_plan_attempts(user_id, plan_date)`,
   // Seed the review queue from failures that predate the feature. due_at 0
   // means "due now"; OR IGNORE keeps existing schedules untouched on later
   // migrations.

@@ -11,6 +11,7 @@ import {
   submissionSummary as summarizeSubmissions,
 } from './submissions.ts';
 import { seededShuffle } from './random.ts';
+import { queueFailedPuzzleStatement } from './review.ts';
 import { THEMES } from '../shared/woodpecker.ts';
 import type {
   AttemptInput,
@@ -357,18 +358,7 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     // pulled forward and receives a lapse.
     if (parsed.result === 'failed') {
       try {
-        await db.execute({
-          sql: `INSERT INTO review_cards (user_id, puzzle_id, due_at, interval_days, ease, reps, lapses, last_result, created_at)
-                VALUES (?, ?, ?, 1, 2.5, 0, 1, 'failed', ?)
-                ON CONFLICT(user_id, puzzle_id) DO UPDATE SET
-                  due_at = MIN(review_cards.due_at, excluded.due_at),
-                  interval_days = 1,
-                  ease = MAX(1.3, review_cards.ease - 0.2),
-                  reps = 0,
-                  lapses = review_cards.lapses + 1,
-                  last_result = 'failed'`,
-          args: [c.get('user').id, parsed.puzzleId, now, now],
-        });
+        await db.execute(queueFailedPuzzleStatement(c.get('user').id, parsed.puzzleId, now));
       } catch (err) {
         console.warn('Failed to queue puzzle for review', err);
       }
