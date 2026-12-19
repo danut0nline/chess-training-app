@@ -47,7 +47,7 @@ Focused test runs (always run from the repository root):
   - Hono API app assembled in `server/app.ts`; `server/index.ts` serves the UI and API together in Node (Vite middleware in dev, `dist/` in production), while `api/index.ts` remains the Vercel function entry (via `@hono/vercel`).
   - Database is SQLite-compatible libSQL via `@libsql/client`: `file:local.db` locally, Turso in production (`DATABASE_URL`/`DATABASE_AUTH_TOKEN`). Schema lives in `server/schema.ts` and is applied with `pnpm migrate`.
   - DTOs shared by server and frontend live in `shared/`.
-  - The only feature module is the Woodpecker trainer: `server/woodpecker.ts` (API), `server/puzzles.ts` (set selection), `server/evaluation.ts` (theme weakness report), `src/page/woodpecker*.ts`.
+  - Feature modules: the Woodpecker trainer (`server/woodpecker.ts` API, `server/puzzles.ts` set selection, `server/evaluation.ts` theme weakness report, `src/page/woodpecker*.ts`) and puzzle review (`server/review.ts` SM-2 scheduling API, `src/page/review*.ts`), with Lichess submission helpers shared in `server/submissions.ts`.
 - **Auth (`server/auth.ts`, `src/auth.ts`)**:
   - OAuth PKCE runs **server-side**; tokens are AES-GCM encrypted in the `users` table (`TOKEN_ENCRYPTION_KEY`) and never sent to the browser. The browser gets an HttpOnly session cookie (`liu_session`).
   - Mutating API requests must carry `X-Requested-With: fetch` (CSRF guard). `apiFetch` in `src/auth.ts` sets it.

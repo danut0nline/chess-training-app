@@ -46,6 +46,12 @@ pnpm import-puzzles --limit 5000
 
 The import is idempotent and resumable.
 
+## Puzzle review
+
+Failed puzzles are collected into a spaced-repetition queue with one card per puzzle. Scheduling is SM-2 style: a first success is due after 1 day, then 6 days, then interval × ease; a failure resets the card to 1 day and lowers its ease. The **Puzzle review** endpoint (`/endpoint/review`) lists the cards and launches a review session on the same board as Woodpecker runs. Retries are practice and are not counted.
+
+The queue is seeded from existing failed attempts when the schema is applied, and every new failed Woodpecker attempt is added automatically. Review results are submitted to Lichess as rated puzzle results too.
+
 ## Lichess puzzle sync and stats
 
 Woodpecker automatically submits the first attempt of each puzzle in a run (solved or failed) to your Lichess puzzle history as a rated puzzle result. Later repetitions are practice and are not re-sent. Failed submissions stay pending and are retried on the next attempt or with the **Retry pending** action on the run page.

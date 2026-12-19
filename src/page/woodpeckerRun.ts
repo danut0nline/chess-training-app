@@ -20,6 +20,7 @@ import {
   saveBoardTheme,
   savePieceSet,
 } from '../board/themes';
+import { BOARD_SIZE_STEP, clampBoardSize, loadBoardSize, saveBoardSize } from '../board/size';
 import { PuzzleSession } from '../puzzle/session';
 import { apiGet, apiPost } from '../woodpecker/api';
 import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
@@ -35,36 +36,6 @@ const PROMOTION_PIECES: [string, string][] = [
   ['b', 'bishop'],
   ['n', 'knight'],
 ];
-
-const BOARD_SIZE_STORAGE_KEY = 'woodpecker.boardSize';
-const DEFAULT_BOARD_SIZE = 480;
-const MIN_BOARD_SIZE = 240;
-const MAX_BOARD_SIZE = 720;
-const BOARD_SIZE_STEP = 20;
-
-const clampBoardSize = (size: number): number =>
-  Math.max(MIN_BOARD_SIZE, Math.min(MAX_BOARD_SIZE, Math.round(size)));
-
-const loadBoardSize = (): number => {
-  try {
-    const raw = localStorage.getItem(BOARD_SIZE_STORAGE_KEY);
-    if (raw !== null) {
-      const parsed = Number(raw);
-      if (Number.isFinite(parsed) && parsed > 0) return clampBoardSize(parsed);
-    }
-  } catch {
-    // Storage may be unavailable (private mode); fall back to the default.
-  }
-  return DEFAULT_BOARD_SIZE;
-};
-
-const saveBoardSize = (size: number): void => {
-  try {
-    localStorage.setItem(BOARD_SIZE_STORAGE_KEY, String(size));
-  } catch {
-    // Ignore storage errors; resizing still works for this page.
-  }
-};
 
 export class WoodpeckerRunPage {
   readonly app: App;

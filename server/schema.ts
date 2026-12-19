@@ -108,4 +108,37 @@ export const SCHEMA: string[] = [
     fetched_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, days)
   )`,
+  `CREATE TABLE IF NOT EXISTS review_cards (
+    user_id TEXT NOT NULL,
+    puzzle_id TEXT NOT NULL,
+    due_at INTEGER NOT NULL,
+    interval_days REAL NOT NULL DEFAULT 0,
+    ease REAL NOT NULL DEFAULT 2.5,
+    reps INTEGER NOT NULL DEFAULT 0,
+    lapses INTEGER NOT NULL DEFAULT 0,
+    last_result TEXT,
+    last_reviewed_at INTEGER,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, puzzle_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_review_cards_due ON review_cards(user_id, due_at)`,
+  `CREATE TABLE IF NOT EXISTS review_attempts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    puzzle_id TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    result TEXT NOT NULL,
+    moves_played INTEGER NOT NULL DEFAULT 0,
+    failed_at_move INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_review_attempts_user ON review_attempts(user_id, started_at)`,
+  // Seed the review queue from failures that predate the feature. due_at 0
+  // means "due now"; OR IGNORE keeps existing schedules untouched on later
+  // migrations.
+  `INSERT OR IGNORE INTO review_cards (user_id, puzzle_id, due_at, created_at)
+   SELECT r.user_id, a.puzzle_id, 0, MAX(a.started_at)
+   FROM attempts a JOIN runs r ON r.id = a.run_id
+   WHERE a.result = 'failed'
+   GROUP BY r.user_id, a.puzzle_id`,
 ];

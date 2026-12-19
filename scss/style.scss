@@ -50,7 +50,8 @@ body > .container {
   cursor: pointer;
 }
 
-.woodpecker-board {
+.woodpecker-board,
+.puzzle-board {
   position: relative;
   max-width: 100%;
   .cg-wrap {

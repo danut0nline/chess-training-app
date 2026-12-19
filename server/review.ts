@@ -1,0 +1,260 @@
+import { Hono } from 'hono';
+import { randomUUID } from 'node:crypto';
+import type { Row } from '@libsql/client';
+import type { Config } from './config.ts';
+import type { Db } from './db.ts';
+import { requireUser, type Env } from './middleware.ts';
+import { puzzlesByIds, themesForPuzzles } from './puzzles.ts';
+import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
+import type {
+  ReviewAttemptInput,
+  ReviewAttemptResult,
+  ReviewCard,
+  ReviewNext,
+  ReviewOverview,
+  ReviewResult,
+} from '../shared/review.ts';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_ATTEMPT_MS = 60 * 60 * 1000;
+const MIN_EASE = 1.3;
+const MAX_EASE = 3;
+const MAX_INTERVAL_DAYS = 365;
+const MAX_LISTED_CARDS = 500;
+
+export interface ReviewState {
+  ease: number;
+  intervalDays: number;
+  reps: number;
+  lapses: number;
+}
+
+export interface ReviewSchedule extends ReviewState {
+  dueAt: number;
+}
+
+// SM-2 adapted to binary puzzle outcomes: a solved puzzle advances the
+// interval (1 day, 6 days, then interval × ease), a failed one resets it to a
+// single day and lowers the ease factor.
+export function nextSchedule(state: ReviewState, result: ReviewResult, now: number): ReviewSchedule {
+  if (result === 'failed') {
+    return {
+      ease: Math.max(MIN_EASE, state.ease - 0.2),
+      intervalDays: 1,
+      reps: 0,
+      lapses: state.lapses + 1,
+      dueAt: now + DAY_MS,
+    };
+  }
+  const intervalDays =
+    state.reps === 0
+      ? 1
+      : state.reps === 1
+        ? 6
+        : Math.min(MAX_INTERVAL_DAYS, state.intervalDays * state.ease);
+  return {
+    ease: Math.min(MAX_EASE, state.ease + 0.1),
+    intervalDays,
+    reps: state.reps + 1,
+    lapses: state.lapses,
+    dueAt: now + intervalDays * DAY_MS,
+  };
+}
+
+export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch }): Hono<Env> {
+  const { db, config, fetch: fetchImpl } = deps;
+  const app = new Hono<Env>();
+  app.use('*', requireUser(db));
+
+  const countsFor = async (userId: string) => {
+    const now = Date.now();
+    const res = await db.execute({
+      sql: `SELECT COUNT(*) AS total,
+                   SUM(CASE WHEN due_at <= ? THEN 1 ELSE 0 END) AS due,
+                   MIN(CASE WHEN due_at > ? THEN due_at END) AS next_due
+            FROM review_cards WHERE user_id = ?`,
+      args: [now, now, userId],
+    });
+    const row = res.rows[0];
+    return {
+      due: Number(row?.due ?? 0),
+      total: Number(row?.total ?? 0),
+      nextDueAt: row?.next_due == null ? undefined : Number(row.next_due),
+    };
+  };
+
+  const mapCard = (row: Row, themes: string[]): ReviewCard => ({
+    puzzleId: String(row.puzzle_id),
+    rating: row.rating == null ? 0 : Number(row.rating),
+    themes,
+    dueAt: Number(row.due_at),
+    intervalDays: Number(row.interval_days),
+    ease: Number(row.ease),
+    reps: Number(row.reps),
+    lapses: Number(row.lapses),
+    lastResult: row.last_result == null ? undefined : (String(row.last_result) as ReviewResult),
+    lastReviewedAt: row.last_reviewed_at == null ? undefined : Number(row.last_reviewed_at),
+  });
+
+  app.get('/overview', async c => {
+    const userId = c.get('user').id;
+    const counts = await countsFor(userId);
+    const res = await db.execute({
+      sql: `SELECT c.*, p.rating
+            FROM review_cards c LEFT JOIN puzzles p ON p.id = c.puzzle_id
+            WHERE c.user_id = ?
+            ORDER BY c.due_at, c.puzzle_id
+            LIMIT ${MAX_LISTED_CARDS}`,
+      args: [userId],
+    });
+    const themes = await themesForPuzzles(
+      db,
+      res.rows.map(row => String(row.puzzle_id)),
+    );
+    return c.json({
+      ...counts,
+      cards: res.rows.map(row => mapCard(row, themes.get(String(row.puzzle_id)) ?? [])),
+    } satisfies ReviewOverview);
+  });
+
+  app.get('/next', async c => {
+    const userId = c.get('user').id;
+    const counts = await countsFor(userId);
+    const res = await db.execute({
+      sql: `SELECT c.puzzle_id FROM review_cards c
+            JOIN puzzles p ON p.id = c.puzzle_id
+            WHERE c.user_id = ? AND c.due_at <= ?
+            ORDER BY c.due_at, c.puzzle_id LIMIT 1`,
+      args: [userId, Date.now()],
+    });
+    const row = res.rows[0];
+    if (!row) return c.json({ done: true, ...counts } satisfies ReviewNext);
+    const puzzleId = String(row.puzzle_id);
+    const [puzzle] = await puzzlesByIds(db, [puzzleId]);
+    if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+    const themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
+    return c.json({ done: false, ...counts, puzzle: { ...puzzle, themes } } satisfies ReviewNext);
+  });
+
+  app.post('/attempts', async c => {
+    const userId = c.get('user').id;
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const parsed = validateAttempt(body);
+    if ('error' in parsed) return c.json({ error: parsed.error }, 422);
+
+    const cardRes = await db.execute({
+      sql: 'SELECT * FROM review_cards WHERE user_id = ? AND puzzle_id = ?',
+      args: [userId, parsed.puzzleId],
+    });
+    const card = cardRes.rows[0];
+    if (!card) return c.json({ error: 'Not found' }, 404);
+
+    const now = Date.now();
+    const schedule = nextSchedule(
+      {
+        ease: Number(card.ease),
+        intervalDays: Number(card.interval_days),
+        reps: Number(card.reps),
+        lapses: Number(card.lapses),
+      },
+      parsed.result,
+      now,
+    );
+    const attemptId = randomUUID();
+    await db.batch(
+      [
+        {
+          sql: `INSERT INTO review_attempts (id, user_id, puzzle_id, started_at, duration_ms, result, moves_played, failed_at_move)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            attemptId,
+            userId,
+            parsed.puzzleId,
+            now - parsed.durationMs,
+            parsed.durationMs,
+            parsed.result,
+            parsed.movesPlayed,
+            parsed.failedAtMove ?? null,
+          ],
+        },
+        {
+          sql: `UPDATE review_cards
+                SET due_at = ?, interval_days = ?, ease = ?, reps = ?, lapses = ?, last_result = ?, last_reviewed_at = ?
+                WHERE user_id = ? AND puzzle_id = ?`,
+          args: [
+            schedule.dueAt,
+            schedule.intervalDays,
+            schedule.ease,
+            schedule.reps,
+            schedule.lapses,
+            parsed.result,
+            now,
+            userId,
+            parsed.puzzleId,
+          ],
+        },
+        {
+          // Review attempts share the submission queue with run attempts; an
+          // empty run_id keeps them out of per-run scopes.
+          sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
+                VALUES (?, ?, '', ?, 'pending', ?)`,
+          args: [attemptId, userId, parsed.puzzleId, now],
+        },
+      ],
+      'write',
+    );
+
+    // Best-effort sync, like Woodpecker attempts: the local review already
+    // succeeded at this point.
+    try {
+      await flushPendingSubmissions(db, config, fetchImpl, userId);
+    } catch (err) {
+      console.warn('Failed to sync review result to Lichess', err);
+    }
+
+    const counts = await countsFor(userId);
+    return c.json({
+      ...counts,
+      dueAt: schedule.dueAt,
+      intervalDays: schedule.intervalDays,
+    } satisfies ReviewAttemptResult);
+  });
+
+  app.get('/submissions', async c => c.json(await submissionSummary(db, c.get('user').id)));
+
+  app.post('/submissions/retry', async c =>
+    c.json(await flushPendingSubmissions(db, config, fetchImpl, c.get('user').id)),
+  );
+
+  return app;
+}
+
+const validateAttempt = (body: unknown): ReviewAttemptInput | { error: string } => {
+  if (typeof body !== 'object' || body === null) return { error: 'Expected an object' };
+  const b = body as Record<string, unknown>;
+  if (typeof b.puzzleId !== 'string' || !b.puzzleId) return { error: 'puzzleId is required' };
+  const durationMs = toInt(b.durationMs, 0);
+  if (durationMs === undefined || durationMs > MAX_ATTEMPT_MS) return { error: 'Invalid duration' };
+  if (b.result !== 'solved' && b.result !== 'failed') return { error: 'result must be solved or failed' };
+  const movesPlayed = toInt(b.movesPlayed, 0);
+  if (movesPlayed === undefined) return { error: 'Invalid movesPlayed' };
+  const failedAtMove = b.failedAtMove === undefined ? undefined : toInt(b.failedAtMove, 0);
+  return {
+    puzzleId: b.puzzleId,
+    durationMs,
+    result: b.result,
+    movesPlayed,
+    ...(failedAtMove === undefined ? {} : { failedAtMove }),
+  };
+};
+
+const toInt = (value: unknown, min: number): number | undefined => {
+  const n =
+    typeof value === 'number' ? Math.floor(value) : typeof value === 'string' ? parseInt(value, 10) : NaN;
+  return Number.isFinite(n) && n >= min ? n : undefined;
+};

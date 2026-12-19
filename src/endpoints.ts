@@ -11,6 +11,11 @@ export const endpoints: Endpoint[] = [
     path: '/endpoint/woodpecker',
   },
   {
+    name: 'Puzzle review',
+    desc: 'Rework failed puzzles with spaced repetition',
+    path: '/endpoint/review',
+  },
+  {
     name: 'Lichess stats',
     desc: 'Your Lichess puzzle dashboard performance by theme',
     path: '/endpoint/stats',
