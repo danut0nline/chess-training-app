@@ -15,7 +15,7 @@ describe('PuzzleSession', () => {
   it('applies the opponent setup move and flips orientation to the user', () => {
     const session = mateIn1();
     expect(session.orientation()).toBe('white');
-    expect(session.lastMove).toEqual({ orig: 'g8', dest: 'h8' });
+    expect(session.lastMove).toEqual({ orig: 'g8', dest: 'h8', capture: false });
   });
 
   it('solves the puzzle with the expected move', () => {
@@ -39,7 +39,7 @@ describe('PuzzleSession', () => {
     // Opponent Kd8, user Rh8+, opponent Kc7, user Rh7.
     const session = new PuzzleSession('4k3/8/8/8/8/8/8/4K2R b - - 0 1', 'e8d8 h1h8 d8c7 h8h7');
     expect(session.play('h1', 'h8')).toBe('correct');
-    expect(session.lastMove).toEqual({ orig: 'd8', dest: 'c7' });
+    expect(session.lastMove).toEqual({ orig: 'd8', dest: 'c7', capture: false });
     expect(session.play('h8', 'h7')).toBe('solved');
     expect(session.userMovesPlayed).toBe(2);
   });
@@ -57,5 +57,13 @@ describe('PuzzleSession', () => {
     const dests = session.dests();
     expect(dests.get('e1')).toEqual(expect.arrayContaining(['e8']));
     expect(dests.has('h8')).toBe(false); // it is the user's turn: no black from-squares
+  });
+
+  it('tracks captures for setup, user, and reply moves', () => {
+    // Black queen captures rook on d1, white king recaptures on d1.
+    const session = new PuzzleSession('4k3/8/8/8/3q4/8/8/3RK3 b - - 0 1', 'd4d1 e1d1');
+    expect(session.lastMove).toEqual({ orig: 'd4', dest: 'd1', capture: true });
+    expect(session.play('e1', 'd1')).toBe('solved');
+    expect(session.lastUserMove).toEqual({ orig: 'e1', dest: 'd1', capture: true });
   });
 });

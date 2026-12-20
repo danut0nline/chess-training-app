@@ -1,4 +1,4 @@
-import { Chess, type Move, type Square } from 'chess.js';
+﻿import { Chess, type Move, type Square } from 'chess.js';
 
 export type MoveResult = 'illegal' | 'wrong' | 'correct' | 'solved';
 
@@ -14,6 +14,13 @@ export const parseUci = (uci: string): UciMove => ({
   ...(uci[4] ? { promotion: uci[4] } : {}),
 });
 
+const isCaptureMove = (game: Chess, from: string, to: string): boolean => {
+  const target = game.get(to as Square);
+  if (target) return true;
+  const piece = game.get(from as Square);
+  return piece?.type === 'p' && from[0] !== to[0];
+};
+
 // A Lichess puzzle's move list starts with the opponent's setup move, then
 // alternates user move / opponent reply, and ends with the user's move.
 export class PuzzleSession {
@@ -22,7 +29,8 @@ export class PuzzleSession {
   private readonly initialFen: string;
   private next = 0;
   userMovesPlayed = 0;
-  lastMove?: { orig: string; dest: string };
+  lastMove?: { orig: string; dest: string; capture: boolean };
+  lastUserMove?: { orig: string; dest: string; capture: boolean };
 
   constructor(fen: string, moves: string) {
     this.game = new Chess(fen);
@@ -34,12 +42,15 @@ export class PuzzleSession {
   private applyOpponentMove() {
     const uci = this.moves[this.next];
     if (!uci) return;
+    const from = uci.slice(0, 2);
+    const to = uci.slice(2, 4);
+    const capture = isCaptureMove(this.game, from, to);
     try {
       this.game.move(parseUci(uci));
     } catch {
       return;
     }
-    this.lastMove = { orig: uci.slice(0, 2), dest: uci.slice(2, 4) };
+    this.lastMove = { orig: from, dest: to, capture };
     this.next++;
   }
 
@@ -62,6 +73,7 @@ export class PuzzleSession {
   play = (from: string, to: string, promotion?: string): MoveResult => {
     const expected = this.moves[this.next];
     if (!expected) return 'solved';
+    const capture = isCaptureMove(this.game, from, to);
     try {
       this.game.move({ from, to, ...(promotion ? { promotion } : {}) });
     } catch {
@@ -73,7 +85,8 @@ export class PuzzleSession {
       return 'wrong';
     }
     this.userMovesPlayed++;
-    this.lastMove = { orig: from, dest: to };
+    this.lastUserMove = { orig: from, dest: to, capture };
+    this.lastMove = this.lastUserMove;
     this.next++;
     if (this.next >= this.moves.length) return 'solved';
     this.applyOpponentMove();

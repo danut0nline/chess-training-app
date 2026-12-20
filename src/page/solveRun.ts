@@ -20,6 +20,13 @@ import {
   savePieceSet,
 } from '../board/themes';
 import { BOARD_SIZE_STEP, clampBoardSize, loadBoardSize, saveBoardSize } from '../board/size';
+import {
+  loadSoundEnabled,
+  playBoardSound,
+  preloadBoardSounds,
+  saveSoundEnabled,
+  setSoundEnabled,
+} from '../board/sounds';
 import { PuzzleSession } from '../puzzle/session';
 import { apiGet, apiPost } from '../solve/api';
 import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
@@ -52,6 +59,7 @@ export class SolveRunPage {
   boardSize = loadBoardSize();
   boardTheme = loadBoardTheme();
   pieceSet = loadPieceSet();
+  soundOn = loadSoundEnabled();
   resizing?: { onMove: (event: Event) => void; onEnd: () => void };
   timerEl?: HTMLElement;
   timer?: ReturnType<typeof setInterval>;
@@ -80,6 +88,8 @@ export class SolveRunPage {
     this.app = app;
     this.me = me;
     this.sessionId = sessionId;
+    setSoundEnabled(this.soundOn);
+    preloadBoardSounds();
     this.load();
     this.loadSubmissions();
   }
@@ -115,6 +125,13 @@ export class SolveRunPage {
 
   toggleBoardSettings = () => {
     this.boardSettingsOpen = !this.boardSettingsOpen;
+    this.redraw();
+  };
+
+  toggleSound = () => {
+    this.soundOn = !this.soundOn;
+    setSoundEnabled(this.soundOn);
+    saveSoundEnabled(this.soundOn);
     this.redraw();
   };
 
@@ -275,6 +292,7 @@ export class SolveRunPage {
       text: 'Time expired - puzzle failed. It has been added to your review queue.',
     };
     this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    playBoardSound('wrong');
     this.updateTimerText();
     this.redraw();
     const pending = this.postAttempt('failed');
@@ -355,6 +373,7 @@ export class SolveRunPage {
     this.pendingAttempt = undefined;
     this.startTimer();
     this.syncBoard();
+    if (this.session.lastMove) playBoardSound(this.session.lastMove.capture ? 'capture' : 'move');
   };
 
   startTimer = () => {
@@ -424,11 +443,18 @@ export class SolveRunPage {
       return;
     }
     this.syncBoard();
+    playBoardSound(session.lastUserMove?.capture ? 'capture' : 'move');
+    if (result === 'correct') {
+      setTimeout(() => {
+        if (this.session === session) playBoardSound(session.lastMove?.capture ? 'capture' : 'move');
+      }, 120);
+    }
     if (this.phase === 'practice') {
       this.practiceSolved = result === 'solved';
       if (this.practiceSolved) {
         this.feedback = { kind: 'success', text: 'Solved in practice - not counted in the plan.' };
         this.board?.set({ movable: { color: undefined, dests: new Map() } });
+        playBoardSound('success');
       }
       this.redraw();
     } else if (result === 'solved') this.finishSolved();
@@ -437,6 +463,7 @@ export class SolveRunPage {
 
   handleWrong = async () => {
     this.syncBoard(); // undo the wrong move on the board
+    playBoardSound('wrong');
     if (this.phase === 'practice') {
       this.feedback = { kind: 'info', text: 'Not the solution move - try again (not counted).' };
       this.redraw();
@@ -462,6 +489,7 @@ export class SolveRunPage {
     this.pausedMoveRemainingMs = undefined;
     this.feedback = { kind: 'success', text: `Solved in ${formatDuration(solvedMs)}.` };
     this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    playBoardSound('success');
     this.stopTimer();
     this.updateTimerText();
     const pending = this.postAttempt('solved');
@@ -823,7 +851,7 @@ export class SolveRunPage {
             ),
           ),
         ]),
-        h('div', [
+        h('div.mb-3', [
           h('label.form-label.small.mb-1', { attrs: { for: 'piece-set' } }, 'Pieces'),
           h(
             'select#piece-set.form-select.form-select-sm',
@@ -846,6 +874,13 @@ export class SolveRunPage {
               ),
             ),
           ),
+        ]),
+        h('div.form-check', [
+          h('input#board-sounds.form-check-input', {
+            attrs: { type: 'checkbox', ...(this.soundOn ? { checked: 'checked' } : {}) },
+            on: { change: this.toggleSound },
+          }),
+          h('label.form-check-label.small', { attrs: { for: 'board-sounds' } }, 'Board sounds'),
         ]),
       ]),
     );
