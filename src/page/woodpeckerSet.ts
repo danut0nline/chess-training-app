@@ -6,8 +6,8 @@ import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
 import { apiDelete, apiGet, apiPost } from '../woodpecker/api';
-import { formatPercent, themeLabel } from '../woodpecker/util';
-import type { Run, WoodpeckerSet } from '../../shared/woodpecker';
+import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
+import type { RoundStat, Run, WoodpeckerSet } from '../../shared/woodpecker';
 
 export class WoodpeckerSetPage {
   readonly app: App;
@@ -110,24 +110,36 @@ export class WoodpeckerSetPage {
     ]);
   };
 
+  // The latest cycle that has attempts: the cycle in progress while a run is
+  // active, or the final cycle once it is finished.
+  lastRound = (run: Run): RoundStat | undefined => run.roundStats[run.roundStats.length - 1];
+
   renderRuns = () => {
     const runs = this.runs ?? [];
     if (!runs.length) return h('p.text-body-secondary', 'No runs yet.');
-    return h('table.table.table-striped', [
+    return h('div', [
+      this.renderRunsTable(runs),
+      h('h2.mt-4', 'Cycles per run'),
+      ...runs.map(run => this.renderRunCycles(run)),
+    ]);
+  };
+
+  renderRunsTable = (runs: Run[]) =>
+    h('table.table.table-striped', [
       h('thead', [
         h('tr', [
           h('th', 'Status'),
-          h('th', 'Round'),
-          h('th', 'Solved'),
-          h('th', 'Failed'),
-          h('th', 'Accuracy'),
+          h('th', 'Cycle'),
+          h('th', 'Puzzles'),
+          h('th', 'Performance'),
           h('th', 'Started'),
         ]),
       ]),
       h(
         'tbody',
-        runs.map(run =>
-          h('tr', [
+        runs.map(run => {
+          const last = this.lastRound(run);
+          return h('tr', [
             h(
               'td',
               h(
@@ -136,13 +148,64 @@ export class WoodpeckerSetPage {
                 run.status === 'finished' ? 'Finished' : 'Active',
               ),
             ),
-            h('td', `${run.round} / ${run.rounds}`),
-            h('td', run.solved),
-            h('td', run.failed),
-            h('td', formatPercent(run.total ? run.solved / run.total : 0)),
+            h('td', `${last?.round ?? run.round} / ${run.rounds}`),
+            h('td', `${last?.attempts ?? 0} / ${run.setSize}`),
+            h(
+              'td',
+              last ? `${formatPercent(last.accuracy)} · ${formatDuration(last.avgMs)} avg` : '–',
+            ),
             h('td', timeFormat(new Date(run.startedAt))),
+          ]);
+        }),
+      ),
+    ]);
+
+  renderRunCycles = (run: Run) => {
+    const last = this.lastRound(run);
+    return h('div.card.mb-4', [
+      h(
+        'div.card-header.d-flex.flex-wrap.justify-content-between.align-items-center.gap-2',
+        [
+          h('span', [
+            h('strong', run.status === 'finished' ? 'Finished run' : 'Active run'),
+            h('span.text-body-secondary.ms-2', timeFormat(new Date(run.startedAt))),
           ]),
-        ),
+          h(
+            'a.btn.btn-sm.btn-outline-secondary',
+            { attrs: href(`/endpoint/woodpecker/runs/${run.id}`) },
+            'Open run',
+          ),
+        ],
+      ),
+      h(
+        'div.card-body',
+        run.roundStats.length
+          ? run.roundStats.map(stat => this.renderCycle(run, stat, stat === last))
+          : h('p.text-body-secondary.mb-0', 'No puzzles attempted in this run yet.'),
+      ),
+    ]);
+  };
+
+  renderCycle = (run: Run, stat: RoundStat, isLast: boolean) => {
+    const pct = run.setSize ? Math.min(100, Math.round((stat.attempts / run.setSize) * 100)) : 0;
+    return h('section.border.rounded.p-3.mb-2', [
+      h('div.d-flex.flex-wrap.justify-content-between.align-items-center.gap-2.mb-1', [
+        h('span', [
+          h('strong', `Cycle ${stat.round} / ${run.rounds}`),
+          isLast && run.status === 'active'
+            ? h('span.badge.text-bg-primary.ms-2', 'Current')
+            : undefined,
+        ]),
+        h('span', `${formatPercent(stat.accuracy)} accuracy · ${formatDuration(stat.avgMs)} avg`),
+      ]),
+      h(
+        'div.progress.mb-1',
+        { attrs: { style: 'height: 6px' } },
+        h('div.progress-bar', { attrs: { style: `width: ${pct}%` } }),
+      ),
+      h(
+        'div.small.text-body-secondary',
+        `${stat.attempts} / ${run.setSize} puzzles · ${stat.solved} solved · ${stat.failed} failed`,
       ),
     ]);
   };

@@ -59,6 +59,9 @@ export interface Run {
   failed: number;
   total: number;
   setSize: number;
+  // Per-round (cycle) stats ordered by round, so the set details page can
+  // show each cycle separately and summarize the latest one.
+  roundStats: RoundStat[];
 }
 
 export interface RunPuzzle {

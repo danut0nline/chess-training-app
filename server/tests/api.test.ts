@@ -217,6 +217,16 @@ describe('woodpecker', () => {
     expect(report.rounds).toHaveLength(2);
     expect(report.themes[0].theme).toBe('fork');
     expect(report.weaknesses[0].theme).toBe('fork');
+
+    const details = await jsonOf<{ set: WoodpeckerSet; runs: Run[] }>(
+      await app.request(`http://localhost/api/woodpecker/sets/${set.id}`, authed(cookie)),
+    );
+    const [finished] = details.runs;
+    expect(finished.status).toBe('finished');
+    expect(finished.roundStats.map(r => r.round)).toEqual([1, 2]);
+    expect(finished.roundStats[0]).toMatchObject({ attempts: 3, solved: 2, failed: 1, avgMs: 1000 });
+    expect(finished.roundStats[0].accuracy).toBeCloseTo(2 / 3);
+    expect(finished.roundStats[1]).toMatchObject({ attempts: 3, solved: 1, failed: 2, avgMs: 1000 });
   });
 
   it('only shows the current user data', async () => {

@@ -25,6 +25,7 @@ const run: Run = {
   total: 0,
   setSize: 1,
   setName: 'Test set',
+  roundStats: [],
 };
 
 // Black to move: the opponent plays Kh8, the user mates with Re8#.

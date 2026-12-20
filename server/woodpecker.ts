@@ -20,6 +20,7 @@ import type {
   CreateSetInput,
   NextPuzzle,
   Report,
+  RoundStat,
   Run,
   WeaknessList,
   WoodpeckerMode,
@@ -79,22 +80,33 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     const counts = await db.execute({
       sql: `SELECT round, COUNT(*) AS n,
               SUM(CASE WHEN result = 'solved' THEN 1 ELSE 0 END) AS solved,
-              SUM(CASE WHEN result = 'failed' THEN 1 ELSE 0 END) AS failed
-            FROM attempts WHERE run_id = ? GROUP BY round`,
+              SUM(CASE WHEN result = 'failed' THEN 1 ELSE 0 END) AS failed,
+              AVG(duration_ms) AS avg_ms
+            FROM attempts WHERE run_id = ? GROUP BY round ORDER BY round`,
       args: [String(run.id)],
     });
-    const perRound = new Map<number, number>();
+    const roundStats: RoundStat[] = counts.rows.map(row => {
+      const attempts = Number(row.n);
+      const solved = Number(row.solved);
+      return {
+        round: Number(row.round),
+        attempts,
+        solved,
+        failed: Number(row.failed),
+        accuracy: attempts ? solved / attempts : 0,
+        avgMs: Math.round(Number(row.avg_ms ?? 0)),
+      };
+    });
     let solved = 0;
     let failed = 0;
-    for (const row of counts.rows) {
-      perRound.set(Number(row.round), Number(row.n));
-      solved += Number(row.solved);
-      failed += Number(row.failed);
+    for (const stat of roundStats) {
+      solved += stat.solved;
+      failed += stat.failed;
     }
     const rounds = Number(set.repetitions);
     const setSize = await setSizeOf(String(set.id));
     let round = 1;
-    while (round <= rounds && (perRound.get(round) ?? 0) >= setSize) round++;
+    while (round <= rounds && (roundStats.find(s => s.round === round)?.attempts ?? 0) >= setSize) round++;
     if (round > rounds) round = rounds;
     return {
       id: String(run.id),
@@ -110,6 +122,7 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
       failed,
       total: solved + failed,
       setSize,
+      roundStats,
     };
   };
 
