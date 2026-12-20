@@ -106,7 +106,8 @@ const renderFooter = (app: App, extra?: MaybeVNodes) =>
           h('ul.list-unstyled', [
             linkLi('https://lichess.org/api', 'Lichess API documentation'),
             linkLi('https://database.lichess.org', 'Lichess database'),
-            linkLi('https://github.com/lichess-org/api-ui', 'Source code of this website'),
+            linkLi('https://github.com/lichess-org/api-ui', 'Lichess provided sample source code'),
+            linkLi('https://github.com/danut0nline/lichess-api-ui', 'Source code of this website'),
             linkLi('https://lichess.org', 'The best chess server'),
           ]),
         ]),

@@ -10,8 +10,8 @@ export class Home {
     this.app = app;
   }
 
-  render = () => layout(this.app, h('div.app-home', [this.renderAbout(), this.listEndpoints()]));
-  redraw = () => this.app.redraw(this.render());
+  render = () => layout(this.app, h('div.app-home', [`this`.listEndpoints()]));
+  redraw = () => `this`.app.redraw(this.render());
 
   listEndpoints = () =>
     h(
@@ -23,13 +23,4 @@ export class Home {
         ]),
       ),
     );
-
-  renderAbout = () =>
-    h('div.about', [
-      h('p.lead.mt-5', [
-        'A user interface to some of the ',
-        h('a', { attrs: { href: 'https://lichess.org/api' } }, 'Lichess API'),
-        ' endpoints.',
-      ]),
-    ]);
 }

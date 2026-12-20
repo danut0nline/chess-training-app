@@ -9,7 +9,8 @@ import { z } from 'zod';
 const createUserSchema = z.object({
   name: z.string().min(1).max(100).trim(),
   email: z.string().email().max(254).toLowerCase(),
-  password: z.string()
+  password: z
+    .string()
     .min(12, 'Password must be at least 12 characters')
     .regex(/[A-Z]/, 'Must contain uppercase letter')
     .regex(/[a-z]/, 'Must contain lowercase letter')

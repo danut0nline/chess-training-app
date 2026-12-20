@@ -150,10 +150,7 @@ export class WoodpeckerSetPage {
             ),
             h('td', `${last?.round ?? run.round} / ${run.rounds}`),
             h('td', `${last?.attempts ?? 0} / ${run.setSize}`),
-            h(
-              'td',
-              last ? `${formatPercent(last.accuracy)} · ${formatDuration(last.avgMs)} avg` : '–',
-            ),
+            h('td', last ? `${formatPercent(last.accuracy)} · ${formatDuration(last.avgMs)} avg` : '–'),
             h('td', timeFormat(new Date(run.startedAt))),
           ]);
         }),
@@ -163,20 +160,17 @@ export class WoodpeckerSetPage {
   renderRunCycles = (run: Run) => {
     const last = this.lastRound(run);
     return h('div.card.mb-4', [
-      h(
-        'div.card-header.d-flex.flex-wrap.justify-content-between.align-items-center.gap-2',
-        [
-          h('span', [
-            h('strong', run.status === 'finished' ? 'Finished run' : 'Active run'),
-            h('span.text-body-secondary.ms-2', timeFormat(new Date(run.startedAt))),
-          ]),
-          h(
-            'a.btn.btn-sm.btn-outline-secondary',
-            { attrs: href(`/endpoint/woodpecker/runs/${run.id}`) },
-            'Open run',
-          ),
-        ],
-      ),
+      h('div.card-header.d-flex.flex-wrap.justify-content-between.align-items-center.gap-2', [
+        h('span', [
+          h('strong', run.status === 'finished' ? 'Finished run' : 'Active run'),
+          h('span.text-body-secondary.ms-2', timeFormat(new Date(run.startedAt))),
+        ]),
+        h(
+          'a.btn.btn-sm.btn-outline-secondary',
+          { attrs: href(`/endpoint/woodpecker/runs/${run.id}`) },
+          'Open run',
+        ),
+      ]),
       h(
         'div.card-body',
         run.roundStats.length
@@ -192,9 +186,7 @@ export class WoodpeckerSetPage {
       h('div.d-flex.flex-wrap.justify-content-between.align-items-center.gap-2.mb-1', [
         h('span', [
           h('strong', `Cycle ${stat.round} / ${run.rounds}`),
-          isLast && run.status === 'active'
-            ? h('span.badge.text-bg-primary.ms-2', 'Current')
-            : undefined,
+          isLast && run.status === 'active' ? h('span.badge.text-bg-primary.ms-2', 'Current') : undefined,
         ]),
         h('span', `${formatPercent(stat.accuracy)} accuracy · ${formatDuration(stat.avgMs)} avg`),
       ]),

@@ -66,11 +66,11 @@ const emailSchema = z.string().email();
 
 ```tsx
 // ❌ Vulnerable
-<div dangerouslySetInnerHTML={{ __html: userContent }} />
+<div dangerouslySetInnerHTML={{ __html: userContent }} />;
 
 // ✅ Fix: Sanitize with DOMPurify
 import DOMPurify from 'isomorphic-dompurify';
-<div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(userContent) }} />
+<div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(userContent) }} />;
 ```
 
 ### Server-Side Template Injection
@@ -223,7 +223,7 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
 app.post('/login', async (req, res) => {
   const user = await findUser(req.body.email);
   if (!user) return res.status(404).json({ error: 'User not found' });
-  if (!await bcrypt.compare(req.body.password, user.hash)) {
+  if (!(await bcrypt.compare(req.body.password, user.hash))) {
     return res.status(401).json({ error: 'Wrong password' });
   }
 });
@@ -231,7 +231,7 @@ app.post('/login', async (req, res) => {
 // ✅ Fix: Same response for all failures
 app.post('/login', async (req, res) => {
   const user = await findUser(req.body.email);
-  const isValid = user && await bcrypt.compare(req.body.password, user.hash);
+  const isValid = user && (await bcrypt.compare(req.body.password, user.hash));
   if (!isValid) {
     return res.status(401).json({ error: 'Invalid credentials' });
   }

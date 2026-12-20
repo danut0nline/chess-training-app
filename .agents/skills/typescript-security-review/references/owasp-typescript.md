@@ -3,6 +3,7 @@
 ## A01: Broken Access Control
 
 ### Risk
+
 Users acting outside their intended permissions. The most common web application vulnerability.
 
 ### TypeScript/Node.js Patterns
@@ -25,6 +26,7 @@ app.get('/api/users/:id/profile', authenticate, async (req, res) => {
 ```
 
 ### Review Checklist
+
 - [ ] All endpoints enforce authentication
 - [ ] Authorization checks verify resource ownership
 - [ ] Admin endpoints restricted by role
@@ -35,6 +37,7 @@ app.get('/api/users/:id/profile', authenticate, async (req, res) => {
 ## A02: Cryptographic Failures
 
 ### Risk
+
 Exposure of sensitive data due to weak or missing encryption.
 
 ### TypeScript/Node.js Patterns
@@ -51,6 +54,7 @@ const isValid = await bcrypt.compare(input, hash);
 ```
 
 ### Review Checklist
+
 - [ ] Passwords hashed with bcrypt or argon2 (cost factor ≥ 10)
 - [ ] Sensitive data encrypted at rest (AES-256)
 - [ ] TLS/HTTPS enforced for all communications
@@ -61,6 +65,7 @@ const isValid = await bcrypt.compare(input, hash);
 ## A03: Injection
 
 ### Risk
+
 Untrusted data sent to an interpreter as part of a command or query.
 
 ### TypeScript/Node.js Patterns
@@ -82,6 +87,7 @@ execFile('ls', [userInput]); // No shell interpretation
 ```
 
 ### Review Checklist
+
 - [ ] All SQL queries use parameterized statements or ORM
 - [ ] No `eval()`, `new Function()`, or `vm.runInNewContext()` with user input
 - [ ] `child_process.exec` not used with user input (use `execFile` or `spawn`)
@@ -91,6 +97,7 @@ execFile('ls', [userInput]); // No shell interpretation
 ## A04: Insecure Design
 
 ### Review Checklist
+
 - [ ] Business logic has rate limiting for abuse-prone operations
 - [ ] Multi-step operations validate state at each step
 - [ ] Error messages don't reveal system internals
@@ -106,10 +113,12 @@ app.use(cors());
 app.use(errorHandler({ showStack: true }));
 
 // ✅ Secure configuration
-app.use(cors({
-  origin: process.env.ALLOWED_ORIGINS?.split(','),
-  credentials: true,
-}));
+app.use(
+  cors({
+    origin: process.env.ALLOWED_ORIGINS?.split(','),
+    credentials: true,
+  }),
+);
 app.use(helmet());
 if (process.env.NODE_ENV === 'production') {
   app.set('trust proxy', 1);
@@ -117,6 +126,7 @@ if (process.env.NODE_ENV === 'production') {
 ```
 
 ### Review Checklist
+
 - [ ] Debug mode disabled in production
 - [ ] Security headers configured (helmet.js)
 - [ ] Error responses don't include stack traces in production
@@ -127,6 +137,7 @@ if (process.env.NODE_ENV === 'production') {
 ## A06: Vulnerable and Outdated Components
 
 ### Review Checklist
+
 - [ ] `npm audit` reports no critical/high vulnerabilities
 - [ ] Dependencies regularly updated
 - [ ] Lock file (`package-lock.json`) committed
@@ -139,26 +150,31 @@ if (process.env.NODE_ENV === 'production') {
 
 ```typescript
 // ❌ Weak session management
-app.use(session({
-  secret: 'secret',
-  cookie: {},
-}));
+app.use(
+  session({
+    secret: 'secret',
+    cookie: {},
+  }),
+);
 
 // ✅ Secure session configuration
-app.use(session({
-  secret: process.env.SESSION_SECRET!,
-  resave: false,
-  saveUninitialized: false,
-  cookie: {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
-    maxAge: 15 * 60 * 1000, // 15 minutes
-  },
-}));
+app.use(
+  session({
+    secret: process.env.SESSION_SECRET!,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      maxAge: 15 * 60 * 1000, // 15 minutes
+    },
+  }),
+);
 ```
 
 ### Review Checklist
+
 - [ ] Passwords require minimum 12 characters with complexity
 - [ ] Account lockout after failed attempts
 - [ ] Session tokens rotated after login
@@ -169,6 +185,7 @@ app.use(session({
 ## A08: Software and Data Integrity Failures
 
 ### Review Checklist
+
 - [ ] CI/CD pipeline integrity verified
 - [ ] Dependencies verified against known good hashes
 - [ ] Subresource integrity (SRI) for external scripts
@@ -189,6 +206,7 @@ logger.warn('Authentication failed', {
 ```
 
 ### Review Checklist
+
 - [ ] Failed login attempts logged with IP and user agent
 - [ ] Authorization failures logged
 - [ ] Sensitive data NOT included in logs (passwords, tokens, PII)
@@ -223,6 +241,7 @@ app.get('/fetch', async (req, res) => {
 ```
 
 ### Review Checklist
+
 - [ ] Server-side HTTP requests don't use user-controlled URLs
 - [ ] URL allowlists for external requests
 - [ ] Internal network addresses blocked (127.0.0.1, 10.x, 172.16.x, 192.168.x)
