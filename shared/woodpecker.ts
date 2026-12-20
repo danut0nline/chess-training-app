@@ -132,6 +132,17 @@ export interface LibraryInfo {
   importedAt?: number;
 }
 
+// Ranked weakness list used when creating a weakness-focused set, plus the
+// Lichess rating band used to prefill the rating range when it is available.
+export interface WeaknessList {
+  weaknesses: Weakness[];
+  rating?: number;
+  ratingMin?: number;
+  ratingMax?: number;
+  needsReconnect?: boolean;
+  ratingError?: string;
+}
+
 export const THEMES: { id: string; label: string }[] = [
   { id: 'advancedPawn', label: 'Advanced pawn' },
   { id: 'advantage', label: 'Advantage' },

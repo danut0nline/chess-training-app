@@ -111,3 +111,20 @@ body > .container {
 .mono {
   font-family: var(--bs-font-monospace) !important;
 }
+
+// Native <dialog> used for the Woodpecker create-set modal. Bootstrap's modal
+// component is intentionally not part of the bundle.
+dialog.app-modal {
+  width: min(640px, 92vw);
+  max-height: 90vh;
+  padding: 0;
+  border: 0;
+  border-radius: var(--bs-border-radius);
+  background: transparent;
+  color: var(--bs-body-color);
+  overflow: auto;
+
+  &::backdrop {
+    background: rgba(0, 0, 0, 0.5);
+  }
+}

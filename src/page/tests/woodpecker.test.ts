@@ -28,6 +28,23 @@ describe('Woodpecker set form', () => {
       redraw,
     }) as unknown as App;
 
+  const mockGets = (responses: Record<string, unknown>) => {
+    vi.mocked(apiGet).mockImplementation((async (path: string) => {
+      if (path in responses) return responses[path];
+      throw new Error(`unexpected GET ${path}`);
+    }) as never);
+  };
+
+  const buttonByText = (text: string): HTMLButtonElement =>
+    [...document.querySelectorAll('button')].find(button => button.textContent === text) as HTMLButtonElement;
+
+  const openModal = async () => {
+    await vi.waitFor(() => expect(buttonByText('Create a set')).toBeTruthy());
+    buttonByText('Create a set').click();
+    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeTruthy());
+    return document.querySelector('dialog')!;
+  };
+
   beforeEach(() => {
     document.body.innerHTML = '<div id="app"></div>';
     patch = init([attributesModule, eventListenersModule, classModule]);
@@ -41,17 +58,19 @@ describe('Woodpecker set form', () => {
     redraw(h('div'));
   });
 
-  it('defaults to normal mode and creates a complete calculation set', async () => {
-    vi.mocked(apiGet)
-      .mockResolvedValueOnce([] as never)
-      .mockResolvedValueOnce({ puzzles: 10, themes: [] } as never);
+  it('opens the set form in a modal and creates a complete calculation set', async () => {
+    mockGets({
+      '/sets': [],
+      '/library': { puzzles: 10, themes: [] },
+      '/weaknesses': { weaknesses: [] },
+    });
     vi.mocked(apiPost).mockResolvedValueOnce({ id: 'set1' } as WoodpeckerSet);
 
     new Woodpecker(app(), me);
-    await vi.waitFor(() => expect(document.querySelector('#endpoint-form')).toBeTruthy());
-
-    const pageText = document.body.textContent ?? '';
-    expect(pageText.indexOf('Your sets')).toBeLessThan(pageText.indexOf('Create a set'));
+    const dialog = await openModal();
+    expect(dialog.open).toBe(true);
+    expect(document.querySelector('#create-set-title')?.textContent).toBe('Create a training set');
+    expect(document.querySelector('h1')?.textContent).toBe('Woodpecker training');
 
     const form = document.querySelector<HTMLFormElement>('#endpoint-form')!;
     const mode = form.querySelector<HTMLSelectElement>('select[name="mode"]')!;
@@ -73,5 +92,83 @@ describe('Woodpecker set form', () => {
       }),
     );
     expect(navigate).toHaveBeenCalledWith('/endpoint/woodpecker/sets/set1');
+  });
+
+  it('lists weaknesses ordered by score, preselects the top five and prefills the rating band', async () => {
+    mockGets({
+      '/sets': [],
+      '/library': { puzzles: 100, themes: [] },
+      '/weaknesses': {
+        weaknesses: [
+          { theme: 'fork', score: 90 },
+          { theme: 'pin', score: 80 },
+          { theme: 'skewer', score: 70 },
+          { theme: 'hangingPiece', score: 60 },
+          { theme: 'discoveredAttack', score: 50 },
+          { theme: 'mateIn2', score: 40 },
+        ],
+        rating: 1500,
+        ratingMin: 1450,
+        ratingMax: 1650,
+      },
+    });
+    vi.mocked(apiPost).mockResolvedValueOnce({ id: 'set2' } as WoodpeckerSet);
+
+    new Woodpecker(app(), me);
+    await openModal();
+    buttonByText('Focus on weaknesses').click();
+
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll('input[name="themes"][type="checkbox"]')).toHaveLength(6),
+    );
+    const boxes = [...document.querySelectorAll<HTMLInputElement>('input[name="themes"]')];
+    expect(boxes.map(box => box.value)).toEqual([
+      'fork',
+      'pin',
+      'skewer',
+      'hangingPiece',
+      'discoveredAttack',
+      'mateIn2',
+    ]);
+    expect(boxes.slice(0, 5).every(box => box.checked)).toBe(true);
+    expect(boxes[5].checked).toBe(false);
+    expect(document.querySelector<HTMLInputElement>('#ratingMin')!.value).toBe('1450');
+    expect(document.querySelector<HTMLInputElement>('#ratingMax')!.value).toBe('1650');
+
+    const form = document.querySelector<HTMLFormElement>('#endpoint-form')!;
+    form.querySelector<HTMLInputElement>('input[name="name"]')!.value = 'Weakness set';
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
+    expect(vi.mocked(apiPost)).toHaveBeenCalledWith(
+      '/sets',
+      expect.objectContaining({
+        name: 'Weakness set',
+        themes: ['fork', 'pin', 'skewer', 'hangingPiece', 'discoveredAttack'],
+        ratingMin: 1450,
+        ratingMax: 1650,
+      }),
+    );
+  });
+
+  it('explains when weaknesses cannot be ranked and falls back to manual themes', async () => {
+    mockGets({
+      '/sets': [],
+      '/library': { puzzles: 10, themes: [] },
+      '/weaknesses': { weaknesses: [], ratingError: 'Reconnect Lichess' },
+    });
+
+    new Woodpecker(app(), me);
+    await openModal();
+    buttonByText('Focus on weaknesses').click();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Not enough solved puzzles yet'));
+    expect(document.querySelectorAll('input[name="themes"][type="checkbox"]')).toHaveLength(0);
+    expect(document.querySelector<HTMLInputElement>('#ratingMin')!.value).toBe('1000');
+    expect(document.querySelector<HTMLInputElement>('#ratingMax')!.value).toBe('2000');
+    expect(document.body.textContent).toContain('Reconnect Lichess');
+
+    buttonByText('Choose themes').click();
+    expect(document.querySelector('select[name="themes"]')).toBeTruthy();
   });
 });

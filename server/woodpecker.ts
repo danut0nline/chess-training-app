@@ -5,7 +5,9 @@ import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
 import { buildReport, type Attempt } from './evaluation.ts';
+import { fetchPuzzleRating, ReconnectError } from './lichess.ts';
 import { libraryInfo, pickPuzzles, puzzlesByIds, setPuzzleIds, themesForPuzzles } from './puzzles.ts';
+import { rankUserWeaknesses } from './weaknesses.ts';
 import {
   flushPendingSubmissions as flushSubmissions,
   submissionSummary as summarizeSubmissions,
@@ -19,6 +21,7 @@ import type {
   NextPuzzle,
   Report,
   Run,
+  WeaknessList,
   WoodpeckerMode,
   WoodpeckerSet,
 } from '../shared/woodpecker.ts';
@@ -141,6 +144,37 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
   };
 
   app.get('/library', async c => c.json(await libraryInfo(db)));
+
+  // Ranked weaknesses plus the Lichess rating band used to prefill the rating
+  // range of a new set. The band is -50/+150 around the puzzle rating; when
+  // Lichess is unavailable the list still loads and the UI keeps its defaults.
+  app.get('/weaknesses', async c => {
+    const userId = c.get('user').id;
+    const weaknesses = await rankUserWeaknesses(db, userId);
+    let rating: number | undefined;
+    let ratingError: string | undefined;
+    let needsReconnect = false;
+    try {
+      rating = await fetchPuzzleRating(db, config, userId, fetchImpl);
+      if (rating === undefined)
+        ratingError = 'Your Lichess account has no puzzle rating yet, so the rating range was not prefilled.';
+    } catch (err) {
+      ratingError = err instanceof Error ? err.message : String(err);
+      needsReconnect = err instanceof ReconnectError;
+    }
+    return c.json({
+      weaknesses,
+      ...(rating === undefined ? {} : { rating }),
+      ...(rating === undefined
+        ? {}
+        : {
+            ratingMin: Math.max(0, rating - 50),
+            ratingMax: Math.min(4000, rating + 150),
+          }),
+      ...(ratingError === undefined ? {} : { ratingError }),
+      ...(needsReconnect ? { needsReconnect } : {}),
+    } satisfies WeaknessList);
+  });
 
   app.get('/sets', async c => {
     const res = await db.execute({

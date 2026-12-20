@@ -4,13 +4,13 @@ import { createApp } from '../app.ts';
 import { loadConfig } from '../config.ts';
 import { createDb, migrate } from '../db.ts';
 import { createSession } from '../sessions.ts';
-import type { NextPuzzle, Report, Run, WoodpeckerSet } from '../../shared/woodpecker.ts';
+import type { NextPuzzle, Report, Run, WeaknessList, WoodpeckerSet } from '../../shared/woodpecker.ts';
 
 const KEY = 'dGVzdC1rZXktZm9yLXVuaXQtdGVzdHMtb25seS0xMjM0NTY3OA==';
 
 const jsonOf = <T>(res: Response): Promise<T> => res.json() as Promise<T>;
 
-const setup = async () => {
+const setup = async (account: Record<string, unknown> = { id: 'alice', username: 'Alice' }) => {
   const db = createDb('file::memory:');
   await migrate(db);
   for (let i = 1; i <= 6; i++) {
@@ -28,7 +28,7 @@ const setup = async () => {
     const url = String(input);
     if (url.endsWith('/api/token'))
       return Response.json({ access_token: 'token-abc', refresh_token: 'refresh-abc', expires_in: 3600 });
-    if (url.endsWith('/api/account')) return Response.json({ id: 'alice', username: 'Alice' });
+    if (url.endsWith('/api/account')) return Response.json(account);
     return Response.json({ error: 'unexpected' }, { status: 500 });
   });
 
@@ -329,6 +329,49 @@ describe('woodpecker', () => {
     expect(res.status).toBe(201);
     const set = await jsonOf<WoodpeckerSet>(res);
     expect(set.themes).toEqual(['swallowstailMate']);
+  });
+
+  it('ranks weaknesses across solving surfaces and returns the Lichess rating band', async () => {
+    const { app, db, fetchMock } = await setup({
+      id: 'alice',
+      username: 'Alice',
+      perfs: { puzzle: { rating: 1500 } },
+    });
+    const cookie = await login(app);
+
+    // p1 is a fork puzzle, p2 is a pin puzzle. Fail the forks in review,
+    // solve the pins in a solving session: both surfaces feed the ranking.
+    for (let i = 0; i < 3; i++) {
+      await db.execute({
+        sql: `INSERT INTO review_attempts (id, user_id, puzzle_id, started_at, duration_ms, result)
+              VALUES (?, 'alice', 'p1', ?, 8000, 'failed')`,
+        args: [`ra${i}`, Date.now()],
+      });
+      await db.execute({
+        sql: `INSERT INTO solve_attempts (id, session_id, user_id, puzzle_id, started_at, duration_ms, result)
+              VALUES (?, 's1', 'alice', 'p2', ?, 1000, 'solved')`,
+        args: [`sa${i}`, Date.now()],
+      });
+    }
+
+    const res = await app.request('http://localhost/api/woodpecker/weaknesses', authed(cookie));
+    expect(res.status).toBe(200);
+    const data = await jsonOf<WeaknessList>(res);
+    expect(data.weaknesses.map(w => w.theme)).toEqual(['fork', 'pin']);
+    expect(data.weaknesses[0].score).toBeGreaterThan(data.weaknesses[1].score);
+    expect(data.rating).toBe(1500);
+    expect(data.ratingMin).toBe(1450);
+    expect(data.ratingMax).toBe(1650);
+
+    // Without a Lichess puzzle rating the list still loads and the band is omitted.
+    fetchMock.mockResolvedValueOnce(Response.json({ id: 'alice', username: 'Alice' }));
+    const noRating = await jsonOf<WeaknessList>(
+      await app.request('http://localhost/api/woodpecker/weaknesses', authed(cookie)),
+    );
+    expect(noRating.weaknesses).toHaveLength(2);
+    expect(noRating.rating).toBeUndefined();
+    expect(noRating.ratingMin).toBeUndefined();
+    expect(noRating.ratingError).toBeTruthy();
   });
 
   it('validates set input', async () => {

@@ -5,8 +5,8 @@ import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
 import { fetchPuzzleActivity, fetchPuzzleRating, ReconnectError } from './lichess.ts';
-import { rankWeaknesses } from './evaluation.ts';
 import { pickPuzzlesExcludingReviewCards, puzzlesByIds, themesForPuzzles } from './puzzles.ts';
+import { rankUserWeaknesses } from './weaknesses.ts';
 import { queueFailedPuzzleStatement, type SqlStatement } from './review.ts';
 import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
 import {
@@ -78,34 +78,8 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     }
   };
 
-  // Themes the user misses most across every solving surface: Woodpecker
-  // runs, daily-plan sessions and spaced-repetition reviews.
-  const weakThemes = async (userId: string): Promise<string[]> => {
-    const res = await db.execute({
-      sql: `SELECT puzzle_id, duration_ms, result FROM (
-              SELECT a.puzzle_id, a.duration_ms, a.result
-              FROM attempts a JOIN runs r ON r.id = a.run_id
-              WHERE r.user_id = ?
-              UNION ALL
-              SELECT puzzle_id, duration_ms, result FROM daily_plan_attempts WHERE user_id = ?
-              UNION ALL
-              SELECT puzzle_id, duration_ms, result FROM review_attempts WHERE user_id = ?
-              UNION ALL
-              SELECT puzzle_id, duration_ms, result FROM solve_attempts WHERE user_id = ?
-            )`,
-      args: [userId, userId, userId, userId],
-    });
-    const attempts = res.rows.map(row => ({
-      puzzleId: String(row.puzzle_id),
-      durationMs: Number(row.duration_ms),
-      result: String(row.result) === 'solved' ? ('solved' as const) : ('failed' as const),
-    }));
-    if (!attempts.length) return [];
-    const themes = await themesForPuzzles(db, [...new Set(attempts.map(attempt => attempt.puzzleId))]);
-    return rankWeaknesses(attempts, themes)
-      .slice(0, WEAKNESS_THEME_LIMIT)
-      .map(weakness => weakness.theme);
-  };
+  const weakThemes = async (userId: string): Promise<string[]> =>
+    (await rankUserWeaknesses(db, userId)).slice(0, WEAKNESS_THEME_LIMIT).map(weakness => weakness.theme);
 
   const sessionItems = async (sessionId: string): Promise<SolveItem[]> => {
     const res = await db.execute({
