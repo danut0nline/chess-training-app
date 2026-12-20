@@ -5,6 +5,7 @@ type HttpClient = (url: string, options?: RequestInit) => Promise<Response>;
 export interface Me {
   id: string;
   username: string;
+  puzzleRating?: number;
   httpClient: HttpClient; // routes Lichess calls through the backend proxy
 }
 
@@ -27,11 +28,30 @@ export class Auth {
 
   async init() {
     try {
-      const res = await apiFetch('/api/auth/me');
-      if (res.ok) {
-        const user = (await res.json()) as { id: string; username: string };
-        this.me = { ...user, httpClient: proxyClient };
+      const [meRes, ratingRes] = await Promise.all([
+        apiFetch('/api/auth/me'),
+        apiFetch('/api/auth/puzzle-rating'),
+      ]);
+      if (!meRes.ok) return;
+      const user = (await meRes.json()) as { id: string; username: string };
+      this.me = { ...user, httpClient: proxyClient };
+      if (ratingRes.ok) {
+        const { rating } = (await ratingRes.json()) as { rating?: number };
+        if (typeof rating === 'number') this.me.puzzleRating = rating;
       }
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  // Keeps the navbar rating in sync after a puzzle result was sent to Lichess.
+  async refreshPuzzleRating(): Promise<void> {
+    if (!this.me) return;
+    try {
+      const res = await apiFetch('/api/auth/puzzle-rating');
+      if (!res.ok) return;
+      const { rating } = (await res.json()) as { rating?: number };
+      if (typeof rating === 'number') this.me.puzzleRating = rating;
     } catch (err) {
       console.error(err);
     }

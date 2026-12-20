@@ -530,6 +530,7 @@ export class WoodpeckerRunPage {
       this.feedback = { kind: 'danger', text: err instanceof Error ? err.message : String(err) };
     }
     if (recorded) void this.loadSubmissions();
+    if (recorded) void this.app.auth.refreshPuzzleRating().then(this.redraw);
     this.redraw();
     return recorded;
   };

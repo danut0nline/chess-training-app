@@ -3,6 +3,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { Config } from './config.ts';
 import { decrypt, encrypt, pkceChallenge, randomToken } from './crypto.ts';
 import type { Db } from './db.ts';
+import { fetchPuzzleRating } from './lichess.ts';
 import { createSession, deleteSession, readSession, SESSION_COOKIE } from './sessions.ts';
 
 export interface AuthDeps {
@@ -110,6 +111,21 @@ export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
   app.get('/me', async c => {
     const user = await readSession(db, getCookie(c, SESSION_COOKIE));
     return user ? c.json(user) : c.json({ error: 'Unauthorized' }, 401);
+  });
+
+  // The navbar shows the Lichess puzzle rating on every page and refreshes it
+  // after each played puzzle. The token stays on the server; a Lichess
+  // hiccup only means the rating is omitted, never a broken page.
+  app.get('/puzzle-rating', async c => {
+    const user = await readSession(db, getCookie(c, SESSION_COOKIE));
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    try {
+      const rating = await fetchPuzzleRating(db, config, user.id, fetch);
+      return c.json({ rating });
+    } catch (err) {
+      console.warn('Failed to fetch Lichess puzzle rating', err);
+      return c.json({});
+    }
   });
 
   app.post('/logout', async c => {

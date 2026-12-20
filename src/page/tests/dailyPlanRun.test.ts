@@ -95,7 +95,7 @@ describe('DailyPlanRunPage', () => {
 
   const app = () =>
     ({
-      auth: { me },
+      auth: { me, refreshPuzzleRating: vi.fn(async () => {}) },
       config: { lichessHost: 'https://lichess.org' },
       redraw,
     }) as unknown as App;

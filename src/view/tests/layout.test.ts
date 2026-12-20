@@ -10,9 +10,9 @@ import { url } from '../util';
 
 const me: Me = { id: 'u1', username: 'User' } as Me;
 
-const app = () =>
+const app = (user: Me = me) =>
   ({
-    auth: { me },
+    auth: { me: user },
     config: { lichessHost: 'https://lichess.org' },
   }) as unknown as App;
 
@@ -49,6 +49,14 @@ describe('layout navigation', () => {
       expect(link?.getAttribute('href')).toBe(url(endpoint.path));
     }
     expect([...header.querySelectorAll('a')].some(a => a.textContent === 'Endpoints')).toBe(false);
+  });
+
+  it('shows the puzzle rating next to the username', () => {
+    redraw(layout(app({ ...me, puzzleRating: 1500 }), h('div#content', 'content')));
+
+    const menu = document.querySelector('header.navbar .ms-auto')!;
+    expect(menu.textContent).toContain('User');
+    expect(menu.textContent).toContain('Puzzle 1500');
   });
 
   it('renders breadcrumb links and marks the current page', () => {

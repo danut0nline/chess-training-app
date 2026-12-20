@@ -68,6 +68,32 @@ describe('auth', () => {
     expect(await jsonOf(me)).toEqual({ id: 'alice', username: 'Alice' });
   });
 
+  it('exposes the Lichess puzzle rating for the navbar', async () => {
+    const { app } = await setup({
+      id: 'alice',
+      username: 'Alice',
+      perfs: { puzzle: { rating: 1512.4 } },
+    });
+    const cookie = await login(app);
+    const res = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
+    expect(res.status).toBe(200);
+    expect(await jsonOf(res)).toEqual({ rating: 1512 });
+  });
+
+  it('omits the puzzle rating when Lichess has none', async () => {
+    const { app } = await setup();
+    const cookie = await login(app);
+    const res = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
+    expect(res.status).toBe(200);
+    expect(await jsonOf(res)).toEqual({});
+  });
+
+  it('requires a session for the puzzle rating', async () => {
+    const { app } = await setup();
+    const res = await app.request('http://localhost/api/auth/puzzle-rating');
+    expect(res.status).toBe(401);
+  });
+
   it('rejects unknown or expired state', async () => {
     const { app } = await setup();
     const res = await app.request('http://localhost/api/auth/callback?code=abc&state=nope');

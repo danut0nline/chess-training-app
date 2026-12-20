@@ -51,7 +51,16 @@ const userNav = (me: Me) =>
           'aria-expanded': false,
         },
       },
-      me.username,
+      [
+        me.username,
+        me.puzzleRating === undefined
+          ? undefined
+          : h(
+              'span.badge.text-bg-secondary.ms-2',
+              { attrs: { title: 'Lichess puzzle rating' } },
+              `${me.puzzleRating}`,
+            ),
+      ],
     ),
     h(
       'ul.dropdown-menu.dropdown-menu-end',
