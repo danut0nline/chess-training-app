@@ -208,6 +208,36 @@ describe('DailyPlanRunPage', () => {
     expect(apiPost).not.toHaveBeenCalled();
   });
 
+  it('keeps the board orientation after solving and shows a loading overlay while the next puzzle loads', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({
+      ...summary,
+      counts: { ...counts, completed: 1, solved: 1 },
+    });
+    let resolveNext!: (value: DailyPlanNext) => void;
+    const pendingNext = new Promise<DailyPlanNext>(resolve => (resolveNext = resolve));
+    let nextCalls = 0;
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/submissions') return undefined as never;
+      nextCalls++;
+      return (nextCalls === 1 ? nextReview : pendingNext) as never;
+    });
+    const page = new DailyPlanRunPage(app(), me);
+    await vi.waitFor(() => expect(document.querySelector('.cg-wrap piece')).toBeTruthy());
+    // The opponent's setup move leaves the user (White) to move.
+    expect(page.board?.state.orientation).toBe('white');
+
+    page.onMove('e1' as Key, 'e8' as Key);
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Loading puzzle...'));
+    // Re8# hands the turn to Black, but the board must not flip.
+    expect(page.board?.state.orientation).toBe('white');
+    expect(document.querySelector('.woodpecker-board .spinner-border')).toBeTruthy();
+
+    resolveNext(nextRating);
+    await vi.waitFor(() => expect(page.next?.puzzle?.id).toBe('r1'));
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain('Loading puzzle...'));
+  });
+
   it('shows complete calculation timing for calculation tasks', async () => {
     await render(nextCalculation);
     expect(document.body.textContent).toContain('Complete calculation');

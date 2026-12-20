@@ -56,6 +56,8 @@ export class SolveRunPage {
   boardEl?: HTMLElement;
   boardWrapEl?: HTMLElement;
   promotionOverlayEl?: HTMLElement;
+  boardOrientation?: 'white' | 'black';
+  loading = false;
   boardSize = loadBoardSize();
   boardTheme = loadBoardTheme();
   pieceSet = loadPieceSet();
@@ -343,6 +345,8 @@ export class SolveRunPage {
   };
 
   load = async () => {
+    this.loading = true;
+    this.redraw();
     try {
       this.next = await apiGet<SolveNext>(`/sessions/${this.sessionId}/next`);
       if (this.next.done) this.stopTimer();
@@ -350,6 +354,7 @@ export class SolveRunPage {
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
     }
+    this.loading = false;
     this.redraw();
   };
 
@@ -357,6 +362,7 @@ export class SolveRunPage {
     const puzzle = this.next?.puzzle;
     if (!puzzle) return;
     this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
+    this.boardOrientation = this.session.orientation();
     this.startedAt = Date.now();
     this.paused = false;
     this.pausedAt = 0;
@@ -394,7 +400,7 @@ export class SolveRunPage {
     const session = this.session!;
     return {
       fen: session.fen(),
-      orientation: session.orientation(),
+      orientation: this.boardOrientation ?? session.orientation(),
       turnColor: session.turn() === 'w' ? 'white' : 'black',
       movable: {
         color: session.turn() === 'w' ? 'white' : 'black',
@@ -533,6 +539,7 @@ export class SolveRunPage {
     this.moveDeadlineAt = undefined;
     this.pausedMoveRemainingMs = undefined;
     this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
+    this.boardOrientation = this.session.orientation();
     this.feedback = { kind: 'info', text: 'Retry mode - this will not be counted in the plan.' };
     this.syncBoard();
     this.updateTimerText();
@@ -571,6 +578,9 @@ export class SolveRunPage {
   };
 
   nextPuzzle = async () => {
+    if (this.loading) return;
+    this.loading = true;
+    this.redraw();
     // Ensure a failed attempt is recorded before fetching the next puzzle.
     if (this.pendingAttempt) await this.pendingAttempt;
     await this.load();
@@ -713,6 +723,23 @@ export class SolveRunPage {
               },
             }),
             this.renderPromotionOverlay(),
+            this.loading
+              ? h(
+                  'div.d-flex.align-items-center.justify-content-center',
+                  {
+                    attrs: {
+                      role: 'status',
+                      'aria-live': 'polite',
+                      style:
+                        'position: absolute; inset: 0; z-index: 14; background: rgba(0, 0, 0, 0.45); border-radius: var(--bs-border-radius);',
+                    },
+                  },
+                  h('div.d-flex.flex-column.align-items-center.gap-2.text-white', [
+                    h('div.spinner-border', { attrs: { 'aria-hidden': 'true' } }),
+                    h('span.fw-semibold', 'Loading puzzle...'),
+                  ]),
+                )
+              : undefined,
             this.paused
               ? h(
                   'div.d-flex.align-items-center.justify-content-center',
@@ -933,7 +960,7 @@ export class SolveRunPage {
   };
 
   renderActions = () => {
-    if (this.paused) return undefined;
+    if (this.paused || this.loading) return undefined;
     const puzzle = this.next?.puzzle;
     const analyze = puzzle
       ? h(

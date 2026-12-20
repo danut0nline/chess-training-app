@@ -493,6 +493,33 @@ describe('WoodpeckerRunPage', () => {
     expect(document.body.textContent).toContain('Show rating & themes');
   });
 
+  it('keeps the board orientation after solving and shows a loading overlay while the next puzzle loads', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...run, solved: 1, total: 1 });
+    let resolveNext!: (value: NextPuzzle) => void;
+    const pendingNext = new Promise<NextPuzzle>(resolve => (resolveNext = resolve));
+    let nextCalls = 0;
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path.endsWith('/submissions')) return undefined as never;
+      nextCalls++;
+      return (nextCalls === 1 ? next : pendingNext) as never;
+    });
+    const page = new WoodpeckerRunPage(app(), me, 'run1');
+    await vi.waitFor(() => expect(document.querySelector('.cg-wrap piece')).toBeTruthy());
+    // The opponent's setup move leaves the user (White) to move.
+    expect(page.board?.state.orientation).toBe('white');
+
+    page.onMove('e1' as Key, 'e8' as Key);
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Loading puzzle...'));
+    // Re8# hands the turn to Black, but the board must not flip.
+    expect(page.board?.state.orientation).toBe('white');
+    expect(document.querySelector('.woodpecker-board .spinner-border')).toBeTruthy();
+
+    resolveNext(secondPuzzle);
+    await vi.waitFor(() => expect(page.next?.puzzle?.id).toBe('p3'));
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain('Loading puzzle...'));
+  });
+
   it('shows Lichess sync status, reconnect link and retries pending results', async () => {
     vi.mocked(apiGet).mockResolvedValueOnce(next).mockResolvedValueOnce({
       sent: 0,

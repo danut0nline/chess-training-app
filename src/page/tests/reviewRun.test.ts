@@ -118,6 +118,39 @@ describe('ReviewRunPage', () => {
     expect(document.body.textContent).toContain('scheduled again tomorrow');
   });
 
+  it('keeps the board orientation after solving and shows a loading overlay while the next puzzle loads', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({
+      due: 1,
+      total: 1,
+      nextDueAt: Date.now() + 86_400_000,
+      dueAt: Date.now() + 86_400_000,
+      intervalDays: 1,
+    });
+    let resolveNext!: (value: ReviewNext) => void;
+    const pendingNext = new Promise<ReviewNext>(resolve => (resolveNext = resolve));
+    let nextCalls = 0;
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/submissions') return undefined as never;
+      nextCalls++;
+      return (nextCalls === 1 ? next : pendingNext) as never;
+    });
+    const page = new ReviewRunPage(app(), me);
+    await vi.waitFor(() => expect(document.querySelector('.cg-wrap piece')).toBeTruthy());
+    // The opponent's setup move leaves the user (White) to move.
+    expect(page.board?.state.orientation).toBe('white');
+
+    page.onMove('e1' as Key, 'e8' as Key);
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Loading puzzle...'));
+    // Re8# hands the turn to Black, but the board must not flip.
+    expect(page.board?.state.orientation).toBe('white');
+    expect(document.querySelector('.puzzle-board .spinner-border')).toBeTruthy();
+
+    resolveNext({ ...next, total: 2, puzzle: { ...next.puzzle!, id: 'p2' } });
+    await vi.waitFor(() => expect(page.next?.puzzle?.id).toBe('p2'));
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain('Loading puzzle...'));
+  });
+
   it('does not record attempts solved in practice mode', async () => {
     vi.mocked(apiPost).mockResolvedValueOnce({
       due: 0,
