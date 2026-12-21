@@ -70,6 +70,9 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
     }),
   );
 
+  // Daily-plan reads may lazily generate several chess exercises for a date.
+  app.use('/api/daily-plan/*', rateLimit({ windowMs: 60_000, max: 60 }));
+
   app.get('/api/health', c => c.json({ ok: true }));
   app.route('/api/auth', authRoutes({ db, config, fetch }));
   app.route('/api/daily-plan', dailyPlanRoutes({ db, config, fetch }));

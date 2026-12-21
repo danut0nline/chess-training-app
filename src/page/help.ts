@@ -33,7 +33,7 @@ export class Help {
         section('Daily plan', '/endpoint/daily-plan', [
           h(
             'p',
-            'Builds one guided session per calendar day and keeps it stable across reloads so you can resume where you left off. Each item is attempted once.',
+            'Builds one guided session per calendar day and keeps it stable across reloads so you can resume where you left off. Puzzle attempts are recorded once; hanging-piece exercises can be retried until solved.',
           ),
           h('ul', [
             h('li', [
@@ -47,6 +47,10 @@ export class Help {
             h('li', [
               h('strong', 'Complete calculation: '),
               'five random puzzles in Complete calculation mode from the same rating range, avoiding cards already in your review queue.',
+            ]),
+            h('li', [
+              h('strong', 'Hanging pieces: '),
+              'five randomly selected exercises in a randomized order to spot and punish hanging pieces.',
             ]),
           ]),
           h(

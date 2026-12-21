@@ -139,6 +139,7 @@ export const SCHEMA: string[] = [
     puzzle_rating INTEGER,
     rating_min INTEGER,
     rating_max INTEGER,
+    hanging_ready INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, plan_date)
@@ -155,6 +156,21 @@ export const SCHEMA: string[] = [
     UNIQUE (user_id, plan_date, puzzle_id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_daily_plan_items_plan ON daily_plan_items(user_id, plan_date, position)`,
+  `CREATE TABLE IF NOT EXISTS daily_plan_hanging_exercises (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    plan_date TEXT NOT NULL,
+    type TEXT NOT NULL,
+    fen TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    puzzle_rating INTEGER NOT NULL DEFAULT 1500,
+    puzzle_deviation REAL NOT NULL DEFAULT 0,
+    completed_at INTEGER,
+    UNIQUE (user_id, plan_date, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_daily_plan_hanging_user_date
+    ON daily_plan_hanging_exercises(user_id, plan_date)`,
   `CREATE TABLE IF NOT EXISTS daily_plan_attempts (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,

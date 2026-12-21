@@ -6,6 +6,7 @@ import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { apiGet } from '../dailyPlan/api';
 import { formatPercent, themeLabel } from '../woodpecker/util';
+import { HANG_EXERCISE_LABELS } from '../../shared/hanging';
 import {
   DAILY_PLAN_RANDOM_COUNT,
   localPlanDate,
@@ -49,7 +50,7 @@ export class DailyPlanPage {
         h('h1.mt-3', 'Daily plan'),
         h(
           'p.lead',
-          'Work through every review puzzle due today, then five random puzzles in your Lichess rating band and five more in complete calculation mode.',
+          'Work through today’s review puzzles, five random rating puzzles, five complete-calculation puzzles, and five randomized hanging-piece exercises.',
         ),
         this.error ? h('div.alert.alert-danger', this.error) : undefined,
         this.plan
@@ -134,6 +135,11 @@ export class DailyPlanPage {
           `${counts.calculation.completed} / ${counts.calculation.total}`,
           'Five random puzzles in Complete calculation mode: unlimited time before move 1, then 3 seconds per move.',
         ),
+        sectionCard(
+          'Hanging pieces',
+          `${counts.hanging.completed} / ${counts.hanging.total}`,
+          'Five randomized exercises to spot and punish hanging pieces.',
+        ),
       ]),
       this.renderSection(
         'Review due now',
@@ -153,6 +159,11 @@ export class DailyPlanPage {
         `${
           plan.randomError ?? 'Random sections are not available yet.'
         } The planned count is ${DAILY_PLAN_RANDOM_COUNT}.`,
+      ),
+      this.renderSection(
+        'Hanging pieces',
+        plan.items.filter(item => item.kind === 'hanging'),
+        'Five hanging-piece exercises are planned for the daily run.',
       ),
     ]);
   };
@@ -189,19 +200,23 @@ export class DailyPlanPage {
             h('td', String(item.position + 1)),
             h(
               'td',
-              h(
-                'a',
-                {
-                  attrs: {
-                    href: `https://lichess.org/training/${item.puzzleId}`,
-                    target: '_blank',
-                    rel: 'noopener noreferrer',
-                  },
-                },
-                item.puzzleId,
-              ),
+              item.kind === 'hanging'
+                ? item.hangingType
+                  ? HANG_EXERCISE_LABELS[item.hangingType]
+                  : 'Hanging-piece exercise'
+                : h(
+                    'a',
+                    {
+                      attrs: {
+                        href: `https://lichess.org/training/${item.puzzleId}`,
+                        target: '_blank',
+                        rel: 'noopener noreferrer',
+                      },
+                    },
+                    item.puzzleId,
+                  ),
             ),
-            h('td', String(item.rating)),
+            h('td', item.kind === 'hanging' ? '—' : String(item.rating)),
             h(
               'td',
               item.themes.length
@@ -224,7 +239,7 @@ export class DailyPlanPage {
 
 const sectionCard = (title: string, value: string, description: string) =>
   h(
-    'div.col-md-4.mb-2',
+    'div.col-md-3.mb-2',
     h(
       'div.card.h-100.text-center',
       h('div.card-body', [

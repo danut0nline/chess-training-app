@@ -1,4 +1,5 @@
 import { h } from 'snabbdom';
+import { Chess } from 'chess.js';
 import { Chessground } from '@lichess-org/chessground';
 import type { Api } from '@lichess-org/chessground/api';
 import type { Config } from '@lichess-org/chessground/config';
@@ -32,6 +33,8 @@ import { apiGet, apiPost } from '../dailyPlan/api';
 import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
 import { COMPLETE_CALCULATION_MOVE_MS } from '../../shared/woodpecker';
 import type { LichessSubmissionSummary } from '../../shared/lichess';
+import { HANG_EXERCISE_LABELS } from '../../shared/hanging';
+import type { HangAnswer } from '../../shared/hanging';
 import {
   localPlanDate,
   type DailyPlanKind,
@@ -49,7 +52,22 @@ const PROMOTION_PIECES: [string, string][] = [
 ];
 
 const kindLabel = (kind: DailyPlanKind): string =>
-  kind === 'review' ? 'Puzzle review' : kind === 'rating' ? 'Rating puzzle' : 'Complete calculation';
+  kind === 'review'
+    ? 'Puzzle review'
+    : kind === 'rating'
+      ? 'Rating puzzle'
+      : kind === 'calculation'
+        ? 'Complete calculation'
+        : 'Hanging pieces';
+
+const uciOf = (move: { from: string; to: string; promotion?: string }): string =>
+  `${move.from}${move.to}${move.promotion ?? ''}`;
+
+const sameSet = (a: string[], b: string[]): boolean => {
+  const left = [...a].sort();
+  const right = [...b].sort();
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+};
 
 export class DailyPlanRunPage {
   readonly app: App;
@@ -57,6 +75,12 @@ export class DailyPlanRunPage {
   planDate = localPlanDate();
   next?: DailyPlanNext;
   session?: PuzzleSession;
+  hangingChess?: Chess;
+  hangingStep: 'first' | 'reply' = 'first';
+  hangingFirstMove?: string;
+  hangingAfterFirstFen?: string;
+  hangingMarks: Key[] = [];
+  hangingLastMove?: [Key, Key];
   board?: Api;
   boardEl?: HTMLElement;
   boardWrapEl?: HTMLElement;
@@ -240,6 +264,8 @@ export class DailyPlanRunPage {
 
   isCompleteCalculation = (): boolean => this.next?.puzzle?.mode === 'completeCalculation';
 
+  isHanging = (): boolean => this.next?.puzzle?.kind === 'hanging';
+
   timerDisplayText = (): string => {
     if (this.isCompleteCalculation()) {
       if (this.pausedMoveRemainingMs !== undefined)
@@ -258,6 +284,14 @@ export class DailyPlanRunPage {
   };
 
   promptText = (): string => {
+    const hanging = this.next?.puzzle?.hanging;
+    if (hanging) {
+      if (hanging.prompt.kind === 'oneMoveBlunder')
+        return `Play ${hanging.prompt.san}, then find the opponent's best reply.`;
+      if (hanging.prompt.kind === 'variationBlunder')
+        return `The line was ${hanging.prompt.lineSan.join(' ')}. Click the start and end squares of the winning move for ${hanging.prompt.winningColor}.`;
+      return `Click every ${hanging.prompt.color} piece (not a pawn) that is undefended.`;
+    }
     if (this.isCompleteCalculation() && this.phase === 'playing') {
       if (this.session && this.session.userMovesPlayed > 0)
         return 'Complete calculation: 3 seconds per move.';
@@ -364,8 +398,23 @@ export class DailyPlanRunPage {
   beginPuzzle = () => {
     const puzzle = this.next?.puzzle;
     if (!puzzle) return;
-    this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
-    this.boardOrientation = this.session.orientation();
+    this.board?.setShapes([]);
+    if (puzzle.hanging) {
+      this.session = undefined;
+      this.hangingChess = new Chess(puzzle.hanging.fen);
+      this.hangingStep = 'first';
+      this.hangingFirstMove = undefined;
+      this.hangingAfterFirstFen = undefined;
+      this.hangingMarks = [];
+      this.hangingLastMove = undefined;
+      this.boardOrientation = puzzle.hanging.orientation;
+    } else {
+      this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
+      this.hangingChess = undefined;
+      this.hangingMarks = [];
+      this.hangingLastMove = undefined;
+      this.boardOrientation = this.session.orientation();
+    }
     this.startedAt = Date.now();
     this.paused = false;
     this.pausedAt = 0;
@@ -382,7 +431,7 @@ export class DailyPlanRunPage {
     this.pendingAttempt = undefined;
     this.startTimer();
     this.syncBoard();
-    if (this.session.lastMove) playBoardSound(this.session.lastMove.capture ? 'capture' : 'move');
+    if (this.session?.lastMove) playBoardSound(this.session.lastMove.capture ? 'capture' : 'move');
   };
 
   startTimer = () => {
@@ -400,6 +449,45 @@ export class DailyPlanRunPage {
   };
 
   boardConfig = (): Config => {
+    if (this.isHanging() && this.hangingChess) {
+      const chess = this.hangingChess;
+      const exercise = this.next!.puzzle!.hanging!;
+      const turn = chess.turn() === 'w' ? 'white' : 'black';
+      if (exercise.type === 'oneMoveBlunder') {
+        const dests: Dests = new Map();
+        for (const move of chess.moves({ verbose: true })) {
+          const list = dests.get(move.from) ?? [];
+          list.push(move.to);
+          dests.set(move.from, list);
+        }
+        return {
+          fen: chess.fen(),
+          orientation: exercise.orientation,
+          turnColor: turn,
+          movable: {
+            color: turn,
+            free: false,
+            dests,
+            events: { after: (orig, dest) => this.onHangingMove(orig, dest) },
+          },
+          lastMove: this.hangingLastMove,
+          animation: { enabled: true, duration: 200 },
+          highlight: { lastMove: true, check: true },
+          draggable: { enabled: true, showGhost: true },
+        };
+      }
+      return {
+        fen: chess.fen(),
+        orientation: exercise.orientation,
+        turnColor: turn,
+        movable: { free: false, color: undefined, dests: new Map() },
+        selectable: { enabled: true },
+        draggable: { enabled: false },
+        events: { select: key => this.onHangingSelect(key) },
+        animation: { enabled: true, duration: 200 },
+        highlight: { lastMove: true, check: true },
+      };
+    }
     const session = this.session!;
     return {
       fen: session.fen(),
@@ -419,12 +507,16 @@ export class DailyPlanRunPage {
   };
 
   syncBoard = () => {
-    if (!this.session) return;
+    if (!this.session && !this.hangingChess) return;
     if (this.board) this.board.set(this.boardConfig());
     else if (this.boardEl) this.board = Chessground(this.boardEl, this.boardConfig());
   };
 
   onMove = (orig: Key, dest: Key) => {
+    if (this.isHanging()) {
+      this.onHangingMove(orig, dest);
+      return;
+    }
     const session = this.session;
     if (!session || this.pendingPromotion || this.paused) return;
     if (this.phase === 'choice' || this.phase === 'solution' || this.practiceSolved) return;
@@ -437,6 +529,140 @@ export class DailyPlanRunPage {
       return;
     }
     this.applyMove(orig, dest);
+  };
+
+  onHangingMove = (orig: Key, dest: Key) => {
+    const exercise = this.next?.puzzle?.hanging;
+    const chess = this.hangingChess;
+    if (!exercise || exercise.type !== 'oneMoveBlunder' || !chess || this.attemptSent || this.paused) return;
+    if (this.hangingStep === 'first') {
+      let expected;
+      try {
+        expected = new Chess(exercise.fen).move(
+          exercise.prompt.kind === 'oneMoveBlunder' ? exercise.prompt.san : '',
+        );
+      } catch {
+        expected = undefined;
+      }
+      if (!expected || expected.from !== orig || expected.to !== dest) {
+        this.feedback = {
+          kind: 'danger',
+          text: `Play the move ${exercise.prompt.kind === 'oneMoveBlunder' ? exercise.prompt.san : ''}.`,
+        };
+        playBoardSound('wrong');
+        this.hangingChess = new Chess(exercise.fen);
+        this.syncBoard();
+        this.redraw();
+        return;
+      }
+      const played = chess.move({
+        from: orig,
+        to: dest,
+        ...(expected.promotion ? { promotion: expected.promotion } : {}),
+      });
+      if (!played) return;
+      this.hangingFirstMove = uciOf(played);
+      this.hangingAfterFirstFen = chess.fen();
+      this.hangingLastMove = [played.from as Key, played.to as Key];
+      this.hangingStep = 'reply';
+      this.feedback = { kind: 'info', text: "Now play the opponent's best reply." };
+      playBoardSound(played.captured ? 'capture' : 'move');
+      this.syncBoard();
+      this.redraw();
+      return;
+    }
+    let reply;
+    try {
+      reply = chess.move({ from: orig, to: dest, promotion: 'q' });
+    } catch {
+      reply = undefined;
+    }
+    if (!reply || !this.hangingFirstMove) {
+      this.syncBoard();
+      return;
+    }
+    playBoardSound(reply.captured ? 'capture' : 'move');
+    this.hangingLastMove = [reply.from as Key, reply.to as Key];
+    void this.submitHangingAnswer({ kind: 'moves', moves: [this.hangingFirstMove, uciOf(reply)] });
+  };
+
+  looseHangingSquares = (): string[] => {
+    const exercise = this.next?.puzzle?.hanging;
+    if (!exercise || exercise.prompt.kind !== 'loosePieces') return [];
+    const game = new Chess(exercise.fen);
+    const side = exercise.prompt.color === 'white' ? 'w' : 'b';
+    const loose: string[] = [];
+    for (const rank of game.board()) {
+      for (const entry of rank) {
+        if (!entry || entry.color !== side || entry.type === 'p' || entry.type === 'k') continue;
+        if (game.attackers(entry.square, side).length === 0) loose.push(entry.square);
+      }
+    }
+    return loose;
+  };
+
+  onHangingSelect = (key: Key) => {
+    const exercise = this.next?.puzzle?.hanging;
+    if (!exercise || exercise.type === 'oneMoveBlunder' || this.attemptSent || this.paused) return;
+    const index = this.hangingMarks.indexOf(key);
+    if (index >= 0) this.hangingMarks.splice(index, 1);
+    else {
+      if (exercise.type === 'variationBlunder' && this.hangingMarks.length >= 2) this.hangingMarks.shift();
+      this.hangingMarks.push(key);
+    }
+    this.board?.setShapes(this.hangingMarks.map(orig => ({ orig, brush: 'blue' })));
+    if (exercise.type === 'variationBlunder' && this.hangingMarks.length === 2) {
+      void this.submitHangingAnswer({ kind: 'squares', squares: [...this.hangingMarks] });
+      return;
+    }
+    if (exercise.type === 'loosePieces') {
+      const answer = this.looseHangingSquares();
+      if (answer.length && sameSet(this.hangingMarks, answer)) {
+        void this.submitHangingAnswer({ kind: 'squares', squares: [...this.hangingMarks] });
+        return;
+      }
+    }
+    this.redraw();
+  };
+
+  submitHangingAnswer = async (answer: HangAnswer) => {
+    const exercise = this.next?.puzzle?.hanging;
+    if (!exercise || this.attemptSent) return;
+    this.attemptSent = true;
+    this.feedback = undefined;
+    this.redraw();
+    try {
+      const result = await apiPost<{ correct: boolean; plan?: DailyPlanSummary }>('/hanging-attempts', {
+        date: this.planDate,
+        exerciseId: exercise.id,
+        answer,
+      });
+      if (result.correct) {
+        if (this.next && result.plan) this.next.plan = result.plan;
+        this.feedback = { kind: 'success', text: 'Correct!' };
+        playBoardSound('success');
+        this.redraw();
+        await this.nextPuzzle();
+        return;
+      }
+      this.attemptSent = false;
+      this.feedback = { kind: 'danger', text: 'Not quite - adjust your answer and try again.' };
+      if (exercise.type === 'oneMoveBlunder') {
+        this.hangingChess = new Chess(this.hangingAfterFirstFen ?? exercise.fen);
+        this.hangingStep = 'reply';
+        this.hangingLastMove = undefined;
+      }
+      this.syncBoard();
+      this.redraw();
+    } catch (err) {
+      this.attemptSent = false;
+      this.feedback = { kind: 'danger', text: err instanceof Error ? err.message : String(err) };
+      if (exercise.type === 'oneMoveBlunder') {
+        this.hangingChess = new Chess(this.hangingAfterFirstFen ?? exercise.fen);
+        this.hangingLastMove = undefined;
+      }
+      this.redraw();
+    }
   };
 
   applyMove = (from: string, to: string, promotion?: string) => {
@@ -698,7 +924,8 @@ export class DailyPlanRunPage {
               hook: {
                 insert: vnode => {
                   this.boardEl = vnode.elm as HTMLElement;
-                  if (this.session) this.board = Chessground(this.boardEl, this.boardConfig());
+                  if (this.session || this.hangingChess)
+                    this.board = Chessground(this.boardEl, this.boardConfig());
                 },
                 destroy: () => {
                   this.stopTimer();
@@ -763,9 +990,14 @@ export class DailyPlanRunPage {
             h('div.d-flex.justify-content-between.align-items-center.mb-2', [
               h('h3.card-title.mb-0', [
                 puzzle ? `Puzzle ${puzzle.index} / ${puzzle.total}` : 'Loading...',
-                puzzle ? h('span.badge.text-bg-info.align-middle.ms-2', kindLabel(puzzle.kind)) : undefined,
+                puzzle
+                  ? h(
+                      'span.badge.text-bg-info.align-middle.ms-2',
+                      puzzle.hanging ? HANG_EXERCISE_LABELS[puzzle.hanging.type] : kindLabel(puzzle.kind),
+                    )
+                  : undefined,
               ]),
-              puzzle
+              puzzle && !puzzle.hanging
                 ? h(
                     'button.btn.btn-sm.btn-outline-secondary',
                     {
@@ -948,19 +1180,21 @@ export class DailyPlanRunPage {
   renderActions = () => {
     if (this.paused || this.loading) return undefined;
     const puzzle = this.next?.puzzle;
-    const analyze = puzzle
-      ? h(
-          'a.btn.btn-outline-secondary',
-          {
-            attrs: {
-              href: `https://lichess.org/training/${puzzle.id}`,
-              target: '_blank',
-              rel: 'noopener noreferrer',
+    const analyze =
+      puzzle && !puzzle.hanging
+        ? h(
+            'a.btn.btn-outline-secondary',
+            {
+              attrs: {
+                href: `https://lichess.org/training/${puzzle.id}`,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+              },
             },
-          },
-          'Analyze on Lichess',
-        )
-      : undefined;
+            'Analyze on Lichess',
+          )
+        : undefined;
+    if (puzzle?.hanging) return undefined;
     if (this.phase === 'choice') {
       return h('div.d-flex.flex-wrap.gap-2', [
         h('button.btn.btn-warning', { on: { click: this.retry } }, 'Retry'),

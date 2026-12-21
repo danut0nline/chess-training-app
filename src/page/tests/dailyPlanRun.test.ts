@@ -5,6 +5,7 @@ import type { Key } from '@lichess-org/chessground/types';
 import type { App } from '../../app';
 import type { Me } from '../../auth';
 import type { DailyPlanCounts, DailyPlanNext, DailyPlanSummary } from '../../../shared/dailyPlan';
+import type { HangAnswer } from '../../../shared/hanging';
 import { apiGet, apiPost } from '../../dailyPlan/api';
 import { DailyPlanRunPage } from '../dailyPlanRun';
 
@@ -20,6 +21,7 @@ const counts: DailyPlanCounts = {
   review: { total: 1, completed: 0, solved: 0, failed: 0 },
   rating: { total: 5, completed: 0, solved: 0, failed: 0 },
   calculation: { total: 5, completed: 0, solved: 0, failed: 0 },
+  hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
 };
 
 const summary: DailyPlanSummary = {
@@ -69,6 +71,33 @@ const nextCalculation: DailyPlanNext = {
   },
 };
 
+const nextHanging: DailyPlanNext = {
+  done: false,
+  plan: {
+    ...summary,
+    counts: {
+      ...counts,
+      total: 1,
+      hanging: { total: 1, completed: 0, solved: 0, failed: 0 },
+    },
+  },
+  puzzle: {
+    ...basePuzzle,
+    id: 'hang1',
+    kind: 'hanging',
+    mode: 'normal',
+    total: 1,
+    hanging: {
+      id: 'hang1',
+      position: 1,
+      type: 'loosePieces',
+      fen: '7k/8/8/8/3N4/8/8/K7 w - - 0 1',
+      orientation: 'white',
+      prompt: { kind: 'loosePieces', color: 'white' },
+    },
+  },
+};
+
 const done: DailyPlanNext = {
   done: true,
   plan: {
@@ -81,6 +110,7 @@ const done: DailyPlanNext = {
       review: { total: 1, completed: 1, solved: 1, failed: 0 },
       rating: { total: 5, completed: 5, solved: 5, failed: 0 },
       calculation: { total: 5, completed: 5, solved: 5, failed: 0 },
+      hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
     },
   },
 };
@@ -138,6 +168,7 @@ describe('DailyPlanRunPage', () => {
         review: { total: 1, completed: 1, solved: 1, failed: 0 },
         rating: { total: 5, completed: 5, solved: 5, failed: 0 },
         calculation: { total: 5, completed: 5, solved: 5, failed: 0 },
+        hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
       },
     };
     vi.mocked(apiPost).mockResolvedValueOnce(after);
@@ -245,5 +276,32 @@ describe('DailyPlanRunPage', () => {
       'Complete calculation: unlimited time before your first move.',
     );
     expect(document.body.textContent).toContain('∞');
+  });
+
+  it('submits a hanging-piece answer and advances when it is correct', async () => {
+    const finishedSummary = {
+      ...summary,
+      counts: {
+        ...counts,
+        total: 1,
+        completed: 1,
+        solved: 1,
+        hanging: { total: 1, completed: 1, solved: 1, failed: 0 },
+      },
+    };
+    vi.mocked(apiPost).mockResolvedValueOnce({ correct: true, plan: finishedSummary });
+    const page = await render(nextHanging, {
+      done: true,
+      plan: finishedSummary,
+    });
+    const answer: HangAnswer = { kind: 'squares', squares: ['d4'] };
+
+    await page.submitHangingAnswer(answer);
+
+    expect(apiPost).toHaveBeenCalledWith(
+      '/hanging-attempts',
+      expect.objectContaining({ exerciseId: 'hang1', answer }),
+    );
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Daily plan complete'));
   });
 });

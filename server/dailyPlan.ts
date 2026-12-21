@@ -9,6 +9,7 @@ import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { prepareReviewAttempt, queueFailedPuzzleStatement, type SqlStatement } from './review.ts';
 import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
 import { ratingEventStatement } from './rating.ts';
+import { generateExercise } from './hangingExercises.ts';
 import {
   DAILY_PLAN_BAND,
   DAILY_PLAN_RANDOM_COUNT,
@@ -22,10 +23,17 @@ import {
   type DailyPlanResult,
   type DailyPlanSummary,
 } from '../shared/dailyPlan.ts';
+import {
+  HANG_PATTERN,
+  type HangAnswer,
+  type HangExercise,
+  type HangExerciseType,
+} from '../shared/hanging.ts';
 
 const MAX_ATTEMPT_MS = 60 * 60 * 1000;
 const MAX_RATING = 4000;
 const RANDOM_TOTAL = DAILY_PLAN_RANDOM_COUNT * 2;
+const HANGING_TOTAL = 5;
 
 interface PlanError {
   needsReconnect: boolean;
@@ -49,6 +57,135 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
       args: [userId, planDate],
     });
     return res.rows[0];
+  };
+
+  const shuffle = <T>(items: T[]): T[] => {
+    const result = items.slice();
+    for (let i = result.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [result[i], result[j]] = [result[j], result[i]];
+    }
+    return result;
+  };
+
+  const randomizeHangingPositions = async (userId: string, planDate: string) => {
+    const res = await db.execute({
+      sql: `SELECT position, kind, puzzle_id FROM daily_plan_items
+            WHERE user_id = ? AND plan_date = ? ORDER BY position`,
+      args: [userId, planDate],
+    });
+    const reviews = res.rows.filter(row => row.kind === 'review');
+    const regular = res.rows.filter(row => row.kind !== 'review' && row.kind !== 'hanging');
+    const hanging = shuffle(res.rows.filter(row => row.kind === 'hanging'));
+    if (!hanging.length) return;
+
+    const total = regular.length + hanging.length;
+    const hangingPositions = new Set(
+      shuffle(Array.from({ length: total }, (_, index) => index)).slice(0, hanging.length),
+    );
+    const mixed: typeof res.rows = [];
+    let regularIndex = 0;
+    let hangingIndex = 0;
+    for (let position = 0; position < total; position++) {
+      mixed.push(hangingPositions.has(position) ? hanging[hangingIndex++] : regular[regularIndex++]);
+    }
+
+    const orderedIds = [...reviews, ...mixed].map(row => String(row.puzzle_id));
+    await db.batch(
+      [
+        {
+          sql: `UPDATE daily_plan_items SET position = -position - 1
+                WHERE user_id = ? AND plan_date = ?`,
+          args: [userId, planDate],
+        },
+        ...orderedIds.map((id, position) => ({
+          sql: `UPDATE daily_plan_items SET position = ?
+                WHERE user_id = ? AND plan_date = ? AND puzzle_id = ?`,
+          args: [position, userId, planDate, id],
+        })),
+      ],
+      'write',
+    );
+  };
+
+  const ensureHangingExercises = async (userId: string, planDate: string): Promise<string | undefined> => {
+    const claimed = await db.execute({
+      sql: `UPDATE daily_plans SET hanging_ready = -1
+            WHERE user_id = ? AND plan_date = ? AND hanging_ready = 0`,
+      args: [userId, planDate],
+    });
+    if (!claimed.rowsAffected) return undefined;
+
+    try {
+      const typeOrder = shuffle(HANG_PATTERN.slice(0, HANGING_TOTAL));
+      const generated: {
+        id: string;
+        type: HangExerciseType;
+        exercise: NonNullable<Awaited<ReturnType<typeof generateExercise>>>;
+      }[] = [];
+      const usedFens = new Set<string>();
+      for (const type of typeOrder) {
+        let exercise: (typeof generated)[number]['exercise'] | undefined;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const candidate = await generateExercise(db, type);
+          if (!candidate) break;
+          if (!usedFens.has(candidate.fen)) {
+            exercise = candidate;
+            break;
+          }
+        }
+        if (!exercise) throw new Error('Not enough suitable puzzles to build the hanging-piece section.');
+        usedFens.add(exercise.fen);
+        generated.push({ id: randomUUID(), type, exercise });
+      }
+
+      const count = await db.execute({
+        sql: `SELECT COUNT(*) AS n FROM daily_plan_items WHERE user_id = ? AND plan_date = ?`,
+        args: [userId, planDate],
+      });
+      const startPosition = Number(count.rows[0]?.n ?? 0);
+      const statements: SqlStatement[] = [];
+      for (const [index, item] of generated.entries()) {
+        statements.push(
+          {
+            sql: `INSERT INTO daily_plan_hanging_exercises
+                  (id, user_id, plan_date, type, fen, payload, answer, puzzle_rating, puzzle_deviation)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            args: [
+              item.id,
+              userId,
+              planDate,
+              item.type,
+              item.exercise.fen,
+              JSON.stringify(item.exercise.payload),
+              JSON.stringify(item.exercise.answer),
+              item.exercise.puzzleRating ?? 1500,
+              item.exercise.puzzleDeviation ?? 0,
+            ],
+          },
+          {
+            sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
+                  VALUES (?, ?, ?, 'hanging', ?)`,
+            args: [userId, planDate, startPosition + index, item.id],
+          },
+        );
+      }
+      statements.push({
+        sql: `UPDATE daily_plans SET hanging_ready = 1, updated_at = ?
+              WHERE user_id = ? AND plan_date = ? AND hanging_ready = -1`,
+        args: [Date.now(), userId, planDate],
+      });
+      await db.batch(statements, 'write');
+      await randomizeHangingPositions(userId, planDate);
+      return undefined;
+    } catch (err) {
+      await db.execute({
+        sql: `UPDATE daily_plans SET hanging_ready = 0 WHERE user_id = ? AND plan_date = ? AND hanging_ready = -1`,
+        args: [userId, planDate],
+      });
+      console.warn('Failed to build daily hanging-piece exercises', err);
+      return err instanceof Error ? err.message : 'Failed to build hanging-piece exercises';
+    }
   };
 
   const pickBand = async (userId: string, rating: number): Promise<PickedBand> => {
@@ -104,31 +241,47 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
 
     const plan = await getPlan(userId, planDate);
     if (!plan) return { needsReconnect: false, randomError: 'Failed to create the daily plan' };
-    if (plan.puzzle_rating != null) return { needsReconnect: false };
+    if (plan.puzzle_rating != null) {
+      const hangingError = await ensureHangingExercises(userId, planDate);
+      return { needsReconnect: false, ...(hangingError ? { randomError: hangingError } : {}) };
+    }
 
     let rating: number | undefined;
     try {
       rating = await fetchPuzzleRating(db, config, userId, fetchImpl);
     } catch (err) {
       console.error('Failed to fetch the Lichess rating for the daily plan', err);
+      const hangingError = await ensureHangingExercises(userId, planDate);
       return {
         needsReconnect: true,
-        randomError: 'Failed to load your Lichess puzzle rating',
+        randomError: hangingError
+          ? `Failed to load your Lichess puzzle rating. ${hangingError}`
+          : 'Failed to load your Lichess puzzle rating',
       };
     }
-    if (rating === undefined)
+    if (rating === undefined) {
+      const hangingError = await ensureHangingExercises(userId, planDate);
       return {
         needsReconnect: true,
-        randomError:
-          'Your Lichess account has no puzzle rating yet. Solve a rated puzzle to unlock the random sections.',
+        randomError: hangingError
+          ? `Your Lichess account has no puzzle rating yet. ${hangingError}`
+          : 'Your Lichess account has no puzzle rating yet. Solve a rated puzzle to unlock the random sections.',
       };
+    }
 
     const picked = await pickBand(userId, rating);
-    if (picked.ids.length < RANDOM_TOTAL)
+    if (picked.ids.length < RANDOM_TOTAL) {
+      const hangingError = await ensureHangingExercises(userId, planDate);
       return {
         needsReconnect: false,
-        randomError: `Not enough puzzles in the library to build the random sections (found ${picked.ids.length}, need ${RANDOM_TOTAL}).`,
+        randomError: [
+          `Not enough puzzles in the library to build the random sections (found ${picked.ids.length}, need ${RANDOM_TOTAL}).`,
+          hangingError,
+        ]
+          .filter(Boolean)
+          .join(' '),
       };
+    }
 
     const countRes = await db.execute({
       sql: 'SELECT COUNT(*) AS n FROM daily_plan_items WHERE user_id = ? AND plan_date = ?',
@@ -153,7 +306,9 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
       args: [rating, picked.ratingMin, picked.ratingMax, Date.now(), userId, planDate],
     });
     await db.batch(statements, 'write');
-    return { needsReconnect: false };
+    const hangingError = await ensureHangingExercises(userId, planDate);
+    await randomizeHangingPositions(userId, planDate);
+    return { needsReconnect: false, ...(hangingError ? { randomError: hangingError } : {}) };
   };
 
   const loadPlan = async (
@@ -188,8 +343,11 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     });
 
     const res = await db.execute({
-      sql: `SELECT i.position, i.kind, i.puzzle_id, i.completed_at, i.result, p.rating
+      sql: `SELECT i.position, i.kind, i.puzzle_id, i.completed_at, i.result,
+                   COALESCE(p.rating, h.puzzle_rating) AS item_rating, h.type AS hanging_type
             FROM daily_plan_items i LEFT JOIN puzzles p ON p.id = i.puzzle_id
+            LEFT JOIN daily_plan_hanging_exercises h
+              ON h.id = i.puzzle_id AND h.user_id = i.user_id AND h.plan_date = i.plan_date
             WHERE i.user_id = ? AND i.plan_date = ?
             ORDER BY i.position`,
       args: [userId, planDate],
@@ -202,7 +360,8 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
         position: Number(row.position),
         kind: parseKind(row.kind),
         puzzleId,
-        rating: row.rating == null ? 0 : Number(row.rating),
+        ...(row.hanging_type == null ? {} : { hangingType: parseHangType(row.hanging_type) }),
+        rating: row.item_rating == null ? 0 : Number(row.item_rating),
         themes: themes.get(puzzleId) ?? [],
         completed: row.completed_at != null,
         ...(row.result == null ? {} : { result: parseResult(row.result) }),
@@ -253,11 +412,45 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     if (!row) return c.json({ done: true, plan: summaryOf(plan) } satisfies DailyPlanNext);
 
     const puzzleId = String(row.puzzle_id);
+    const kind = parseKind(row.kind);
+    const position = Number(row.position);
+    if (kind === 'hanging') {
+      const exerciseRes = await db.execute({
+        sql: `SELECT * FROM daily_plan_hanging_exercises
+              WHERE id = ? AND user_id = ? AND plan_date = ?`,
+        args: [puzzleId, userId, date],
+      });
+      const exerciseRow = exerciseRes.rows[0];
+      if (!exerciseRow) return c.json({ error: 'Hanging exercise missing from daily plan' }, 500);
+      const hanging: HangExercise = {
+        id: puzzleId,
+        position: position + 1,
+        type: parseHangType(exerciseRow.type),
+        fen: String(exerciseRow.fen),
+        orientation: String(exerciseRow.fen).split(' ')[1] === 'b' ? 'black' : 'white',
+        prompt: JSON.parse(String(exerciseRow.payload)),
+      };
+      return c.json({
+        done: false,
+        plan: summaryOf(plan),
+        puzzle: {
+          id: puzzleId,
+          fen: hanging.fen,
+          moves: '',
+          rating: Number(exerciseRow.puzzle_rating),
+          themes: [],
+          kind,
+          mode: 'normal',
+          position,
+          index: position + 1,
+          total: plan.counts.total,
+          hanging,
+        },
+      } satisfies DailyPlanNext);
+    }
     const [puzzle] = await puzzlesByIds(db, [puzzleId]);
     if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
     const themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
-    const kind = parseKind(row.kind);
-    const position = Number(row.position);
     return c.json({
       done: false,
       plan: summaryOf(plan),
@@ -402,6 +595,63 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     return c.json(summaryOf(plan));
   });
 
+  app.post('/hanging-attempts', async c => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const parsed = validateHangingAttempt(body);
+    if ('error' in parsed) return c.json({ error: parsed.error }, 422);
+    const userId = c.get('user').id;
+    const itemRes = await db.execute({
+      sql: `SELECT completed_at FROM daily_plan_items
+            WHERE user_id = ? AND plan_date = ? AND puzzle_id = ? AND kind = 'hanging'`,
+      args: [userId, parsed.date, parsed.exerciseId],
+    });
+    const item = itemRes.rows[0];
+    if (!item) return c.json({ error: 'Daily hanging exercise not found' }, 404);
+    if (item.completed_at != null) return c.json({ error: 'Daily hanging exercise already completed' }, 409);
+    const exerciseRes = await db.execute({
+      sql: `SELECT * FROM daily_plan_hanging_exercises
+            WHERE id = ? AND user_id = ? AND plan_date = ?`,
+      args: [parsed.exerciseId, userId, parsed.date],
+    });
+    const exercise = exerciseRes.rows[0];
+    if (!exercise) return c.json({ error: 'Daily hanging exercise not found' }, 404);
+    const expected = JSON.parse(String(exercise.answer)) as HangAnswer;
+    if (!hangAnswersMatch(expected, parsed.answer)) return c.json({ correct: false });
+
+    const now = Date.now();
+    const updated = await db.batch(
+      [
+        {
+          sql: `UPDATE daily_plan_items SET completed_at = ?, result = 'solved'
+                WHERE user_id = ? AND plan_date = ? AND puzzle_id = ? AND kind = 'hanging' AND completed_at IS NULL`,
+          args: [now, userId, parsed.date, parsed.exerciseId],
+        },
+        {
+          sql: `UPDATE daily_plan_hanging_exercises SET completed_at = ?
+                WHERE id = ? AND user_id = ? AND plan_date = ?`,
+          args: [now, parsed.exerciseId, userId, parsed.date],
+        },
+        ratingEventStatement(
+          parsed.exerciseId,
+          userId,
+          'dailyPlan',
+          Number(exercise.puzzle_rating),
+          Number(exercise.puzzle_deviation),
+          true,
+          now,
+        ),
+      ],
+      'write',
+    );
+    if (!updated[0]?.rowsAffected) return c.json({ error: 'Daily hanging exercise already completed' }, 409);
+    return c.json({ correct: true, plan: summaryOf(await loadPlan(userId, parsed.date)) });
+  });
+
   app.get('/submissions', async c => c.json(await submissionSummary(db, c.get('user').id)));
 
   app.post('/submissions/retry', async c =>
@@ -412,7 +662,16 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
 }
 
 const parseKind = (value: unknown): DailyPlanKind =>
-  value === 'review' ? 'review' : value === 'calculation' ? 'calculation' : 'rating';
+  value === 'review'
+    ? 'review'
+    : value === 'calculation'
+      ? 'calculation'
+      : value === 'hanging'
+        ? 'hanging'
+        : 'rating';
+
+const parseHangType = (value: unknown): HangExerciseType =>
+  value === 'variationBlunder' || value === 'loosePieces' ? value : 'oneMoveBlunder';
 
 const parseResult = (value: unknown): DailyPlanResult => (value === 'solved' ? 'solved' : 'failed');
 
@@ -434,6 +693,7 @@ const countItems = (items: DailyPlanItem[]): DailyPlanCounts => ({
   review: sectionCount(items, 'review'),
   rating: sectionCount(items, 'rating'),
   calculation: sectionCount(items, 'calculation'),
+  hanging: sectionCount(items, 'hanging'),
 });
 
 const summaryOf = (plan: DailyPlan): DailyPlanSummary => ({
@@ -474,6 +734,65 @@ const validateAttempt = (body: unknown): DailyPlanAttemptInput | { error: string
     ...(failedAtMove === undefined ? {} : { failedAtMove }),
     moves,
   };
+};
+
+interface DailyHangingAttemptInput {
+  date: string;
+  exerciseId: string;
+  answer: HangAnswer;
+}
+
+const validateHangingAttempt = (body: unknown): DailyHangingAttemptInput | { error: string } => {
+  if (typeof body !== 'object' || body === null) return { error: 'Expected an object' };
+  const b = body as Record<string, unknown>;
+  if (typeof b.date !== 'string' || !isValidPlanDate(b.date)) return { error: 'date must be YYYY-MM-DD' };
+  if (typeof b.exerciseId !== 'string' || !b.exerciseId) return { error: 'exerciseId is required' };
+  if (typeof b.answer !== 'object' || b.answer === null) return { error: 'answer is required' };
+  const answer = b.answer as Record<string, unknown>;
+  if (answer.kind === 'moves') {
+    if (
+      !Array.isArray(answer.moves) ||
+      answer.moves.length !== 2 ||
+      !answer.moves.every(move => typeof move === 'string' && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move))
+    )
+      return { error: 'moves must be exactly 2 UCI moves' };
+    return {
+      date: b.date,
+      exerciseId: b.exerciseId,
+      answer: { kind: 'moves', moves: answer.moves as string[] },
+    };
+  }
+  if (answer.kind === 'squares') {
+    if (
+      !Array.isArray(answer.squares) ||
+      answer.squares.length < 1 ||
+      answer.squares.length > 8 ||
+      !answer.squares.every(square => typeof square === 'string' && /^[a-h][1-8]$/.test(square))
+    )
+      return { error: 'squares must be 1-8 square strings' };
+    if (new Set(answer.squares).size !== answer.squares.length) return { error: 'squares must be unique' };
+    return {
+      date: b.date,
+      exerciseId: b.exerciseId,
+      answer: { kind: 'squares', squares: answer.squares as string[] },
+    };
+  }
+  return { error: 'answer must be moves or squares' };
+};
+
+const hangAnswersMatch = (expected: HangAnswer, actual: HangAnswer): boolean => {
+  if (expected.kind !== actual.kind) return false;
+  if (expected.kind === 'moves' && actual.kind === 'moves')
+    return (
+      expected.moves.length === actual.moves.length &&
+      expected.moves.every((move, i) => move === actual.moves[i])
+    );
+  if (expected.kind === 'squares' && actual.kind === 'squares') {
+    const left = [...expected.squares].sort();
+    const right = [...actual.squares].sort();
+    return left.length === right.length && left.every((square, i) => square === right[i]);
+  }
+  return false;
 };
 
 const toInt = (value: unknown, min: number): number | undefined => {

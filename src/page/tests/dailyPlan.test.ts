@@ -26,6 +26,7 @@ const plan: DailyPlan = {
     review: { total: 2, completed: 1, solved: 1, failed: 0 },
     rating: { total: 5, completed: 0, solved: 0, failed: 0 },
     calculation: { total: 5, completed: 0, solved: 0, failed: 0 },
+    hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
   },
   items: [
     {
@@ -125,6 +126,7 @@ describe('DailyPlanPage', () => {
         review: { total: 2, completed: 0, solved: 0, failed: 0 },
         rating: { total: 0, completed: 0, solved: 0, failed: 0 },
         calculation: { total: 0, completed: 0, solved: 0, failed: 0 },
+        hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
       },
       items: plan.items.slice(0, 2),
     });
@@ -150,6 +152,7 @@ describe('DailyPlanPage', () => {
         review: { total: 2, completed: 2, solved: 2, failed: 0 },
         rating: { total: 5, completed: 5, solved: 5, failed: 0 },
         calculation: { total: 5, completed: 5, solved: 5, failed: 0 },
+        hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
       },
       items: plan.items.map(item => ({
         ...item,
