@@ -48,5 +48,5 @@ export const endpoints: Endpoint[] = [
 ];
 
 export const homeEndpoints = endpoints.filter(
-  endpoint => endpoint.path !== '/endpoint/rating' && endpoint.path !== '/endpoint/help',
+  endpoint => !['/endpoint/rating', '/endpoint/stats', '/endpoint/help'].includes(endpoint.path),
 );

@@ -63,6 +63,7 @@ const endpointNav = () =>
             '/endpoint/review',
             '/endpoint/hanging',
             '/endpoint/rating',
+            '/endpoint/stats',
             '/endpoint/help',
           ].includes(e.path),
       )
@@ -92,6 +93,7 @@ const userNav = (me: Me) =>
       },
       [
         h('li', h('h6.dropdown-header', me.username)),
+        h('li', h('h6.dropdown-header', 'Ratings & stats')),
         h(
           'li',
           h(
@@ -107,6 +109,7 @@ const userNav = (me: Me) =>
             `Local rating: ${me.localRating === undefined ? '—' : me.localRating}`,
           ),
         ),
+        navItem('/endpoint/stats', 'Lichess stats'),
         h('li', h('hr.dropdown-divider')),
         h(
           'li',

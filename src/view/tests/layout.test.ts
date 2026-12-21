@@ -3,7 +3,7 @@ import { attributesModule, classModule, eventListenersModule, h, init, type VNod
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { App } from '../../app';
 import type { Me } from '../../auth';
-import { endpoints } from '../../endpoints';
+import { endpoints, homeEndpoints } from '../../endpoints';
 import { breadcrumbs } from '../breadcrumbs';
 import layout from '../layout';
 import { url } from '../util';
@@ -55,8 +55,16 @@ describe('layout navigation', () => {
         a => a.getAttribute('href') === url('/endpoint/help'),
       ),
     ).toBe(false);
+    expect(
+      [...header.querySelectorAll('.endpoint-nav a')].some(
+        a => a.getAttribute('href') === url('/endpoint/stats'),
+      ),
+    ).toBe(false);
     expect([...document.querySelectorAll('footer a')].some(a => a.textContent === 'Help')).toBe(true);
     expect(endpoints.some(endpoint => endpoint.path === '/endpoint/help')).toBe(true);
+    expect(
+      homeEndpoints.some(endpoint => ['/endpoint/rating', '/endpoint/stats'].includes(endpoint.path)),
+    ).toBe(false);
   });
 
   it('keeps the navbar menu compact on small screens', () => {
@@ -79,6 +87,7 @@ describe('layout navigation', () => {
     expect(menu.textContent).toContain('Lichess rating: 1500');
     expect(menu.textContent).toContain('Local rating: 1620');
     expect(menu.querySelector('a.dropdown-item[href*="endpoint/rating"]')).toBeTruthy();
+    expect(menu.querySelector('a.dropdown-item[href*="endpoint/stats"]')?.textContent).toBe('Lichess stats');
   });
 
   it('renders breadcrumb links and marks the current page', () => {

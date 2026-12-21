@@ -9,6 +9,7 @@ import { App } from '../app';
 import type { Me } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
+import { turnIndicator } from '../view/turnIndicator';
 import { href, timeFormat } from '../view/util';
 import {
   BOARD_THEMES,
@@ -625,6 +626,7 @@ export class HangingRunPage {
       this.renderHeader(),
       h('div.d-flex.flex-wrap.gap-4.align-items-start', [
         h('div', { attrs: { style: 'max-width: 100%;' } }, [
+          this.chess ? turnIndicator(this.chess.turn() === 'w' ? 'white' : 'black') : undefined,
           this.renderBoard(),
           this.renderBoardSettingsButton(),
           this.renderBoardSettings(),
@@ -683,48 +685,50 @@ export class HangingRunPage {
     );
 
   renderBoard = () =>
-    h(
-      'div.woodpecker-board',
-      {
-        attrs: {
-          style: `width: ${this.boardSize}px; max-width: 100%; ${boardAppearanceStyle(this.boardTheme, this.pieceSet)};`,
-          'data-board': this.boardTheme,
-          'data-piece-set': this.pieceSet,
-        },
-        hook: {
-          insert: vnode => {
-            this.boardWrapEl = vnode.elm as HTMLElement;
+    h('div', [
+      h(
+        'div.woodpecker-board',
+        {
+          attrs: {
+            style: `width: ${this.boardSize}px; max-width: 100%; ${boardAppearanceStyle(this.boardTheme, this.pieceSet)};`,
+            'data-board': this.boardTheme,
+            'data-piece-set': this.pieceSet,
           },
-          destroy: () => {
-            this.stopBoardResize();
-            this.boardWrapEl = undefined;
-          },
-        },
-      },
-      [
-        h('div.cg-wrap', {
           hook: {
             insert: vnode => {
-              this.boardEl = vnode.elm as HTMLElement;
-              this.syncBoard();
+              this.boardWrapEl = vnode.elm as HTMLElement;
             },
             destroy: () => {
-              this.board?.destroy();
-              this.board = undefined;
-              this.boardEl = undefined;
+              this.stopBoardResize();
+              this.boardWrapEl = undefined;
             },
           },
-        }),
-        h('button.board-resize-handle', {
-          attrs: { type: 'button', title: 'Drag to resize board', 'aria-label': 'Resize board' },
-          on: {
-            mousedown: this.startBoardResize,
-            touchstart: this.startBoardResize,
-            keydown: this.resizeBoardKey,
-          },
-        }),
-      ],
-    );
+        },
+        [
+          h('div.cg-wrap', {
+            hook: {
+              insert: vnode => {
+                this.boardEl = vnode.elm as HTMLElement;
+                this.syncBoard();
+              },
+              destroy: () => {
+                this.board?.destroy();
+                this.board = undefined;
+                this.boardEl = undefined;
+              },
+            },
+          }),
+          h('button.board-resize-handle', {
+            attrs: { type: 'button', title: 'Drag to resize board', 'aria-label': 'Resize board' },
+            on: {
+              mousedown: this.startBoardResize,
+              touchstart: this.startBoardResize,
+              keydown: this.resizeBoardKey,
+            },
+          }),
+        ],
+      ),
+    ]);
 
   renderBoardSettingsButton = () =>
     h('div.d-flex.justify-content-end.mb-2', [

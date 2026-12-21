@@ -138,6 +138,7 @@ describe('WoodpeckerRunPage', () => {
     expect(document.body.textContent).toContain('Test set');
     expect(document.body.textContent).toContain('Round 1 of 2');
     expect(document.body.textContent).toContain('Puzzle 1 / 1');
+    expect(document.body.textContent).toContain('White to move');
 
     page.onMove('e1' as Key, 'e8' as Key);
 

@@ -175,6 +175,7 @@ describe("Don't hang your pieces", () => {
         nextExercise: variationExercise,
       });
       const runPage = await renderRun({ run: makeRun(), exercise: oneMoveExercise });
+      expect(document.body.textContent).toContain('White to move');
       expect(document.body.textContent).toContain('What does the move');
       expect(document.body.textContent).toContain('e4');
 
@@ -184,6 +185,7 @@ describe("Don't hang your pieces", () => {
 
       runPage.onBoardMove('e2' as Key, 'e4' as Key);
       expect(runPage.step).toBe('reply');
+      expect(document.body.textContent).toContain('Black to move');
       runPage.onBoardMove('e7' as Key, 'e5' as Key);
 
       await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());

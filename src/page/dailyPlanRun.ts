@@ -8,6 +8,7 @@ import { App } from '../app';
 import { apiUrl, type Me } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
+import { turnIndicator } from '../view/turnIndicator';
 import { href } from '../view/util';
 import {
   BOARD_THEMES,
@@ -691,9 +692,9 @@ export class DailyPlanRunPage {
         this.board?.set({ movable: { color: undefined, dests: new Map() } });
         playBoardSound('success');
       }
-      this.redraw();
     } else if (result === 'solved') this.finishSolved();
     else if (this.phase === 'playing' && this.isCompleteCalculation()) this.startMoveCountdown();
+    this.redraw();
   };
 
   handleWrong = async () => {
@@ -901,6 +902,11 @@ export class DailyPlanRunPage {
     const puzzle = this.next?.puzzle;
     return h('div.d-flex.flex-wrap.gap-4.align-items-start.mt-4', [
       h('div', { attrs: { style: 'max-width: 100%;' } }, [
+        this.hangingChess
+          ? turnIndicator(this.hangingChess.turn() === 'w' ? 'white' : 'black')
+          : this.session
+            ? turnIndicator(this.session.turn() === 'w' ? 'white' : 'black')
+            : undefined,
         h(
           'div.woodpecker-board',
           {
