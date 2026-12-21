@@ -212,4 +212,28 @@ export const SCHEMA: string[] = [
    FROM attempts a JOIN runs r ON r.id = a.run_id
    WHERE a.result = 'failed'
    GROUP BY r.user_id, a.puzzle_id`,
+  `CREATE TABLE IF NOT EXISTS hanging_runs (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    status TEXT NOT NULL,
+    score INTEGER NOT NULL DEFAULT 0,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_hanging_runs_user ON hanging_runs(user_id, status, score)`,
+  `CREATE TABLE IF NOT EXISTS hanging_exercises (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    fen TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    served_at INTEGER NOT NULL,
+    solved_at INTEGER,
+    wrong_attempts INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (run_id, position)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_hanging_exercises_run ON hanging_exercises(run_id, position)`,
 ];

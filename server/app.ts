@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { authRoutes } from './auth.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
@@ -9,6 +10,7 @@ import { dailyPlanRoutes } from './dailyPlan.ts';
 import { solveRoutes } from './solve.ts';
 import { woodpeckerRoutes } from './woodpecker.ts';
 import { reviewRoutes } from './review.ts';
+import { hangingRoutes } from './hanging.ts';
 
 export interface AppDeps {
   db: Db;
@@ -55,12 +57,25 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
   app.use('/api/auth/login', oauthLimiter);
   app.use('/api/auth/callback', oauthLimiter);
 
+  // Exercise generation is CPU-heavy and every hanging request writes rows,
+  // so bound the drill API per client and cap the tiny JSON bodies it accepts.
+  const hangingLimiter = rateLimit({ windowMs: 60_000, max: 120 });
+  app.use('/api/hanging/*', hangingLimiter);
+  app.use(
+    '/api/hanging/*',
+    bodyLimit({
+      maxSize: 16 * 1024,
+      onError: c => c.json({ error: 'Request body too large' }, 413),
+    }),
+  );
+
   app.get('/api/health', c => c.json({ ok: true }));
   app.route('/api/auth', authRoutes({ db, config, fetch }));
   app.route('/api/daily-plan', dailyPlanRoutes({ db, config, fetch }));
   app.route('/api/solve', solveRoutes({ db, config, fetch }));
   app.route('/api/woodpecker', woodpeckerRoutes({ db, config, fetch }));
   app.route('/api/review', reviewRoutes({ db, config, fetch }));
+  app.route('/api/hanging', hangingRoutes({ db }));
   app.route('/api/stats', statsRoutes({ db, config, fetch }));
   return app;
 }

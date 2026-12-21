@@ -1,0 +1,342 @@
+// API for the "Don't hang your pieces" drill. Exercises are served without
+// their answers; the server validates every submission and keeps the score.
+import { Hono } from 'hono';
+import { randomUUID } from 'node:crypto';
+import type { Row } from '@libsql/client';
+import type { Db } from './db.ts';
+import { requireUser, type Env } from './middleware.ts';
+import { generateExercise } from './hangingExercises.ts';
+import { HANG_PATTERN, HANG_POINTS, HANG_TIME_LIMIT_MS } from '../shared/hanging.ts';
+import type {
+  HangAnswer,
+  HangBestEntry,
+  HangExercise,
+  HangExerciseType,
+  HangMode,
+  HangOverview,
+  HangPrompt,
+  HangRun,
+  HangRunState,
+  HangStartResult,
+} from '../shared/hanging.ts';
+
+const EXERCISE_TYPES: HangExerciseType[] = ['oneMoveBlunder', 'variationBlunder', 'loosePieces'];
+const UCI_MOVE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
+const SQUARE = /^[a-h][1-8]$/;
+
+type ParsedAnswer = { kind: 'moves'; moves: string[] } | { kind: 'squares'; squares: string[] };
+
+const parseMode = (value: unknown): HangMode | undefined =>
+  value === 'timed' || value === 'untimed' ? value : undefined;
+
+const parseExerciseType = (value: unknown): HangExerciseType =>
+  value === 'variationBlunder' || value === 'loosePieces' ? value : 'oneMoveBlunder';
+
+const turnColor = (fen: string): 'white' | 'black' => (fen.split(' ')[1] === 'b' ? 'black' : 'white');
+
+const exerciseDto = (row: Row): HangExercise => ({
+  id: String(row.id),
+  position: Number(row.position),
+  type: parseExerciseType(row.type),
+  fen: String(row.fen),
+  orientation: turnColor(String(row.fen)),
+  prompt: JSON.parse(String(row.payload)) as HangPrompt,
+});
+
+const parseAnswer = (value: unknown): ParsedAnswer | { error: string } => {
+  if (typeof value !== 'object' || value === null) return { error: 'answer is required' };
+  const answer = value as Record<string, unknown>;
+  if (answer.kind === 'moves') {
+    const moves = answer.moves;
+    if (
+      !Array.isArray(moves) ||
+      moves.length !== 2 ||
+      !moves.every(move => typeof move === 'string' && UCI_MOVE.test(move))
+    )
+      return { error: 'moves must be exactly 2 UCI moves' };
+    return { kind: 'moves', moves: moves as string[] };
+  }
+  if (answer.kind === 'squares') {
+    const squares = answer.squares;
+    if (
+      !Array.isArray(squares) ||
+      squares.length < 1 ||
+      squares.length > 8 ||
+      !squares.every(square => typeof square === 'string' && SQUARE.test(square))
+    )
+      return { error: 'squares must be 1-8 square strings' };
+    if (new Set(squares).size !== squares.length) return { error: 'squares must be unique' };
+    return { kind: 'squares', squares: squares as string[] };
+  }
+  return { error: 'answer must be moves or squares' };
+};
+
+const answersMatch = (stored: HangAnswer, submitted: ParsedAnswer): boolean => {
+  if (stored.kind === 'moves' && submitted.kind === 'moves')
+    return (
+      stored.moves.length === submitted.moves.length &&
+      stored.moves.every((move, index) => move === submitted.moves[index])
+    );
+  if (stored.kind === 'squares' && submitted.kind === 'squares') {
+    const expected = [...stored.squares].sort();
+    const actual = [...submitted.squares].sort();
+    return expected.length === actual.length && expected.every((square, index) => square === actual[index]);
+  }
+  return false;
+};
+
+export function hangingRoutes(deps: { db: Db }): Hono<Env> {
+  const { db } = deps;
+  const app = new Hono<Env>();
+  app.use('*', requireUser(db));
+
+  const getRun = async (userId: string, runId: string): Promise<Row | undefined> => {
+    const res = await db.execute({
+      sql: 'SELECT * FROM hanging_runs WHERE id = ? AND user_id = ?',
+      args: [runId, userId],
+    });
+    return res.rows[0];
+  };
+
+  const reloadRun = async (runId: string): Promise<Row> => {
+    const res = await db.execute({ sql: 'SELECT * FROM hanging_runs WHERE id = ?', args: [runId] });
+    return res.rows[0];
+  };
+
+  // Timed runs end when the clock runs out, even without an explicit finish.
+  const autoFinish = async (run: Row): Promise<Row> => {
+    if (String(run.status) !== 'active' || String(run.mode) !== 'timed') return run;
+    if (Date.now() - Number(run.started_at) < HANG_TIME_LIMIT_MS) return run;
+    await db.execute({
+      sql: `UPDATE hanging_runs SET status = 'finished', finished_at = ?
+            WHERE id = ? AND status = 'active'`,
+      args: [Date.now(), String(run.id)],
+    });
+    return reloadRun(String(run.id));
+  };
+
+  const mapRun = async (row: Row): Promise<HangRun> => {
+    const stats = await db.execute({
+      sql: `SELECT type,
+              SUM(CASE WHEN solved_at IS NOT NULL THEN 1 ELSE 0 END) AS solved,
+              SUM(wrong_attempts) AS wrong
+            FROM hanging_exercises WHERE run_id = ? GROUP BY type`,
+      args: [String(row.id)],
+    });
+    const byType = EXERCISE_TYPES.map(type => {
+      const found = stats.rows.find(stat => String(stat.type) === type);
+      return { type, solved: Number(found?.solved ?? 0), wrong: Number(found?.wrong ?? 0) };
+    });
+    return {
+      id: String(row.id),
+      mode: String(row.mode) === 'timed' ? 'timed' : 'untimed',
+      status: String(row.status) === 'finished' ? 'finished' : 'active',
+      score: Number(row.score),
+      solved: byType.reduce((sum, stat) => sum + stat.solved, 0),
+      byType,
+      startedAt: Number(row.started_at),
+      ...(row.finished_at == null ? {} : { finishedAt: Number(row.finished_at) }),
+    };
+  };
+
+  // Creates and persists the next exercise of the run's pattern. Returns
+  // undefined when no exercise could be generated from the puzzle library.
+  const serveNext = async (run: Row): Promise<HangExercise | undefined> => {
+    const runId = String(run.id);
+    const countRes = await db.execute({
+      sql: 'SELECT COUNT(*) AS n FROM hanging_exercises WHERE run_id = ?',
+      args: [runId],
+    });
+    const position = Number(countRes.rows[0]?.n ?? 0) + 1;
+    const type = HANG_PATTERN[(position - 1) % HANG_PATTERN.length];
+    let desiredPlies: number | undefined;
+    if (type === 'variationBlunder') {
+      const solvedRes = await db.execute({
+        sql: `SELECT COUNT(*) AS n FROM hanging_exercises
+              WHERE run_id = ? AND type = 'variationBlunder' AND solved_at IS NOT NULL`,
+        args: [runId],
+      });
+      desiredPlies = Math.min(7, 3 + 2 * Math.floor(Number(solvedRes.rows[0]?.n ?? 0) / 3));
+    }
+    const generated = await generateExercise(db, type, desiredPlies);
+    if (!generated) return undefined;
+    const id = randomUUID();
+    await db.execute({
+      sql: `INSERT INTO hanging_exercises
+              (id, run_id, position, type, fen, payload, answer, served_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        id,
+        runId,
+        position,
+        generated.type,
+        generated.fen,
+        JSON.stringify(generated.payload),
+        JSON.stringify(generated.answer),
+        Date.now(),
+      ],
+    });
+    return {
+      id,
+      position,
+      type: generated.type,
+      fen: generated.fen,
+      orientation: turnColor(generated.fen),
+      prompt: generated.payload,
+    };
+  };
+
+  const pendingExercise = async (runId: string): Promise<HangExercise | undefined> => {
+    const res = await db.execute({
+      sql: `SELECT * FROM hanging_exercises WHERE run_id = ? AND solved_at IS NULL
+            ORDER BY position DESC LIMIT 1`,
+      args: [runId],
+    });
+    const row = res.rows[0];
+    return row ? exerciseDto(row) : undefined;
+  };
+
+  app.post('/runs', async c => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const mode = parseMode(
+      typeof body === 'object' && body !== null ? (body as Record<string, unknown>).mode : undefined,
+    );
+    if (!mode) return c.json({ error: "mode must be 'timed' or 'untimed'" }, 422);
+
+    const id = randomUUID();
+    await db.execute({
+      sql: `INSERT INTO hanging_runs (id, user_id, mode, status, score, started_at)
+            VALUES (?, ?, ?, 'active', 0, ?)`,
+      args: [id, c.get('user').id, mode, Date.now()],
+    });
+    const run = await reloadRun(id);
+    const exercise = await serveNext(run);
+    if (!exercise) {
+      await db.execute({ sql: 'DELETE FROM hanging_exercises WHERE run_id = ?', args: [id] });
+      await db.execute({ sql: 'DELETE FROM hanging_runs WHERE id = ?', args: [id] });
+      return c.json({ error: 'No exercise could be generated. Is the puzzle library imported?' }, 503);
+    }
+    return c.json({ run: await mapRun(run), exercise } satisfies HangStartResult, 201);
+  });
+
+  app.get('/runs', async c => {
+    const userId = c.get('user').id;
+    const bestRes = await db.execute({
+      sql: `SELECT r.id, r.score, r.finished_at,
+              (SELECT COUNT(*) FROM hanging_exercises e
+               WHERE e.run_id = r.id AND e.solved_at IS NOT NULL) AS solved
+            FROM hanging_runs r
+            WHERE r.user_id = ? AND r.mode = 'timed' AND r.status = 'finished'
+            ORDER BY r.score DESC, r.finished_at ASC
+            LIMIT 10`,
+      args: [userId],
+    });
+    const best: HangBestEntry[] = bestRes.rows.map(row => ({
+      runId: String(row.id),
+      score: Number(row.score),
+      solved: Number(row.solved ?? 0),
+      finishedAt: Number(row.finished_at ?? 0),
+    }));
+    const recentRes = await db.execute({
+      sql: 'SELECT * FROM hanging_runs WHERE user_id = ? ORDER BY started_at DESC LIMIT 10',
+      args: [userId],
+    });
+    const recent: HangRun[] = [];
+    for (const row of recentRes.rows) recent.push(await mapRun(row));
+    return c.json({ best, recent } satisfies HangOverview);
+  });
+
+  app.get('/runs/:id', async c => {
+    const found = await getRun(c.get('user').id, c.req.param('id'));
+    if (!found) return c.json({ error: 'Not found' }, 404);
+    const runRow = await autoFinish(found);
+    const run = await mapRun(runRow);
+    if (run.status === 'finished') return c.json({ run } satisfies HangRunState);
+    let exercise = await pendingExercise(run.id);
+    if (!exercise) exercise = await serveNext(runRow);
+    return c.json((exercise ? { run, exercise } : { run }) satisfies HangRunState);
+  });
+
+  app.post('/runs/:id/answers', async c => {
+    const userId = c.get('user').id;
+    const found = await getRun(userId, c.req.param('id'));
+    if (!found) return c.json({ error: 'Not found' }, 404);
+    const runRow = await autoFinish(found);
+    if (String(runRow.status) !== 'active') return c.json({ error: 'Run is finished' }, 409);
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    if (typeof body !== 'object' || body === null) return c.json({ error: 'Expected an object' }, 422);
+    const input = body as Record<string, unknown>;
+    const exerciseId = typeof input.exerciseId === 'string' ? input.exerciseId : '';
+    if (!exerciseId) return c.json({ error: 'exerciseId is required' }, 422);
+
+    const exerciseRes = await db.execute({
+      sql: 'SELECT * FROM hanging_exercises WHERE id = ? AND run_id = ?',
+      args: [exerciseId, String(runRow.id)],
+    });
+    const exercise = exerciseRes.rows[0];
+    if (!exercise) return c.json({ error: 'Not found' }, 404);
+    if (exercise.solved_at != null) return c.json({ error: 'Exercise already solved' }, 409);
+
+    const parsed = parseAnswer(input.answer);
+    if ('error' in parsed) return c.json({ error: parsed.error }, 422);
+
+    const stored = JSON.parse(String(exercise.answer)) as HangAnswer;
+    if (!answersMatch(stored, parsed)) {
+      await db.execute({
+        sql: 'UPDATE hanging_exercises SET wrong_attempts = wrong_attempts + 1 WHERE id = ?',
+        args: [exerciseId],
+      });
+      return c.json({ correct: false, run: await mapRun(await reloadRun(String(runRow.id))) });
+    }
+
+    const type = parseExerciseType(exercise.type);
+    // Mark the exercise solved first and score only when that update won the
+    // race. A concurrent duplicate submission updates 0 rows, so one exercise
+    // can never add points twice.
+    const solved = await db.execute({
+      sql: 'UPDATE hanging_exercises SET solved_at = ? WHERE id = ? AND solved_at IS NULL',
+      args: [Date.now(), exerciseId],
+    });
+    if (solved.rowsAffected === 0) return c.json({ error: 'Exercise already solved' }, 409);
+    await db.execute({
+      sql: 'UPDATE hanging_runs SET score = score + ? WHERE id = ?',
+      args: [HANG_POINTS[type], String(runRow.id)],
+    });
+
+    const run = await mapRun(await reloadRun(String(runRow.id)));
+    let nextExercise: HangExercise | undefined;
+    try {
+      nextExercise = await serveNext(await reloadRun(String(runRow.id)));
+    } catch (err) {
+      console.warn('Failed to generate the next hanging exercise', err);
+    }
+    return c.json({ correct: true, run, ...(nextExercise ? { nextExercise } : {}) });
+  });
+
+  app.post('/runs/:id/finish', async c => {
+    const userId = c.get('user').id;
+    const found = await getRun(userId, c.req.param('id'));
+    if (!found) return c.json({ error: 'Not found' }, 404);
+    if (String(found.status) === 'active') {
+      await db.execute({
+        sql: `UPDATE hanging_runs SET status = 'finished', finished_at = ?
+              WHERE id = ? AND user_id = ? AND status = 'active'`,
+        args: [Date.now(), String(found.id), userId],
+      });
+    }
+    return c.json(await mapRun(await reloadRun(String(found.id))));
+  });
+
+  return app;
+}

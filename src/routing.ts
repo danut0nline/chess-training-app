@@ -12,6 +12,8 @@ import { DailyPlanPage } from './page/dailyPlan';
 import { DailyPlanRunPage } from './page/dailyPlanRun';
 import { SolvePage } from './page/solve';
 import { SolveRunPage } from './page/solveRun';
+import { HangingPage } from './page/hanging';
+import { HangingRunPage } from './page/hangingRun';
 import { Stats } from './page/stats';
 import { Help } from './page/help';
 
@@ -47,6 +49,10 @@ export default function (app: App) {
   );
   page('/endpoint/review', _ => withAuth(me => new Review(app, me).redraw()));
   page('/endpoint/review/run', _ => withAuth(me => new ReviewRunPage(app, me).redraw()));
+  page('/endpoint/hanging', _ => withAuth(me => new HangingPage(app, me).redraw()));
+  page('/endpoint/hanging/run/:id', ctx =>
+    withAuth(me => new HangingRunPage(app, me, ctx.params.id).redraw()),
+  );
   page('/endpoint/stats', _ => withAuth(me => new Stats(app, me).redraw()));
   page('/endpoint/help', _ => new Help(app).redraw());
   page('/too-many-requests', _ => app.tooManyRequests());

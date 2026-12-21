@@ -26,6 +26,11 @@ export const endpoints: Endpoint[] = [
     path: '/endpoint/review',
   },
   {
+    name: "Don't hang your pieces",
+    desc: 'Timed drill to spot hanging and undefended pieces',
+    path: '/endpoint/hanging',
+  },
+  {
     name: 'Lichess stats',
     desc: 'Your Lichess puzzle dashboard performance by theme',
     path: '/endpoint/stats',

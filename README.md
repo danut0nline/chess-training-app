@@ -74,6 +74,16 @@ The **Puzzle solving** endpoint (`/endpoint/solve`) builds standalone sessions f
 
 Sessions are stored, so you can resume one after a reload. Attempts feed the weakness ranking, failed puzzles join the review queue, and results sync to Lichess like the other trainers. The setup page lists your recent sessions.
 
+## Don't hang your pieces drill
+
+The **Don't hang your pieces** endpoint (`/endpoint/hanging`) is a fast-paced drill built from positions in the puzzle library. Exercises cycle through three types:
+
+- **Hanging piece after your move** - play the shown move, then the opponent's best refutation.
+- **Hanging piece after a variation** - visualize a SAN line, then click the start and end square of the move that wins material.
+- **Undefended pieces** - mark every undefended non-pawn piece of one color.
+
+Timed runs last five minutes and feed a personal-bests leaderboard (press `f` in a run); untimed runs are for practice only. Every answer is validated on the server, so the score reflects the exercises actually solved.
+
 ## Lichess puzzle sync and stats
 
 Woodpecker automatically submits the first attempt of each puzzle in a run (solved or failed) to your Lichess puzzle history as a rated puzzle result. Later repetitions are practice and are not re-sent. Failed submissions stay pending and are retried on the next attempt or with the **Retry pending** action on the run page.
