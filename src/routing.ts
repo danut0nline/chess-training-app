@@ -16,6 +16,7 @@ import { HangingPage } from './page/hanging';
 import { HangingRunPage } from './page/hangingRun';
 import { Stats } from './page/stats';
 import { Help } from './page/help';
+import { RatingPage } from './page/rating';
 
 export default function (app: App) {
   const withAuth = (f: (me: Me) => void) => {
@@ -54,6 +55,7 @@ export default function (app: App) {
     withAuth(me => new HangingRunPage(app, me, ctx.params.id).redraw()),
   );
   page('/endpoint/stats', _ => withAuth(me => new Stats(app, me).redraw()));
+  page('/endpoint/rating', _ => withAuth(_me => new RatingPage(app).redraw()));
   page('/endpoint/help', _ => new Help(app).redraw());
   page('/too-many-requests', _ => app.tooManyRequests());
   page('*', _ => app.notFound());

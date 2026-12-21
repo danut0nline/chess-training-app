@@ -242,7 +242,7 @@ describe('hanging api', { timeout: 30_000 }, () => {
     expect(start.exercise.position).toBe(1);
     expect(start.exercise.type).toBe('oneMoveBlunder');
     expect(start.exercise).not.toHaveProperty('answer');
-    expect(start.exercise.orientation).toBe('white');
+    expect(start.exercise.orientation).toBe(start.exercise.fen.split(' ')[1] === 'b' ? 'black' : 'white');
 
     const loaded = await getJson<HangRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
     expect(loaded.run.id).toBe(start.run.id);
@@ -272,6 +272,12 @@ describe('hanging api', { timeout: 30_000 }, () => {
     expect(correctResult.correct).toBe(true);
     expect(correctResult.run.score).toBe(HANG_POINTS.oneMoveBlunder);
     expect(correctResult.run.solved).toBe(1);
+    const appRating = await getJson<{ games: number; wins: number; losses: number }>(
+      app,
+      cookie,
+      '/api/rating/overview',
+    );
+    expect(appRating).toMatchObject({ games: 1, wins: 0, losses: 1 });
     expect(correctResult.nextExercise?.position).toBe(2);
     expect(correctResult.nextExercise?.type).toBe('variationBlunder');
 

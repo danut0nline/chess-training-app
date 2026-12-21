@@ -7,6 +7,7 @@ import { requireUser, type Env } from './middleware.ts';
 import { puzzlesByIds, themesForPuzzles } from './puzzles.ts';
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
+import { ratingEventStatement } from './rating.ts';
 import type {
   ReviewAttemptInput,
   ReviewAttemptResult,
@@ -242,7 +243,21 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
 
     const now = Date.now();
     const prepared = prepareReviewAttempt(userId, card, parsed, now);
-    await db.batch(prepared.statements, 'write');
+    await db.batch(
+      [
+        ...prepared.statements,
+        ratingEventStatement(
+          prepared.attemptId,
+          userId,
+          'review',
+          puzzle.rating,
+          puzzle.ratingDeviation,
+          parsed.result === 'solved',
+          now,
+        ),
+      ],
+      'write',
+    );
 
     // Best-effort sync, like Woodpecker attempts: the local review already
     // succeeded at this point.

@@ -6,6 +6,7 @@ export interface PuzzleRow {
   fen: string;
   moves: string;
   rating: number;
+  ratingDeviation: number;
 }
 
 export interface PickOptions {
@@ -106,7 +107,7 @@ export async function puzzlesByIds(db: Db, ids: string[]): Promise<PuzzleRow[]> 
   const out: PuzzleRow[] = [];
   for (const chunk of chunksOf(ids, 500)) {
     const res = await db.execute({
-      sql: `SELECT id, fen, moves, rating FROM puzzles WHERE id IN (${chunk.map(() => '?').join(',')})`,
+      sql: `SELECT id, fen, moves, rating, rating_deviation FROM puzzles WHERE id IN (${chunk.map(() => '?').join(',')})`,
       args: chunk,
     });
     for (const row of res.rows)
@@ -115,6 +116,7 @@ export async function puzzlesByIds(db: Db, ids: string[]): Promise<PuzzleRow[]> 
         fen: String(row.fen),
         moves: String(row.moves),
         rating: Number(row.rating),
+        ratingDeviation: Number(row.rating_deviation ?? 0),
       });
   }
   return out;

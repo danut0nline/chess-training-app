@@ -8,6 +8,7 @@ import { pickPuzzlesExcludingReviewCards, puzzlesByIds, themesForPuzzles } from 
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { prepareReviewAttempt, queueFailedPuzzleStatement, type SqlStatement } from './review.ts';
 import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
+import { ratingEventStatement } from './rating.ts';
 import {
   DAILY_PLAN_BAND,
   DAILY_PLAN_RANDOM_COUNT,
@@ -325,6 +326,15 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
       );
       statements = [
         ...prepared.statements,
+        ratingEventStatement(
+          prepared.attemptId,
+          userId,
+          'dailyPlan',
+          puzzle.rating,
+          puzzle.ratingDeviation,
+          parsed.result === 'solved',
+          now,
+        ),
         {
           sql: `UPDATE daily_plan_items SET completed_at = ?, result = ?
                 WHERE user_id = ? AND plan_date = ? AND puzzle_id = ? AND completed_at IS NULL`,
@@ -360,6 +370,15 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
                 VALUES (?, ?, '', ?, 'pending', ?)`,
           args: [attemptId, userId, parsed.puzzleId, now],
         },
+        ratingEventStatement(
+          attemptId,
+          userId,
+          'dailyPlan',
+          puzzle.rating,
+          puzzle.ratingDeviation,
+          parsed.result === 'solved',
+          now,
+        ),
         {
           sql: `UPDATE daily_plan_items SET completed_at = ?, result = ?
                 WHERE user_id = ? AND plan_date = ? AND puzzle_id = ? AND completed_at IS NULL`,

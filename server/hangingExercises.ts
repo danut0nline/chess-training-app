@@ -11,6 +11,8 @@ export interface GeneratedExercise {
   fen: string;
   payload: HangPrompt;
   answer: HangAnswer;
+  puzzleRating?: number;
+  puzzleDeviation?: number;
 }
 
 const PIECE_VALUES: Record<PieceSymbol, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
@@ -259,15 +261,25 @@ export const generateExercise = async (
       if (type === 'variationBlunder') {
         const exercise = variationBlunderFromFen(puzzle.fen, puzzle.moves, wanted);
         if (!exercise) continue;
+        const ratedExercise = {
+          ...exercise,
+          puzzleRating: puzzle.rating,
+          puzzleDeviation: puzzle.ratingDeviation,
+        };
         const shownLength = puzzle.moves.split(' ').filter(Boolean).length - 1;
         const distance = Math.abs(shownLength - wanted);
-        if (!best || distance < best.distance) best = { exercise, distance };
-        if (distance === 0) return exercise;
+        if (!best || distance < best.distance) best = { exercise: ratedExercise, distance };
+        if (distance === 0) return ratedExercise;
         continue;
       }
       const exercise =
         type === 'oneMoveBlunder' ? oneMoveBlunderFromFen(puzzle.fen) : loosePiecesFromFen(puzzle.fen);
-      if (exercise) return exercise;
+      if (exercise)
+        return {
+          ...exercise,
+          puzzleRating: puzzle.rating,
+          puzzleDeviation: puzzle.ratingDeviation,
+        };
     }
     // A candidate for the variation was found; more batches cannot help.
     if (best) return best.exercise;

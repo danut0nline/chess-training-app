@@ -11,6 +11,7 @@ import { solveRoutes } from './solve.ts';
 import { woodpeckerRoutes } from './woodpecker.ts';
 import { reviewRoutes } from './review.ts';
 import { hangingRoutes } from './hanging.ts';
+import { ratingRoutes } from './rating.ts';
 
 export interface AppDeps {
   db: Db;
@@ -76,6 +77,7 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
   app.route('/api/woodpecker', woodpeckerRoutes({ db, config, fetch }));
   app.route('/api/review', reviewRoutes({ db, config, fetch }));
   app.route('/api/hanging', hangingRoutes({ db }));
+  app.route('/api/rating', ratingRoutes({ db }));
   app.route('/api/stats', statsRoutes({ db, config, fetch }));
   return app;
 }

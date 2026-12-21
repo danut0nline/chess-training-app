@@ -6,6 +6,7 @@ import type { Row } from '@libsql/client';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
 import { generateExercise } from './hangingExercises.ts';
+import { ratingEventStatement } from './rating.ts';
 import { HANG_PATTERN, HANG_POINTS, HANG_TIME_LIMIT_MS } from '../shared/hanging.ts';
 import type {
   HangAnswer,
@@ -163,8 +164,8 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     const id = randomUUID();
     await db.execute({
       sql: `INSERT INTO hanging_exercises
-              (id, run_id, position, type, fen, payload, answer, served_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+              (id, run_id, position, type, fen, payload, answer, puzzle_rating, puzzle_deviation, served_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         id,
         runId,
@@ -173,6 +174,8 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
         generated.fen,
         JSON.stringify(generated.payload),
         JSON.stringify(generated.answer),
+        generated.puzzleRating ?? 1500,
+        generated.puzzleDeviation ?? 0,
         Date.now(),
       ],
     });
@@ -293,10 +296,25 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
 
     const stored = JSON.parse(String(exercise.answer)) as HangAnswer;
     if (!answersMatch(stored, parsed)) {
-      await db.execute({
-        sql: 'UPDATE hanging_exercises SET wrong_attempts = wrong_attempts + 1 WHERE id = ?',
-        args: [exerciseId],
-      });
+      const now = Date.now();
+      await db.batch(
+        [
+          {
+            sql: 'UPDATE hanging_exercises SET wrong_attempts = wrong_attempts + 1 WHERE id = ?',
+            args: [exerciseId],
+          },
+          ratingEventStatement(
+            exerciseId,
+            userId,
+            'hanging',
+            Number(exercise.puzzle_rating),
+            Number(exercise.puzzle_deviation),
+            false,
+            now,
+          ),
+        ],
+        'write',
+      );
       return c.json({ correct: false, run: await mapRun(await reloadRun(String(runRow.id))) });
     }
 
@@ -309,10 +327,24 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
       args: [Date.now(), exerciseId],
     });
     if (solved.rowsAffected === 0) return c.json({ error: 'Exercise already solved' }, 409);
-    await db.execute({
-      sql: 'UPDATE hanging_runs SET score = score + ? WHERE id = ?',
-      args: [HANG_POINTS[type], String(runRow.id)],
-    });
+    await db.batch(
+      [
+        {
+          sql: 'UPDATE hanging_runs SET score = score + ? WHERE id = ?',
+          args: [HANG_POINTS[type], String(runRow.id)],
+        },
+        ratingEventStatement(
+          exerciseId,
+          userId,
+          'hanging',
+          Number(exercise.puzzle_rating),
+          Number(exercise.puzzle_deviation),
+          true,
+          Date.now(),
+        ),
+      ],
+      'write',
+    );
 
     const run = await mapRun(await reloadRun(String(runRow.id)));
     let nextExercise: HangExercise | undefined;

@@ -15,6 +15,7 @@ import {
 } from './submissions.ts';
 import { seededShuffle } from './random.ts';
 import { queueFailedPuzzleStatement } from './review.ts';
+import { ratingEventStatement } from './rating.ts';
 import { THEMES } from '../shared/woodpecker.ts';
 import type {
   AttemptInput,
@@ -423,20 +424,41 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
 
     // Only the first attempt of a puzzle in a run is sent to Lichess; later
     // repetitions are practice and should not rewrite Lichess history.
+    let firstAttemptForPuzzle = false;
     try {
       const firstAttempt = await db.execute({
         sql: 'SELECT COUNT(*) AS n FROM attempts WHERE run_id = ? AND puzzle_id = ?',
         args: [String(run.id), parsed.puzzleId],
       });
-      if (Number(firstAttempt.rows[0]?.n ?? 0) === 1) {
+      firstAttemptForPuzzle = Number(firstAttempt.rows[0]?.n ?? 0) === 1;
+    } catch (err) {
+      console.warn('Failed to check whether the puzzle was already attempted', err);
+    }
+    if (firstAttemptForPuzzle) {
+      try {
+        await db.execute(
+          ratingEventStatement(
+            attemptId,
+            c.get('user').id,
+            'woodpecker',
+            puzzle.rating,
+            puzzle.ratingDeviation,
+            parsed.result === 'solved',
+            now,
+          ),
+        );
+      } catch (err) {
+        console.warn('Failed to update the app puzzle rating', err);
+      }
+      try {
         await db.execute({
           sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
                 VALUES (?, ?, ?, ?, 'pending', ?)`,
           args: [attemptId, c.get('user').id, String(run.id), parsed.puzzleId, Date.now()],
         });
+      } catch (err) {
+        console.warn('Failed to queue puzzle result for Lichess', err);
       }
-    } catch (err) {
-      console.warn('Failed to queue puzzle result for Lichess', err);
     }
 
     const summary = await runSummary(run, set);

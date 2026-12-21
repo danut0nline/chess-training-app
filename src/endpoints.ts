@@ -31,6 +31,11 @@ export const endpoints: Endpoint[] = [
     path: '/endpoint/hanging',
   },
   {
+    name: 'App rating',
+    desc: 'Your separate Glicko-2 puzzle rating across every training module',
+    path: '/endpoint/rating',
+  },
+  {
     name: 'Lichess stats',
     desc: 'Your Lichess puzzle dashboard performance by theme',
     path: '/endpoint/stats',

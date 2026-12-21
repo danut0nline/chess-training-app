@@ -230,10 +230,22 @@ export const SCHEMA: string[] = [
     fen TEXT NOT NULL,
     payload TEXT NOT NULL,
     answer TEXT NOT NULL,
+    puzzle_rating INTEGER NOT NULL DEFAULT 1500,
+    puzzle_deviation REAL NOT NULL DEFAULT 0,
     served_at INTEGER NOT NULL,
     solved_at INTEGER,
     wrong_attempts INTEGER NOT NULL DEFAULT 0,
     UNIQUE (run_id, position)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_hanging_exercises_run ON hanging_exercises(run_id, position)`,
+  `CREATE TABLE IF NOT EXISTS app_rating_events (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    module TEXT NOT NULL,
+    puzzle_rating INTEGER NOT NULL,
+    puzzle_deviation REAL NOT NULL DEFAULT 0,
+    score INTEGER NOT NULL,
+    played_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_app_rating_events_user ON app_rating_events(user_id, played_at, id)`,
 ];
