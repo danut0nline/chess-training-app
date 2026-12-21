@@ -4,10 +4,11 @@ import { serve, getRequestListener } from '@hono/node-server';
 import { createServer as createViteServer, type ViteDevServer } from 'vite';
 import { createApp } from './app.ts';
 import { loadConfig } from './config.ts';
-import { createDb, migrate } from './db.ts';
+import { createDb, databaseLabel, migrate } from './db.ts';
 import { createSiteApp } from './site.ts';
 
 const config = loadConfig();
+console.log(`Database: ${databaseLabel(config.databaseUrl)}`);
 const db = createDb(config.databaseUrl, config.databaseAuthToken);
 if (config.migrateOnStart) await migrate(db);
 

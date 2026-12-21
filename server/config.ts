@@ -38,13 +38,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     );
   }
 
+  // Data safety: serverless filesystems (Vercel) are ephemeral, so a
+  // production deployment must never fall back to a local SQLite file.
+  const databaseUrl = env.TURSO_DATABASE_URL?.trim() || undefined;
+  if (isProduction && !databaseUrl) {
+    throw new Error('TURSO_DATABASE_URL must be set in production (use Turso, not a local file)');
+  }
+  if (isProduction && databaseUrl?.startsWith('file:')) {
+    throw new Error('TURSO_DATABASE_URL must not point at a local file in production (use Turso)');
+  }
+
   return {
     lichessHost: env.LICHESS_HOST ?? 'https://lichess.org',
     appUrl,
     oauthClientId: env.OAUTH_CLIENT_ID ?? 'lichess-api-ui',
     oauthRedirectUrl: env.OAUTH_REDIRECT_URL ?? `${appUrl}/api/auth/callback`,
     scopes: (env.OAUTH_SCOPES ?? '').split(' ').filter(Boolean),
-    databaseUrl: env.TURSO_DATABASE_URL ?? 'file:local.db',
+    databaseUrl: databaseUrl ?? 'file:local.db',
     databaseAuthToken: env.TURSO_AUTH_TOKEN,
     tokenEncryptionKey,
     cookieSecure: env.COOKIE_SECURE ? env.COOKIE_SECURE === 'true' : https,

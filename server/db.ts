@@ -7,6 +7,16 @@ export function createDb(url: string, authToken?: string): Db {
   return createClient({ url, authToken });
 }
 
+// Safe to log: identifies the database without exposing the auth token.
+export function databaseLabel(url: string): string {
+  if (url.startsWith('file:')) return url;
+  try {
+    return new URL(url).host;
+  } catch {
+    return 'remote database';
+  }
+}
+
 export async function migrate(db: Db): Promise<void> {
   for (const statement of SCHEMA) await db.execute(statement);
   // Older databases predate sets.mode; add it with the normal-mode default.

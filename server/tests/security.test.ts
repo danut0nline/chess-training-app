@@ -31,6 +31,33 @@ describe('SEC-02 / SEC-08 - configuration hardening', () => {
     const config = loadConfig({ APP_URL: 'http://localhost:8080' });
     expect(isValidEncryptionKey(config.tokenEncryptionKey)).toBe(true);
   });
+
+  it('throws in production when TURSO_DATABASE_URL is missing', () => {
+    expect(() =>
+      loadConfig({ NODE_ENV: 'production', APP_URL: 'https://app.example', TOKEN_ENCRYPTION_KEY: KEY }),
+    ).toThrow(/TURSO_DATABASE_URL/);
+  });
+
+  it('throws in production when TURSO_DATABASE_URL points at a local file', () => {
+    expect(() =>
+      loadConfig({
+        NODE_ENV: 'production',
+        APP_URL: 'https://app.example',
+        TOKEN_ENCRYPTION_KEY: KEY,
+        TURSO_DATABASE_URL: 'file:local.db',
+      }),
+    ).toThrow(/TURSO_DATABASE_URL/);
+  });
+
+  it('accepts a remote database URL in production', () => {
+    const config = loadConfig({
+      NODE_ENV: 'production',
+      APP_URL: 'https://app.example',
+      TOKEN_ENCRYPTION_KEY: KEY,
+      TURSO_DATABASE_URL: 'libsql://example.turso.io',
+    });
+    expect(config.databaseUrl).toBe('libsql://example.turso.io');
+  });
 });
 
 describe('SEC-09 - strict key derivation', () => {
