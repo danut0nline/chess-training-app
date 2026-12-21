@@ -7,7 +7,9 @@ import { createSession } from '../sessions.ts';
 import { nextSchedule } from '../review.ts';
 import type { ReviewAttemptResult, ReviewNext, ReviewOverview } from '../../shared/review.ts';
 
-const KEY = 'dGVzdC1rZXktZm9yLXVuaXQtdGVzdHMtb25seS0xMjM0NTY3OA==';
+const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
+// The user's moves for the synthetic puzzle solution 'g8h8 e1e8'.
+const USER_MOVES = ['e1e8'];
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const jsonOf = <T>(res: Response): Promise<T> => res.json() as Promise<T>;
@@ -62,7 +64,10 @@ const authed = (cookie: string, init: RequestInit = {}): RequestInit => {
 const login = async (app: ReturnType<typeof createApp>): Promise<string> => {
   const start = await app.request('http://localhost/api/auth/login');
   const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
-  const callback = await app.request(`http://localhost/api/auth/callback?code=abc&state=${state}`);
+  const stateCookie = (start.headers.get('set-cookie') ?? '').split(';')[0];
+  const callback = await app.request(`http://localhost/api/auth/callback?code=abc&state=${state}`, {
+    headers: { Cookie: stateCookie },
+  });
   return cookieOf(callback);
 };
 
@@ -181,6 +186,7 @@ describe('review api', () => {
       durationMs: 1500,
       result: 'solved',
       movesPlayed: 1,
+      moves: USER_MOVES,
     });
     expect(solvedRes.status).toBe(200);
     const solved = await jsonOf<ReviewAttemptResult>(solvedRes);
@@ -200,6 +206,7 @@ describe('review api', () => {
       result: 'failed',
       movesPlayed: 0,
       failedAtMove: 1,
+      moves: [],
     });
     const failed = await jsonOf<ReviewAttemptResult>(failedRes);
     expect(failed.intervalDays).toBe(1);
@@ -223,6 +230,7 @@ describe('review api', () => {
       durationMs: 800,
       result: 'solved',
       movesPlayed: 1,
+      moves: USER_MOVES,
     });
 
     const submissions = await db.execute('SELECT attempt_id, puzzle_id, status FROM lichess_submissions');
@@ -245,6 +253,7 @@ describe('review api', () => {
       durationMs: 800,
       result: 'solved',
       movesPlayed: 1,
+      moves: USER_MOVES,
     });
     expect(res.status).toBe(404);
   });
@@ -290,7 +299,9 @@ describe('review api', () => {
           round: next.puzzle.round,
           durationMs: 1000,
           result: 'failed',
-          movesPlayed: 1,
+          movesPlayed: 0,
+          failedAtMove: 1,
+          moves: [],
         }),
       }),
     );

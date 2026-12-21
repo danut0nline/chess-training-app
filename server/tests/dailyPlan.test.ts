@@ -6,7 +6,9 @@ import { createDb, migrate } from '../db.ts';
 import { createSession } from '../sessions.ts';
 import type { DailyPlan, DailyPlanNext, DailyPlanSummary } from '../../shared/dailyPlan.ts';
 
-const KEY = 'dGVzdC1rZXktZm9yLXVuaXQtdGVzdHMtb25seS0xMjM0NTY3OA==';
+const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
+// The user's moves for the synthetic puzzle solution 'a1a2 a8a7'.
+const USER_MOVES = ['a8a7'];
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DATE = '2026-12-19';
 
@@ -72,7 +74,10 @@ const setup = async (opts: { puzzles?: number; inBand?: number } = {}) => {
   const cookieOf = (res: Response): string => (res.headers.get('set-cookie') ?? '').split(';')[0];
   const start = await app.request('http://localhost/api/auth/login');
   const oauthState = new URL(start.headers.get('location')!).searchParams.get('state')!;
-  const callback = await app.request(`http://localhost/api/auth/callback?code=abc&state=${oauthState}`);
+  const stateCookie = (start.headers.get('set-cookie') ?? '').split(';')[0];
+  const callback = await app.request(`http://localhost/api/auth/callback?code=abc&state=${oauthState}`, {
+    headers: { Cookie: stateCookie },
+  });
   const cookie = cookieOf(callback);
   return { app, db, state, cookie };
 };
@@ -214,6 +219,7 @@ describe('daily plan api', () => {
       durationMs: 1000,
       result: 'solved',
       movesPlayed: 1,
+      moves: USER_MOVES,
     });
     expect(reviewed.counts.review.completed).toBe(1);
     expect(reviewed.needsReconnect).toBe(true);
@@ -243,6 +249,7 @@ describe('daily plan api', () => {
       durationMs: 500,
       result: 'solved',
       movesPlayed: 1,
+      moves: USER_MOVES,
     });
 
     const refreshed = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
@@ -269,6 +276,7 @@ describe('daily plan api', () => {
       durationMs: 1000,
       result: 'solved',
       movesPlayed: 1,
+      moves: USER_MOVES,
     });
     const card = await db.execute(`SELECT * FROM review_cards WHERE user_id = 'alice' AND puzzle_id = 'p1'`);
     expect(Number(card.rows[0].due_at)).toBeGreaterThan(now + DAY_MS - 5000);
@@ -289,6 +297,7 @@ describe('daily plan api', () => {
       result: 'failed',
       movesPlayed: 0,
       failedAtMove: 1,
+      moves: [],
     });
     expect(failedSummary.counts.completed).toBe(2);
     expect(failedSummary.counts.rating.failed).toBe(1);
@@ -318,6 +327,7 @@ describe('daily plan api', () => {
           durationMs: 1000,
           result: 'solved',
           movesPlayed: 1,
+          moves: USER_MOVES,
         }),
       }),
     );
@@ -338,6 +348,7 @@ describe('daily plan api', () => {
         durationMs: 1200,
         result: 'solved',
         movesPlayed: 1,
+        moves: USER_MOVES,
       });
     }
     expect(calculationChecked).toBe(true);
@@ -385,6 +396,7 @@ describe('daily plan api', () => {
           durationMs: 1000,
           result: 'solved',
           movesPlayed: 1,
+          moves: USER_MOVES,
         }),
       }),
     );

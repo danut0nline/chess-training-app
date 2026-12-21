@@ -4,7 +4,7 @@ import { decrypt, encrypt, pkceChallenge } from '../crypto.ts';
 import { createDb, migrate } from '../db.ts';
 import { seededShuffle } from '../random.ts';
 
-const KEY = 'dGVzdC1rZXktZm9yLXVuaXQtdGVzdHMtb25seS0xMjM0NTY3OA==';
+const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 
 describe('token encryption', () => {
   it('round-trips', () => {

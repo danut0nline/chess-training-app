@@ -7,9 +7,17 @@ import { createSession } from '../sessions.ts';
 import type { LichessSubmissionSummary, PuzzleDashboard, StatsDashboard } from '../../shared/lichess.ts';
 import type { NextPuzzle, Run, WoodpeckerSet } from '../../shared/woodpecker.ts';
 
-const KEY = 'dGVzdC1rZXktZm9yLXVuaXQtdGVzdHMtb25seS0xMjM0NTY3OA==';
+const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 
 const jsonOf = <T>(res: Response): Promise<T> => res.json() as Promise<T>;
+
+// The user's moves in a Lichess puzzle solution are the odd-indexed entries
+// (the list starts with the opponent's setup move).
+const userMoves = (solution: string): string[] =>
+  solution
+    .split(' ')
+    .filter(Boolean)
+    .filter((_, index) => index % 2 === 1);
 
 const sampleDashboard = (days: number): PuzzleDashboard => ({
   days,
@@ -133,7 +141,10 @@ const login = async (app: ReturnType<typeof createApp>): Promise<string> => {
   const start = await app.request('http://localhost/api/auth/login');
   expect(start.status).toBe(302);
   const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
-  const callback = await app.request(`http://localhost/api/auth/callback?code=abc&state=${state}`);
+  const stateCookie = (start.headers.get('set-cookie') ?? '').split(';')[0];
+  const callback = await app.request(`http://localhost/api/auth/callback?code=abc&state=${state}`, {
+    headers: { Cookie: stateCookie },
+  });
   expect(callback.status).toBe(302);
   return cookieOf(callback);
 };
@@ -195,6 +206,7 @@ const postAttempt = async (
         durationMs: 1000,
         result,
         movesPlayed: 2,
+        moves: result === 'solved' ? userMoves(puzzle.moves) : [],
       }),
     }),
   );

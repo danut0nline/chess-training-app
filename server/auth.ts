@@ -4,7 +4,14 @@ import type { Config } from './config.ts';
 import { decrypt, encrypt, pkceChallenge, randomToken } from './crypto.ts';
 import type { Db } from './db.ts';
 import { fetchPuzzleRating } from './lichess.ts';
-import { createSession, deleteSession, readSession, SESSION_COOKIE } from './sessions.ts';
+import {
+  createSession,
+  deleteSession,
+  deleteUserSessions,
+  purgeExpiredSessions,
+  readSession,
+  SESSION_COOKIE,
+} from './sessions.ts';
 
 export interface AuthDeps {
   db: Db;
@@ -14,7 +21,6 @@ export interface AuthDeps {
 
 interface TokenResponse {
   access_token: string;
-  refresh_token?: string;
   expires_in: number;
 }
 
@@ -23,17 +29,58 @@ interface Account {
   username: string;
 }
 
+const OAUTH_STATE_COOKIE = 'liu_oauth_state';
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+
+// SEC-04: only relative, same-origin paths are allowed as the post-login
+// redirect target. Absolute URLs, protocol-relative URLs and backslashes all
+// fall back to the application root.
+const safeRedirect = (value: string | undefined, fallback: string): string => {
+  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return fallback;
+  try {
+    const url = new URL(value, 'http://localhost');
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return fallback;
+  }
+};
+
+// SEC-14: minimal structured audit logging for security-relevant events.
+// Never logs tokens or cookies.
+const audit = (event: string, fields: Record<string, unknown> = {}): void => {
+  console.log(JSON.stringify({ event, ...fields, at: new Date().toISOString() }));
+};
+
 export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
   const app = new Hono();
+
+  // SEC-12: opportunistically delete expired OAuth states and sessions so
+  // unauthenticated traffic cannot grow these tables without bound.
+  const purgeExpired = async (): Promise<void> => {
+    await db.execute({ sql: 'DELETE FROM oauth_states WHERE expires_at <= ?', args: [Date.now()] });
+    await purgeExpiredSessions(db);
+  };
 
   app.get('/login', async c => {
     const state = randomToken();
     const verifier = randomToken();
-    const redirectTo = c.req.query('redirect') ?? config.appUrl;
+    const redirectTo = safeRedirect(c.req.query('redirect'), config.appUrl);
     await db.execute({
       sql: 'INSERT INTO oauth_states (state, code_verifier, redirect_to, expires_at) VALUES (?, ?, ?, ?)',
-      args: [state, verifier, redirectTo, Date.now() + 10 * 60 * 1000],
+      args: [state, verifier, redirectTo, Date.now() + OAUTH_STATE_TTL_MS],
     });
+    await purgeExpired();
+
+    // SEC-19: bind the OAuth state to the browser that started the login, so an
+    // attacker cannot pre-start a login and hand the callback URL to a victim.
+    setCookie(c, OAUTH_STATE_COOKIE, state, {
+      httpOnly: true,
+      secure: config.cookieSecure,
+      sameSite: 'Lax',
+      path: '/',
+      maxAge: Math.floor(OAUTH_STATE_TTL_MS / 1000),
+    });
+
     const url = new URL(`${config.lichessHost}/oauth`);
     url.searchParams.set('response_type', 'code');
     url.searchParams.set('client_id', config.oauthClientId);
@@ -49,6 +96,14 @@ export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
     const code = c.req.query('code');
     const state = c.req.query('state');
     if (!code || !state) return c.text('Missing code or state', 400);
+
+    // SEC-19: the callback must present the same state value that was set in
+    // the login cookie.
+    if (getCookie(c, OAUTH_STATE_COOKIE) !== state) {
+      audit('oauth_state_mismatch', {});
+      return c.text('Invalid OAuth state', 400);
+    }
+
     const stored = await db.execute({
       sql: 'SELECT code_verifier, redirect_to, expires_at FROM oauth_states WHERE state = ?',
       args: [state],
@@ -68,7 +123,10 @@ export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
         code_verifier: String(row.code_verifier),
       }),
     });
-    if (!tokenRes.ok) return c.text(`Token exchange failed (${tokenRes.status})`, 502);
+    if (!tokenRes.ok) {
+      audit('oauth_token_exchange_failed', { status: tokenRes.status });
+      return c.text('Token exchange failed', 502);
+    }
     const token = (await tokenRes.json()) as TokenResponse;
 
     const accountRes = await fetch(`${config.lichessHost}/api/account`, {
@@ -79,24 +137,28 @@ export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
 
     const now = Date.now();
     await db.execute({
-      sql: `INSERT INTO users (id, username, access_token, refresh_token, token_expires_at, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+      // SEC-18: Lichess tokens are long-lived and refresh tokens are never
+      // used, so the refresh token is not persisted.
+      sql: `INSERT INTO users (id, username, access_token, token_expires_at, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
               username = excluded.username,
               access_token = excluded.access_token,
-              refresh_token = excluded.refresh_token,
+              refresh_token = NULL,
               token_expires_at = excluded.token_expires_at,
               updated_at = excluded.updated_at`,
       args: [
         account.id,
         account.username,
         encrypt(token.access_token, config.tokenEncryptionKey),
-        token.refresh_token ? encrypt(token.refresh_token, config.tokenEncryptionKey) : null,
         now + token.expires_in * 1000,
         now,
         now,
       ],
     });
+
+    // SEC-08: rotate the session on login and revoke any previous sessions.
+    await deleteUserSessions(db, account.id);
     const session = await createSession(db, account.id, config.sessionTtlMs);
     setCookie(c, SESSION_COOKIE, session, {
       httpOnly: true,
@@ -105,7 +167,10 @@ export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
       path: '/',
       maxAge: Math.floor(config.sessionTtlMs / 1000),
     });
-    return c.redirect(String(row.redirect_to ?? config.appUrl));
+    // The one-shot state cookie is left to expire on its own (10 minutes); it
+    // grants nothing and is overwritten by the next login.
+    audit('login_success', { userId: account.id });
+    return c.redirect(safeRedirect(String(row.redirect_to ?? config.appUrl), config.appUrl));
   });
 
   app.get('/me', async c => {
@@ -145,8 +210,13 @@ export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
             headers: { Authorization: `Bearer ${decrypt(String(access), config.tokenEncryptionKey)}` },
           });
       } catch (err) {
-        console.warn('Failed to revoke Lichess token', err);
+        audit('token_revocation_failed', {
+          userId: user.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
+      // SEC-08: log out everywhere by revoking every session for the user.
+      await deleteUserSessions(db, user.id);
     }
     await deleteSession(db, cookie);
     deleteCookie(c, SESSION_COOKIE, { path: '/' });

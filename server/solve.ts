@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto';
 import type { Row } from '@libsql/client';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
-import { requireUser, type Env } from './middleware.ts';
+import { requireUser, requireFetchHeader, type Env } from './middleware.ts';
 import { fetchPuzzleActivity, fetchPuzzleRating, ReconnectError } from './lichess.ts';
 import { pickPuzzlesExcludingReviewCards, puzzlesByIds, themesForPuzzles } from './puzzles.ts';
+import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { rankUserWeaknesses } from './weaknesses.ts';
 import { queueFailedPuzzleStatement, type SqlStatement } from './review.ts';
 import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
@@ -147,9 +148,10 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
         needsReconnect: false,
       } satisfies SolveOverview);
     } catch (err) {
+      console.error('Failed to load the solve overview', err);
       return c.json({
         needsReconnect: true,
-        error: err instanceof Error ? err.message : String(err),
+        error: 'Failed to load your Lichess puzzle rating',
       } satisfies SolveOverview);
     }
   });
@@ -179,7 +181,8 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     try {
       rating = await fetchPuzzleRating(db, config, userId, fetchImpl);
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : String(err), needsReconnect: true }, 409);
+      console.error('Failed to load the Lichess rating for a solve session', err);
+      return c.json({ error: 'Failed to load your Lichess puzzle rating', needsReconnect: true }, 409);
     }
     if (rating === undefined)
       return c.json(
@@ -241,6 +244,8 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
   });
 
   app.get('/sessions/:id/next', async c => {
+    const guard = requireFetchHeader(c);
+    if (guard) return guard;
     const userId = c.get('user').id;
     const row = await getSessionRow(userId, c.req.param('id'));
     if (!row) return c.json({ error: 'Not found' }, 404);
@@ -340,6 +345,12 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     if (!item) return c.json({ error: 'Puzzle does not belong to this session' }, 422);
     if (item.completed_at != null) return c.json({ error: 'Puzzle already completed' }, 409);
 
+    // SEC-16: verify the played moves match the puzzle solution.
+    const [puzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
+    if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+    const moveError = validatePlayedMoves(puzzle.moves, parsed.result, parsed.moves, parsed.failedAtMove);
+    if (moveError) return c.json({ error: moveError }, 422);
+
     const now = Date.now();
     const attemptId = randomUUID();
     const statements: SqlStatement[] = [
@@ -392,9 +403,10 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
       const items = await fetchPuzzleActivity(db, config, c.get('user').id, fetchImpl, Math.min(max, 200));
       return c.json(items);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      console.error('Failed to load the puzzle history', err);
       const needsReconnect = err instanceof ReconnectError;
-      return c.json({ error: message, needsReconnect }, needsReconnect ? 401 : 502);
+      const error = needsReconnect ? err.message : 'Failed to load the puzzle history';
+      return c.json({ error, needsReconnect }, needsReconnect ? 401 : 502);
     }
   });
 
@@ -486,12 +498,15 @@ const validateAttempt = (body: unknown): SolveAttemptInput | { error: string } =
     failedAtMove = toInt(b.failedAtMove, 0);
     if (failedAtMove === undefined) return { error: 'Invalid failedAtMove' };
   }
+  const moves = parsePlayedMoves(b.moves);
+  if (moves === undefined) return { error: 'moves must be a list of UCI moves' };
   return {
     puzzleId: b.puzzleId,
     durationMs,
     result: b.result,
     movesPlayed,
     ...(failedAtMove === undefined ? {} : { failedAtMove }),
+    moves,
   };
 };
 

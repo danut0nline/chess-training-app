@@ -525,6 +525,7 @@ export class WoodpeckerRunPage {
         durationMs,
         result,
         movesPlayed: this.session.userMovesPlayed,
+        moves: this.session.playedUserMoves(),
         ...(result === 'failed' ? { failedAtMove: this.session.userMovesPlayed + 1 } : {}),
       });
       if (this.next) this.next.run = run;

@@ -87,6 +87,8 @@ export interface SolveAttemptInput {
   result: SolveResult;
   movesPlayed: number;
   failedAtMove?: number;
+  /** UCI moves the user actually played (SEC-16). */
+  moves: string[];
 }
 
 export interface SolveCreateInput {

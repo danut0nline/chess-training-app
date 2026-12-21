@@ -34,6 +34,12 @@ export async function deleteSession(db: Db, token: string | undefined): Promise<
   await db.execute({ sql: 'DELETE FROM sessions WHERE id = ?', args: [sha256(token)] });
 }
 
+// SEC-08: revoke every session for a user, used on login (rotation) and
+// logout ("log out everywhere").
+export async function deleteUserSessions(db: Db, userId: string): Promise<void> {
+  await db.execute({ sql: 'DELETE FROM sessions WHERE user_id = ?', args: [userId] });
+}
+
 export async function purgeExpiredSessions(db: Db): Promise<void> {
   await db.execute({ sql: 'DELETE FROM sessions WHERE expires_at <= ?', args: [Date.now()] });
 }

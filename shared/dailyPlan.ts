@@ -73,6 +73,8 @@ export interface DailyPlanAttemptInput {
   result: DailyPlanResult;
   movesPlayed: number;
   failedAtMove?: number;
+  /** UCI moves the user actually played (SEC-16). */
+  moves: string[];
 }
 
 export const DAILY_PLAN_RANDOM_COUNT = 5;

@@ -1,8 +1,19 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 
-const keyOf = (key: string): Buffer => {
+const KEY_BYTES = 32;
+
+// SEC-09: a token-encryption key must be exactly 32 bytes of base64. Short or
+// otherwise non-conforming keys are rejected instead of being silently hashed
+// into a usable AES-256 key.
+export const isValidEncryptionKey = (key: string): boolean => {
+  if (typeof key !== 'string' || key.length === 0) return false;
   const buf = Buffer.from(key, 'base64');
-  return buf.length === 32 ? buf : createHash('sha256').update(key).digest();
+  return buf.length === KEY_BYTES;
+};
+
+const keyOf = (key: string): Buffer => {
+  if (!isValidEncryptionKey(key)) throw new Error('TOKEN_ENCRYPTION_KEY must be a 32-byte base64 string');
+  return Buffer.from(key, 'base64');
 };
 
 // AES-256-GCM, output format: base64(iv).base64(tag).base64(ciphertext)

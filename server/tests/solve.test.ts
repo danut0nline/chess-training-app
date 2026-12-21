@@ -6,14 +6,18 @@ import { createDb, migrate } from '../db.ts';
 import { createSession } from '../sessions.ts';
 import type { SolveNext, SolveOverview, SolveSession, SolveSessionSummary } from '../../shared/solve.ts';
 
-const KEY = 'dGVzdC1rZXktZm9yLXVuaXQtdGVzdHMtb25seS0xMjM0NTY3OA==';
+const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
+// Puzzle solution used across this file; the user's moves are the odd-indexed
+// entries because the list starts with the opponent's setup move.
+const PUZZLE_MOVES = 'a1a2 a8a7';
+const USER_MOVES = ['a8a7'];
 
 const jsonOf = <T>(res: Response): Promise<T> => res.json() as Promise<T>;
 
 const addPuzzle = async (db: ReturnType<typeof createDb>, id: string, rating: number, theme: string) => {
   await db.execute({
     sql: 'INSERT INTO puzzles (id, fen, moves, rating) VALUES (?, ?, ?, ?)',
-    args: [id, 'rk6/8/8/8/8/8/8/6K1 w - - 0 1', 'a1a2 a8a7', rating],
+    args: [id, 'rk6/8/8/8/8/8/8/6K1 w - - 0 1', PUZZLE_MOVES, rating],
   });
   await db.execute({
     sql: 'INSERT INTO puzzle_themes (puzzle_id, theme) VALUES (?, ?)',
@@ -65,7 +69,10 @@ const setup = async (opts: { puzzles?: number } = {}) => {
   const cookieOf = (res: Response): string => (res.headers.get('set-cookie') ?? '').split(';')[0];
   const start = await app.request('http://localhost/api/auth/login');
   const oauthState = new URL(start.headers.get('location')!).searchParams.get('state')!;
-  const callback = await app.request(`http://localhost/api/auth/callback?code=abc&state=${oauthState}`);
+  const stateCookie = (start.headers.get('set-cookie') ?? '').split(';')[0];
+  const callback = await app.request(`http://localhost/api/auth/callback?code=abc&state=${oauthState}`, {
+    headers: { Cookie: stateCookie },
+  });
   const cookie = cookieOf(callback);
   return { app, db, state, cookie };
 };
@@ -164,6 +171,7 @@ describe('puzzle solving api', () => {
       durationMs: 1200,
       result: 'solved',
       movesPlayed: 1,
+      moves: USER_MOVES,
     });
     expect(solved.status).toBe(200);
 
@@ -186,6 +194,7 @@ describe('puzzle solving api', () => {
       durationMs: 1000,
       result: 'solved',
       movesPlayed: 1,
+      moves: USER_MOVES,
     });
     const normalNext2 = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${normal.id}/next`);
     expect(normalNext2.puzzle?.mode).toBe('normal');
@@ -230,6 +239,7 @@ describe('puzzle solving api', () => {
         durationMs: 1000,
         result: 'solved',
         movesPlayed: 1,
+        moves: USER_MOVES,
       });
       expect(recorded.status).toBe(200);
     }
@@ -262,6 +272,7 @@ describe('puzzle solving api', () => {
       result: 'failed',
       movesPlayed: 0,
       failedAtMove: 1,
+      moves: [],
     });
     expect(failed.status).toBe(200);
     const failedSummary = await jsonOf<SolveSessionSummary>(failed);
@@ -279,6 +290,7 @@ describe('puzzle solving api', () => {
       durationMs: 1000,
       result: 'solved',
       movesPlayed: 1,
+      moves: USER_MOVES,
     });
     expect(duplicate.status).toBe(409);
 
@@ -290,6 +302,7 @@ describe('puzzle solving api', () => {
         durationMs: 1200,
         result: 'solved',
         movesPlayed: 1,
+        moves: USER_MOVES,
       });
       expect(recorded.status).toBe(200);
     }
@@ -332,6 +345,7 @@ describe('puzzle solving api', () => {
       durationMs: 1000,
       result: 'solved',
       movesPlayed: 1,
+      moves: USER_MOVES,
     });
     expect(attempted.status).toBe(404);
   });

@@ -98,6 +98,15 @@ export class PuzzleSession {
     return piece?.type === 'p' && (to[1] === '1' || to[1] === '8');
   };
 
+  // The UCI moves the user has played so far (odd-indexed solution moves up to
+  // the current position). Sent to the server so the result can be verified
+  // against the puzzle solution (SEC-16).
+  playedUserMoves = (): string[] => {
+    const played: string[] = [];
+    for (let i = 1; i < this.next; i += 2) played.push(this.moves[i]);
+    return played;
+  };
+
   // SAN of the user's moves in the solution, for the "show solution" option.
   solutionSan = (): string[] => {
     const game = new Chess(this.initialFen);

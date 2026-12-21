@@ -10,8 +10,8 @@ export class Home {
     this.app = app;
   }
 
-  render = () => layout(this.app, h('div.app-home', [`this`.listEndpoints()]));
-  redraw = () => `this`.app.redraw(this.render());
+  render = () => layout(this.app, h('div.app-home', [this.listEndpoints()]));
+  redraw = () => this.app.redraw(this.render());
 
   listEndpoints = () =>
     h(

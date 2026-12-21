@@ -7,6 +7,7 @@ import { requireUser, type Env } from './middleware.ts';
 import { buildReport, type Attempt } from './evaluation.ts';
 import { fetchPuzzleRating, ReconnectError } from './lichess.ts';
 import { libraryInfo, pickPuzzles, puzzlesByIds, setPuzzleIds, themesForPuzzles } from './puzzles.ts';
+import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { rankUserWeaknesses } from './weaknesses.ts';
 import {
   flushPendingSubmissions as flushSubmissions,
@@ -379,6 +380,13 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     });
     if (!belongs.rows.length) return c.json({ error: 'Puzzle does not belong to this set' }, 422);
 
+    // SEC-16: verify the played moves match the puzzle solution before
+    // persisting the attempt or submitting it to Lichess.
+    const [puzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
+    if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+    const moveError = validatePlayedMoves(puzzle.moves, parsed.result, parsed.moves, parsed.failedAtMove);
+    if (moveError) return c.json({ error: moveError }, 422);
+
     const now = Date.now();
     const attemptId = randomUUID();
     try {
@@ -535,6 +543,8 @@ const validateAttempt = (body: unknown, rounds: number): AttemptInput | { error:
   const movesPlayed = toInt(b.movesPlayed, 0);
   if (movesPlayed === undefined || movesPlayed < 0) return { error: 'Invalid movesPlayed' };
   const failedAtMove = b.failedAtMove === undefined ? undefined : toInt(b.failedAtMove, 0);
+  const moves = parsePlayedMoves(b.moves);
+  if (moves === undefined) return { error: 'moves must be a list of UCI moves' };
   return {
     puzzleId: b.puzzleId,
     round,
@@ -542,6 +552,7 @@ const validateAttempt = (body: unknown, rounds: number): AttemptInput | { error:
     result: b.result,
     movesPlayed,
     failedAtMove,
+    moves,
   };
 };
 

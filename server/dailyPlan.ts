@@ -2,9 +2,10 @@ import { Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
-import { requireUser, type Env } from './middleware.ts';
+import { requireUser, requireFetchHeader, type Env } from './middleware.ts';
 import { fetchPuzzleRating } from './lichess.ts';
 import { pickPuzzlesExcludingReviewCards, puzzlesByIds, themesForPuzzles } from './puzzles.ts';
+import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { prepareReviewAttempt, queueFailedPuzzleStatement, type SqlStatement } from './review.ts';
 import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
 import {
@@ -108,10 +109,10 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     try {
       rating = await fetchPuzzleRating(db, config, userId, fetchImpl);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      console.error('Failed to fetch the Lichess rating for the daily plan', err);
       return {
         needsReconnect: true,
-        randomError: message,
+        randomError: 'Failed to load your Lichess puzzle rating',
       };
     }
     if (rating === undefined)
@@ -227,12 +228,16 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
   };
 
   app.get('/overview', async c => {
+    const guard = requireFetchHeader(c);
+    if (guard) return guard;
     const date = c.req.query('date');
     if (!date || !isValidPlanDate(date)) return c.json({ error: 'date must be YYYY-MM-DD' }, 422);
     return c.json(await loadFor(c.get('user').id, date));
   });
 
   app.get('/next', async c => {
+    const guard = requireFetchHeader(c);
+    if (guard) return guard;
     const date = c.req.query('date');
     if (!date || !isValidPlanDate(date)) return c.json({ error: 'date must be YYYY-MM-DD' }, 422);
     const userId = c.get('user').id;
@@ -288,6 +293,12 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     if (!item) return c.json({ error: 'Plan item not found' }, 404);
     if (item.completed_at != null) return c.json({ error: 'Plan item already completed' }, 409);
 
+    // SEC-16: verify the played moves match the puzzle solution.
+    const [puzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
+    if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+    const moveError = validatePlayedMoves(puzzle.moves, parsed.result, parsed.moves, parsed.failedAtMove);
+    if (moveError) return c.json({ error: moveError }, 422);
+
     const kind = parseKind(item.kind);
     const now = Date.now();
     let statements: SqlStatement[];
@@ -307,6 +318,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
           durationMs: parsed.durationMs,
           result: parsed.result,
           movesPlayed: parsed.movesPlayed,
+          moves: parsed.moves,
           ...(parsed.failedAtMove === undefined ? {} : { failedAtMove: parsed.failedAtMove }),
         },
         now,
@@ -432,6 +444,8 @@ const validateAttempt = (body: unknown): DailyPlanAttemptInput | { error: string
     failedAtMove = toInt(b.failedAtMove, 0);
     if (failedAtMove === undefined) return { error: 'Invalid failedAtMove' };
   }
+  const moves = parsePlayedMoves(b.moves);
+  if (moves === undefined) return { error: 'moves must be a list of UCI moves' };
   return {
     date,
     puzzleId: b.puzzleId,
@@ -439,6 +453,7 @@ const validateAttempt = (body: unknown): DailyPlanAttemptInput | { error: string
     result: b.result,
     movesPlayed,
     ...(failedAtMove === undefined ? {} : { failedAtMove }),
+    moves,
   };
 };
 

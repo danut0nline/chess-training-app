@@ -6,3 +6,5 @@
 *.db-shm
 *.db-wal
 /.env
+# pnpm is the package manager; a second lockfile causes drift (SEC-17).
+/package-lock.json

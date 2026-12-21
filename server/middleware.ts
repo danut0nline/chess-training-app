@@ -17,3 +17,11 @@ export const requireUser =
     c.set('user', user);
     await next();
   };
+
+// SEC-11: a few GET handlers mutate state; require the same custom header that
+// the CSRF guard enforces on mutating requests so a cross-site navigation
+// cannot trigger them (browsers do not send custom headers cross-site).
+export const requireFetchHeader = (c: Context): Response | undefined =>
+  c.req.header('x-requested-with') === 'fetch'
+    ? undefined
+    : c.json({ error: 'Missing X-Requested-With header' }, 403);

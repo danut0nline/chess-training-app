@@ -88,6 +88,8 @@ export interface AttemptInput {
   result: 'solved' | 'failed';
   movesPlayed: number;
   failedAtMove?: number;
+  /** UCI moves the user actually played (SEC-16). */
+  moves: string[];
 }
 
 export interface ThemeStat {

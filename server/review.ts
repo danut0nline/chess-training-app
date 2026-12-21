@@ -5,6 +5,7 @@ import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
 import { puzzlesByIds, themesForPuzzles } from './puzzles.ts';
+import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
 import type {
   ReviewAttemptInput,
@@ -233,6 +234,12 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
     const card = cardRes.rows[0];
     if (!card) return c.json({ error: 'Not found' }, 404);
 
+    // SEC-16: verify the played moves match the puzzle solution.
+    const [puzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
+    if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+    const moveError = validatePlayedMoves(puzzle.moves, parsed.result, parsed.moves, parsed.failedAtMove);
+    if (moveError) return c.json({ error: moveError }, 422);
+
     const now = Date.now();
     const prepared = prepareReviewAttempt(userId, card, parsed, now);
     await db.batch(prepared.statements, 'write');
@@ -272,12 +279,15 @@ const validateAttempt = (body: unknown): ReviewAttemptInput | { error: string } 
   const movesPlayed = toInt(b.movesPlayed, 0);
   if (movesPlayed === undefined) return { error: 'Invalid movesPlayed' };
   const failedAtMove = b.failedAtMove === undefined ? undefined : toInt(b.failedAtMove, 0);
+  const moves = parsePlayedMoves(b.moves);
+  if (moves === undefined) return { error: 'moves must be a list of UCI moves' };
   return {
     puzzleId: b.puzzleId,
     durationMs,
     result: b.result,
     movesPlayed,
     ...(failedAtMove === undefined ? {} : { failedAtMove }),
+    moves,
   };
 };
 
