@@ -32,12 +32,42 @@ const renderNavBar = (app: App) =>
   ]);
 
 const endpointNav = () =>
-  h(
-    'ul.navbar-nav.endpoint-nav.flex-row.align-items-center',
-    endpoints.map(e =>
-      h('li.nav-item', h('a.nav-link', { attrs: { ...href(e.path), title: e.desc } }, e.name)),
-    ),
-  );
+  h('ul.navbar-nav.endpoint-nav.flex-row.align-items-center', [
+    h('li.nav-item.dropdown', [
+      h(
+        'a#trainingDropdown.nav-link.dropdown-toggle',
+        {
+          attrs: {
+            href: '#',
+            role: 'button',
+            'data-bs-toggle': 'dropdown',
+            'aria-expanded': false,
+          },
+        },
+        'Training',
+      ),
+      h('ul.dropdown-menu', { attrs: { 'aria-labelledby': 'trainingDropdown' } }, [
+        navItem('/endpoint/daily-plan', 'Daily'),
+        h('li', h('h6.dropdown-header', 'Calculation')),
+        navItem('/endpoint/solve', 'Puzzle solving'),
+        navItem('/endpoint/review', 'Puzzle review'),
+        navItem('/endpoint/hanging', "Don't hang your pieces"),
+      ]),
+    ]),
+    ...endpoints
+      .filter(
+        e =>
+          ![
+            '/endpoint/daily-plan',
+            '/endpoint/solve',
+            '/endpoint/review',
+            '/endpoint/hanging',
+            '/endpoint/rating',
+            '/endpoint/help',
+          ].includes(e.path),
+      )
+      .map(e => h('li.nav-item', h('a.nav-link', { attrs: { ...href(e.path), title: e.desc } }, e.name))),
+  ]);
 
 const userNav = (me: Me) =>
   h('li.nav-item.dropdown', [
@@ -51,16 +81,7 @@ const userNav = (me: Me) =>
           'aria-expanded': false,
         },
       },
-      [
-        me.username,
-        me.puzzleRating === undefined
-          ? undefined
-          : h(
-              'span.badge.text-bg-secondary.ms-2',
-              { attrs: { title: 'Lichess puzzle rating' } },
-              `${me.puzzleRating}`,
-            ),
-      ],
+      me.username,
     ),
     h(
       'ul.dropdown-menu.dropdown-menu-end',
@@ -70,6 +91,23 @@ const userNav = (me: Me) =>
         },
       },
       [
+        h('li', h('h6.dropdown-header', me.username)),
+        h(
+          'li',
+          h(
+            'span.dropdown-item-text',
+            `Lichess rating: ${me.puzzleRating === undefined ? '—' : me.puzzleRating}`,
+          ),
+        ),
+        h(
+          'li',
+          h(
+            'a.dropdown-item',
+            { attrs: href('/endpoint/rating') },
+            `Local rating: ${me.localRating === undefined ? '—' : me.localRating}`,
+          ),
+        ),
+        h('li', h('hr.dropdown-divider')),
         h(
           'li',
           h(
@@ -83,6 +121,8 @@ const userNav = (me: Me) =>
       ],
     ),
   ]);
+
+const navItem = (path: string, label: string) => h('li', h('a.dropdown-item', { attrs: href(path) }, label));
 
 const anonNav = () =>
   h(
@@ -109,6 +149,7 @@ const renderFooter = (app: App, extra?: MaybeVNodes) =>
             linkLi('https://github.com/lichess-org/api-ui', 'Lichess provided sample source code'),
             linkLi('https://github.com/danut0nline/lichess-api-ui', 'Source code of this website'),
             linkLi('https://lichess.org', 'The best chess server'),
+            h('li.mb-2', h('a', { attrs: href('/endpoint/help') }, 'Help')),
           ]),
         ]),
         h('div.col.mb-3', [h('h5', 'Configuration'), h('code', JSON.stringify(app.config, null, 2))]),

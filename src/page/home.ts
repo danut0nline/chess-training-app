@@ -1,7 +1,7 @@
 import { App } from '../app';
 import { h } from 'snabbdom';
 import layout from '../view/layout';
-import { endpoints } from '../endpoints';
+import { homeEndpoints } from '../endpoints';
 import { href } from '../view/util';
 
 export class Home {
@@ -16,7 +16,7 @@ export class Home {
   listEndpoints = () =>
     h(
       'div.list-group.mb-7',
-      endpoints.map(e =>
+      homeEndpoints.map(e =>
         h('a.list-group-item.list-group-item-action', { attrs: href(e.path) }, [
           h('h3', e.name),
           h('span', e.desc),

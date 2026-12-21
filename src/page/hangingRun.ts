@@ -397,6 +397,7 @@ export class HangingRunPage {
       this.run = run;
       this.showFinished();
       await this.loadBests();
+      void this.app.auth.refreshLocalRating?.();
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
     }

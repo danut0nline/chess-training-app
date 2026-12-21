@@ -34,7 +34,7 @@ describe('layout navigation', () => {
     redraw(h('div'));
   });
 
-  it('displays every endpoint link expanded in the navbar', () => {
+  it('groups daily and calculation links in the training dropdown', () => {
     redraw(layout(app(), h('div#content', 'content')));
 
     const header = document.querySelector('header.navbar')!;
@@ -42,13 +42,21 @@ describe('layout navigation', () => {
     const menu = header.querySelector('.ms-auto');
     expect(menu).toBeTruthy();
     expect(menu!.textContent).toContain('User');
-    const navLinks = [...menu!.querySelectorAll('a.nav-link')];
-    for (const endpoint of endpoints) {
-      const link = navLinks.find(anchor => anchor.textContent === endpoint.name);
-      expect(link).toBeTruthy();
-      expect(link?.getAttribute('href')).toBe(url(endpoint.path));
+    const training = header.querySelector('.endpoint-nav .dropdown-menu')!;
+    expect(training.textContent).toContain('Daily');
+    expect(training.textContent).toContain('Calculation');
+    for (const path of ['/endpoint/daily-plan', '/endpoint/solve', '/endpoint/review', '/endpoint/hanging']) {
+      expect(
+        [...training.querySelectorAll('a')].some(anchor => anchor.getAttribute('href') === url(path)),
+      ).toBe(true);
     }
-    expect([...header.querySelectorAll('a')].some(a => a.textContent === 'Endpoints')).toBe(false);
+    expect(
+      [...header.querySelectorAll('.endpoint-nav a')].some(
+        a => a.getAttribute('href') === url('/endpoint/help'),
+      ),
+    ).toBe(false);
+    expect([...document.querySelectorAll('footer a')].some(a => a.textContent === 'Help')).toBe(true);
+    expect(endpoints.some(endpoint => endpoint.path === '/endpoint/help')).toBe(true);
   });
 
   it('keeps the navbar menu compact on small screens', () => {
@@ -58,16 +66,19 @@ describe('layout navigation', () => {
     const brandText = header.querySelector('.navbar-brand .d-none.d-sm-inline');
     expect(brandText?.textContent).toBe('Puzzles with Woodpecker sets');
     expect(header.querySelector('.endpoint-nav')).toBeTruthy();
-    const dropdown = header.querySelector('.dropdown-menu');
+    const dropdown = header.querySelector('#navbarDropdown + .dropdown-menu');
     expect(dropdown?.classList.contains('dropdown-menu-end')).toBe(true);
   });
 
-  it('shows the puzzle rating next to the username', () => {
-    redraw(layout(app({ ...me, puzzleRating: 1500 }), h('div#content', 'content')));
+  it('shows both ratings in the user profile dropdown', () => {
+    redraw(layout(app({ ...me, puzzleRating: 1500, localRating: 1620 }), h('div#content', 'content')));
 
     const menu = document.querySelector('header.navbar .ms-auto')!;
     expect(menu.textContent).toContain('User');
     expect(menu.textContent).toContain('1500');
+    expect(menu.textContent).toContain('Lichess rating: 1500');
+    expect(menu.textContent).toContain('Local rating: 1620');
+    expect(menu.querySelector('a.dropdown-item[href*="endpoint/rating"]')).toBeTruthy();
   });
 
   it('renders breadcrumb links and marks the current page', () => {

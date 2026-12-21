@@ -46,3 +46,7 @@ export const endpoints: Endpoint[] = [
     path: '/endpoint/help',
   },
 ];
+
+export const homeEndpoints = endpoints.filter(
+  endpoint => endpoint.path !== '/endpoint/rating' && endpoint.path !== '/endpoint/help',
+);

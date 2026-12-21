@@ -197,6 +197,7 @@ export class Stats {
         statCard('Avg puzzle rating', String(g.puzzleRatingAvg)),
         statCard('Replay wins', g.replayWins.toLocaleString()),
       ]),
+      renderAccuracyChart(themes),
       h('h2', 'Strengths'),
       renderThemeList(strengths, 'text-bg-success', 'Not enough theme data to identify strengths yet.'),
       h('h2', 'Improvement areas'),
@@ -285,3 +286,40 @@ const renderThemeList = (items: ThemeRow[], badgeClass: string, empty: string) =
         ),
       )
     : h('p.text-body-secondary.mb-4', empty);
+
+const renderAccuracyChart = (themes: ThemeRow[]) => {
+  const rows = [...themes]
+    .filter(theme => theme.results.nb > 0)
+    .sort((a, b) => b.results.nb - a.results.nb)
+    .slice(0, 8);
+  if (!rows.length) return undefined;
+  return h('section.card.mb-4', [
+    h('div.card-body', [
+      h('h2.h5', 'Theme accuracy'),
+      h(
+        'div.d-grid.gap-2',
+        rows.map(theme =>
+          h('div.row.align-items-center.g-2', [
+            h('div.col-4.col-md-3.text-truncate', theme.theme),
+            h(
+              'div.col',
+              h(
+                'div.progress',
+                {
+                  attrs: {
+                    role: 'img',
+                    'aria-label': `${theme.theme}: ${formatPercent(accuracy(theme.results))}`,
+                  },
+                },
+                h('div.progress-bar.bg-primary', {
+                  attrs: { style: `width: ${Math.min(100, accuracy(theme.results) * 100)}%` },
+                }),
+              ),
+            ),
+            h('div.col-auto.small.text-body-secondary', formatPercent(accuracy(theme.results))),
+          ]),
+        ),
+      ),
+    ]),
+  ]);
+};

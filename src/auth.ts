@@ -6,6 +6,7 @@ export interface Me {
   id: string;
   username: string;
   puzzleRating?: number;
+  localRating?: number;
   httpClient: HttpClient; // routes Lichess calls through the backend proxy
 }
 
@@ -28,9 +29,10 @@ export class Auth {
 
   async init() {
     try {
-      const [meRes, ratingRes] = await Promise.all([
+      const [meRes, ratingRes, localRatingRes] = await Promise.all([
         apiFetch('/api/auth/me'),
         apiFetch('/api/auth/puzzle-rating'),
+        apiFetch('/api/rating/overview'),
       ]);
       if (!meRes.ok) return;
       const user = (await meRes.json()) as { id: string; username: string };
@@ -39,19 +41,38 @@ export class Auth {
         const { rating } = (await ratingRes.json()) as { rating?: number };
         if (typeof rating === 'number') this.me.puzzleRating = rating;
       }
+      if (localRatingRes.ok) {
+        const { rating } = (await localRatingRes.json()) as { rating?: number };
+        if (typeof rating === 'number') this.me.localRating = rating;
+      }
     } catch (err) {
       console.error(err);
     }
   }
 
-  // Keeps the navbar rating in sync after a puzzle result was sent to Lichess.
+  // Keeps profile ratings in sync after a puzzle result was recorded.
   async refreshPuzzleRating(): Promise<void> {
+    if (this.me) {
+      try {
+        const res = await apiFetch('/api/auth/puzzle-rating');
+        if (res.ok) {
+          const { rating } = (await res.json()) as { rating?: number };
+          if (typeof rating === 'number') this.me.puzzleRating = rating;
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    await this.refreshLocalRating();
+  }
+
+  async refreshLocalRating(): Promise<void> {
     if (!this.me) return;
     try {
-      const res = await apiFetch('/api/auth/puzzle-rating');
+      const res = await apiFetch('/api/rating/overview');
       if (!res.ok) return;
       const { rating } = (await res.json()) as { rating?: number };
-      if (typeof rating === 'number') this.me.puzzleRating = rating;
+      if (typeof rating === 'number') this.me.localRating = rating;
     } catch (err) {
       console.error(err);
     }

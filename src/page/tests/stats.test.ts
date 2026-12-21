@@ -89,6 +89,8 @@ describe('Stats page', () => {
     expect(text).toContain('(cached)');
     expect(text).toContain('Strengths');
     expect(text).toContain('Improvement areas');
+    expect(text).toContain('Theme accuracy');
+    expect(document.querySelectorAll('.progress-bar.bg-primary')).toHaveLength(2);
     expect(text).toContain('Fork');
     expect(text).toContain('Pin');
     expect(text.indexOf('Fork')).toBeLessThan(text.indexOf('Pin'));

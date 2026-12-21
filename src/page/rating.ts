@@ -65,6 +65,7 @@ export class RatingPage {
       data.games === 0
         ? h('div.alert.alert-info', 'Your rating starts at 1500 and will update as you solve puzzles.')
         : undefined,
+      this.renderModuleChart(data),
       h('h2', 'By module'),
       h('div.table-responsive', [
         h('table.table.table-sm.table-striped', [
@@ -93,6 +94,50 @@ export class RatingPage {
         'This rating is stored by this app and does not change your Lichess rating. Puzzle difficulty and uncertainty use the imported Lichess puzzle ratings.',
       ),
     ]);
+
+  renderModuleChart = (data: AppRatingOverview) =>
+    data.modules.some(module => module.games > 0)
+      ? h('section.card.mb-4', [
+          h('div.card-body', [
+            h('h2.h5', 'Rated results by module'),
+            h(
+              'div.d-grid.gap-2',
+              data.modules
+                .filter(module => module.games > 0)
+                .map(module => {
+                  const wins = Math.max(0, Math.min(module.wins, module.games));
+                  const losses = Math.max(0, module.games - wins);
+                  const winPercent = (wins / module.games) * 100;
+                  return h('div.row.align-items-center.g-2', [
+                    h('div.col-4.col-md-3.text-truncate', MODULE_NAMES[module.module]),
+                    h(
+                      'div.col',
+                      h(
+                        'div.progress',
+                        {
+                          attrs: {
+                            role: 'img',
+                            'aria-label': `${MODULE_NAMES[module.module]}: ${wins} solved, ${losses} failed`,
+                          },
+                        },
+                        [
+                          h('div.progress-bar.bg-success', {
+                            attrs: { style: `width: ${winPercent}%` },
+                          }),
+                          h('div.progress-bar.bg-danger', {
+                            attrs: { style: `width: ${100 - winPercent}%` },
+                          }),
+                        ],
+                      ),
+                    ),
+                    h('div.col-auto.small.text-body-secondary', `${wins} / ${module.games} solved`),
+                  ]);
+                }),
+            ),
+            h('div.small.text-body-secondary.mt-2', 'Solved · Failed'),
+          ]),
+        ])
+      : undefined;
 }
 
 const statCard = (label: string, value: string) =>
