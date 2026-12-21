@@ -1,4 +1,4 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["opencode-agent-memory"]
+  "plugins": ["opencode-agent-memory@0.3.1"]
 }
