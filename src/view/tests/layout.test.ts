@@ -51,6 +51,17 @@ describe('layout navigation', () => {
     expect([...header.querySelectorAll('a')].some(a => a.textContent === 'Endpoints')).toBe(false);
   });
 
+  it('keeps the navbar menu compact on small screens', () => {
+    redraw(layout(app(), h('div#content', 'content')));
+
+    const header = document.querySelector('header.navbar')!;
+    const brandText = header.querySelector('.navbar-brand .d-none.d-sm-inline');
+    expect(brandText?.textContent).toBe('Puzzles with Woodpecker sets');
+    expect(header.querySelector('.endpoint-nav')).toBeTruthy();
+    const dropdown = header.querySelector('.dropdown-menu');
+    expect(dropdown?.classList.contains('dropdown-menu-end')).toBe(true);
+  });
+
   it('shows the puzzle rating next to the username', () => {
     redraw(layout(app({ ...me, puzzleRating: 1500 }), h('div#content', 'content')));
 

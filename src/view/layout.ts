@@ -21,7 +21,7 @@ const renderNavBar = (app: App) =>
           h('img.lichess-logo-white.me-3', {
             attrs: logoAttrs,
           }),
-          'Puzzles with Woodpecker sets',
+          h('span.d-none.d-sm-inline', 'Puzzles with Woodpecker sets'),
         ],
       ),
       h('div.ms-auto.d-flex.flex-wrap.align-items-center.gap-2', [
@@ -33,7 +33,7 @@ const renderNavBar = (app: App) =>
 
 const endpointNav = () =>
   h(
-    'ul.navbar-nav.flex-row.flex-wrap.align-items-center',
+    'ul.navbar-nav.endpoint-nav.flex-row.align-items-center',
     endpoints.map(e =>
       h('li.nav-item', h('a.nav-link', { attrs: { ...href(e.path), title: e.desc } }, e.name)),
     ),

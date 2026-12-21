@@ -1,3 +1,40 @@
 #navbarSupportedContent {
   justify-content: flex-end;
 }
+
+.navbar {
+  .navbar-brand {
+    min-width: 0;
+  }
+
+  .endpoint-nav {
+    min-width: 0;
+
+    @media (min-width: 768px) {
+      flex-wrap: wrap;
+    }
+  }
+
+  .dropdown-menu {
+    max-width: calc(100vw - 2rem);
+  }
+
+  @media (max-width: 767.98px) {
+    .endpoint-nav {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+
+      &::-webkit-scrollbar {
+        display: none;
+      }
+    }
+
+    .nav-link {
+      padding-inline: 0.5rem;
+      font-size: 0.875rem;
+      white-space: nowrap;
+    }
+  }
+}
