@@ -1,6 +1,8 @@
 /dist/
 /node_modules/
 /.vercel/
-/local.db
-/local.db-*
+*.db
+*.db-*
+*.db-shm
+*.db-wal
 /.env
