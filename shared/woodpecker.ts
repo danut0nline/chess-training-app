@@ -107,6 +107,8 @@ export interface RoundStat {
   failed: number;
   accuracy: number;
   avgMs: number;
+  // Total time spent on the cycle, and therefore also summed for the whole run.
+  totalMs: number;
 }
 
 export interface Weakness {

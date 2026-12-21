@@ -94,6 +94,7 @@ export function buildReport(input: ReportInput): Report {
         failed: list.length - solved,
         accuracy: solved / list.length,
         avgMs: avg(list.map(a => a.durationMs)),
+        totalMs: list.reduce((sum, a) => sum + a.durationMs, 0),
       };
     });
 

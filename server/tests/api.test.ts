@@ -224,9 +224,21 @@ describe('woodpecker', () => {
     const [finished] = details.runs;
     expect(finished.status).toBe('finished');
     expect(finished.roundStats.map(r => r.round)).toEqual([1, 2]);
-    expect(finished.roundStats[0]).toMatchObject({ attempts: 3, solved: 2, failed: 1, avgMs: 1000 });
+    expect(finished.roundStats[0]).toMatchObject({
+      attempts: 3,
+      solved: 2,
+      failed: 1,
+      avgMs: 1000,
+      totalMs: 3000,
+    });
     expect(finished.roundStats[0].accuracy).toBeCloseTo(2 / 3);
-    expect(finished.roundStats[1]).toMatchObject({ attempts: 3, solved: 1, failed: 2, avgMs: 1000 });
+    expect(finished.roundStats[1]).toMatchObject({
+      attempts: 3,
+      solved: 1,
+      failed: 2,
+      avgMs: 1000,
+      totalMs: 3000,
+    });
   });
 
   it('only shows the current user data', async () => {

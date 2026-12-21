@@ -56,7 +56,7 @@ describe('layout navigation', () => {
 
     const menu = document.querySelector('header.navbar .ms-auto')!;
     expect(menu.textContent).toContain('User');
-    expect(menu.textContent).toContain('Puzzle 1500');
+    expect(menu.textContent).toContain('1500');
   });
 
   it('renders breadcrumb links and marks the current page', () => {

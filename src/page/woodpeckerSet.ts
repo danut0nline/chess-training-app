@@ -114,6 +114,9 @@ export class WoodpeckerSetPage {
   // active, or the final cycle once it is finished.
   lastRound = (run: Run): RoundStat | undefined => run.roundStats[run.roundStats.length - 1];
 
+  // Total time spent solving the set, summed over every cycle.
+  runTotalMs = (run: Run): number => run.roundStats.reduce((sum, stat) => sum + stat.totalMs, 0);
+
   renderRuns = () => {
     const runs = this.runs ?? [];
     if (!runs.length) return h('p.text-body-secondary', 'No runs yet.');
@@ -132,6 +135,7 @@ export class WoodpeckerSetPage {
           h('th', 'Cycle'),
           h('th', 'Puzzles'),
           h('th', 'Performance'),
+          h('th', 'Time'),
           h('th', 'Started'),
         ]),
       ]),
@@ -151,6 +155,7 @@ export class WoodpeckerSetPage {
             h('td', `${last?.round ?? run.round} / ${run.rounds}`),
             h('td', `${last?.attempts ?? 0} / ${run.setSize}`),
             h('td', last ? `${formatPercent(last.accuracy)} · ${formatDuration(last.avgMs)} avg` : '–'),
+            h('td', last ? formatDuration(this.runTotalMs(run)) : '–'),
             h('td', timeFormat(new Date(run.startedAt))),
           ]);
         }),
@@ -188,7 +193,10 @@ export class WoodpeckerSetPage {
           h('strong', `Cycle ${stat.round} / ${run.rounds}`),
           isLast && run.status === 'active' ? h('span.badge.text-bg-primary.ms-2', 'Current') : undefined,
         ]),
-        h('span', `${formatPercent(stat.accuracy)} accuracy · ${formatDuration(stat.avgMs)} avg`),
+        h(
+          'span',
+          `${formatPercent(stat.accuracy)} accuracy · ${formatDuration(stat.avgMs)} avg · ${formatDuration(stat.totalMs)} total`,
+        ),
       ]),
       h(
         'div.progress.mb-1',

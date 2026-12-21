@@ -50,7 +50,9 @@ describe('buildReport', () => {
     expect(r.totalMs).toBe(9000);
     expect(r.rounds.map(x => x.round)).toEqual([1, 2]);
     expect(r.rounds[0].accuracy).toBeCloseTo(1 / 3);
+    expect(r.rounds[0].totalMs).toBe(6000);
     expect(r.rounds[1].accuracy).toBe(1);
+    expect(r.rounds[1].totalMs).toBe(3000);
     const fork = r.themes.find(t => t.theme === 'fork')!;
     expect(fork.attempts).toBe(3);
     expect(fork.accuracy).toBeCloseTo(1 / 3);

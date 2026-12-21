@@ -38,8 +38,8 @@ const activeRun: Run = {
   total: 25,
   setSize: 20,
   roundStats: [
-    { round: 1, attempts: 20, solved: 16, failed: 4, accuracy: 0.8, avgMs: 12000 },
-    { round: 2, attempts: 5, solved: 3, failed: 2, accuracy: 0.6, avgMs: 8000 },
+    { round: 1, attempts: 20, solved: 16, failed: 4, accuracy: 0.8, avgMs: 12000, totalMs: 240000 },
+    { round: 2, attempts: 5, solved: 3, failed: 2, accuracy: 0.6, avgMs: 8000, totalMs: 40000 },
   ],
 };
 
@@ -91,17 +91,19 @@ describe('WoodpeckerSetPage cycles', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('Cycles per run'));
 
     const headers = [...document.querySelectorAll('table thead th')].map(th => th.textContent);
-    expect(headers).toEqual(['Status', 'Cycle', 'Puzzles', 'Performance', 'Started']);
+    expect(headers).toEqual(['Status', 'Cycle', 'Puzzles', 'Performance', 'Time', 'Started']);
 
     const rows = [...document.querySelectorAll('table tbody tr')];
     expect(rows).toHaveLength(2);
     const cellsOf = (row: Element) => [...row.querySelectorAll('td')].map(td => td.textContent);
-    expect(cellsOf(rows[0]).slice(0, 4)).toEqual(['Active', '2 / 4', '5 / 20', '60% · 0:08 avg']);
-    expect(cellsOf(rows[1]).slice(0, 4)).toEqual(['Active', '1 / 4', '0 / 20', '–']);
+    expect(cellsOf(rows[0]).slice(0, 5)).toEqual(['Active', '2 / 4', '5 / 20', '60% · 0:08 avg', '4:40']);
+    expect(cellsOf(rows[1]).slice(0, 5)).toEqual(['Active', '1 / 4', '0 / 20', '–', '–']);
 
     const text = document.body.textContent;
     expect(text).toContain('Cycle 1 / 4');
     expect(text).toContain('Cycle 2 / 4');
+    expect(text).toContain('80% accuracy · 0:12 avg · 4:00 total');
+    expect(text).toContain('60% accuracy · 0:08 avg · 0:40 total');
     expect(text).toContain('20 / 20 puzzles · 16 solved · 4 failed');
     expect(text).toContain('5 / 20 puzzles · 3 solved · 2 failed');
     expect(text).toContain('Current');

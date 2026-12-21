@@ -81,7 +81,8 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
       sql: `SELECT round, COUNT(*) AS n,
               SUM(CASE WHEN result = 'solved' THEN 1 ELSE 0 END) AS solved,
               SUM(CASE WHEN result = 'failed' THEN 1 ELSE 0 END) AS failed,
-              AVG(duration_ms) AS avg_ms
+              AVG(duration_ms) AS avg_ms,
+              SUM(duration_ms) AS total_ms
             FROM attempts WHERE run_id = ? GROUP BY round ORDER BY round`,
       args: [String(run.id)],
     });
@@ -95,6 +96,7 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
         failed: Number(row.failed),
         accuracy: attempts ? solved / attempts : 0,
         avgMs: Math.round(Number(row.avg_ms ?? 0)),
+        totalMs: Math.round(Number(row.total_ms ?? 0)),
       };
     });
     let solved = 0;

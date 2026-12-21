@@ -237,6 +237,9 @@ export class WoodpeckerRunPage {
 
   isCompleteCalculation = (): boolean => this.next?.run.mode === 'completeCalculation';
 
+  // Total time recorded for the set so far, summed over every cycle.
+  runTotalMs = (): number => this.next?.run.roundStats.reduce((sum, stat) => sum + stat.totalMs, 0) ?? 0;
+
   timerDisplayText = (): string => {
     if (this.isCompleteCalculation()) {
       if (this.pausedMoveRemainingMs !== undefined)
@@ -641,7 +644,7 @@ export class WoodpeckerRunPage {
       ]),
       h(
         'p.lead',
-        `Round ${run.round} of ${run.rounds} · ${done} of ${total} puzzles · ${formatPercent(run.total ? run.solved / run.total : 0)} accuracy`,
+        `Round ${run.round} of ${run.rounds} · ${done} of ${total} puzzles · ${formatPercent(run.total ? run.solved / run.total : 0)} accuracy · ${formatDuration(this.runTotalMs())} total`,
       ),
       h('div.d-flex.align-items-center.gap-2.mb-4', [
         h(
@@ -1009,12 +1012,13 @@ export class WoodpeckerRunPage {
       this.renderSubmissions(),
       h('h3', 'Rounds'),
       table(
-        ['Round', 'Puzzles', 'Accuracy', 'Avg time'],
+        ['Round', 'Puzzles', 'Accuracy', 'Avg time', 'Total time'],
         report.rounds.map(r => [
           String(r.round),
           String(r.attempts),
           formatPercent(r.accuracy),
           formatDuration(r.avgMs),
+          formatDuration(r.totalMs),
         ]),
       ),
       h('h3', 'Themes'),
