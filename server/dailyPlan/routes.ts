@@ -1,0 +1,198 @@
+// Hono wiring for the daily-plan API. Generation, serving and attempt
+// handling live in their own modules; this file owns HTTP concerns.
+
+import { Hono } from 'hono';
+import type { Config } from '../config.ts';
+import type { Db } from '../db.ts';
+import { requireUser, requireFetchHeader, type Env } from '../middleware.ts';
+import { fetchLichessGamePgn } from '../lichessGame.ts';
+import { puzzlesByIds, themesForPuzzles } from '../puzzles.ts';
+import { flushPendingSubmissions, submissionSummary } from '../submissions.ts';
+import { isValidPlanDate, type DailyPlanNext } from '../../shared/dailyPlan.ts';
+import type { HangExercise } from '../../shared/hanging.ts';
+import { ensurePlan } from './generation.ts';
+import { loadFor, loadPlan, parseHangType, parseKind, summaryOf } from './serving.ts';
+import { getPlan, saveSettings } from './store.ts';
+import { validateSettingsUpdate } from './validation.ts';
+import { handleHangingAttempt, handlePlanAttempt, type AttemptDeps } from './attempts.ts';
+
+export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fetch }): Hono<Env> {
+  const { db, config, fetch: fetchImpl } = deps;
+  const app = new Hono<Env>();
+  app.use('*', requireUser(db));
+
+  const attemptDeps: AttemptDeps = {
+    db,
+    config,
+    fetch: fetchImpl,
+    ensurePlan: (userId, planDate) => ensurePlan(db, config, fetchImpl, userId, planDate),
+    loadPlan: (userId, planDate, error) => loadPlan(db, userId, planDate, error),
+  };
+
+  app.get('/overview', async c => {
+    const guard = requireFetchHeader(c);
+    if (guard) return guard;
+    const date = c.req.query('date');
+    if (!date || !isValidPlanDate(date)) return c.json({ error: 'date must be YYYY-MM-DD' }, 422);
+    return c.json(await loadFor(db, config, fetchImpl, c.get('user').id, date));
+  });
+
+  app.post('/settings', async c => {
+    const guard = requireFetchHeader(c);
+    if (guard) return guard;
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const parsed = validateSettingsUpdate(body);
+    if ('error' in parsed) return c.json({ error: parsed.error }, 422);
+
+    const userId = c.get('user').id;
+    await saveSettings(db, userId, parsed.settings);
+
+    const existing = await getPlan(db, userId, parsed.date);
+    let appliedToCurrentPlan = true;
+    if (existing) {
+      const completed = await db.execute({
+        sql: `SELECT COUNT(*) AS n FROM daily_plan_items
+              WHERE user_id = ? AND plan_date = ? AND completed_at IS NOT NULL`,
+        args: [userId, parsed.date],
+      });
+      appliedToCurrentPlan = Number(completed.rows[0]?.n ?? 0) === 0;
+      if (appliedToCurrentPlan) {
+        await db.batch(
+          [
+            {
+              sql: 'DELETE FROM daily_plan_hanging_exercises WHERE user_id = ? AND plan_date = ?',
+              args: [userId, parsed.date],
+            },
+            {
+              sql: 'DELETE FROM daily_plan_items WHERE user_id = ? AND plan_date = ?',
+              args: [userId, parsed.date],
+            },
+            {
+              sql: `UPDATE daily_plans
+                    SET puzzle_rating = NULL, rating_min = NULL, rating_max = NULL,
+                        hanging_ready = 0, blind_ready = 0, settings_applied = 1, updated_at = ?
+                    WHERE user_id = ? AND plan_date = ?`,
+              args: [Date.now(), userId, parsed.date],
+            },
+          ],
+          'write',
+        );
+      } else {
+        await db.execute({
+          sql: 'UPDATE daily_plans SET settings_applied = 0, updated_at = ? WHERE user_id = ? AND plan_date = ?',
+          args: [Date.now(), userId, parsed.date],
+        });
+      }
+    }
+
+    return c.json({
+      plan: await loadFor(db, config, fetchImpl, userId, parsed.date),
+      appliedToCurrentPlan,
+    });
+  });
+
+  app.get('/next', async c => {
+    const guard = requireFetchHeader(c);
+    if (guard) return guard;
+    const date = c.req.query('date');
+    if (!date || !isValidPlanDate(date)) return c.json({ error: 'date must be YYYY-MM-DD' }, 422);
+    const userId = c.get('user').id;
+    const plan = await loadFor(db, config, fetchImpl, userId, date);
+    const pending = await db.execute({
+      sql: `SELECT position, kind, puzzle_id FROM daily_plan_items
+            WHERE user_id = ? AND plan_date = ? AND completed_at IS NULL
+            ORDER BY position LIMIT 1`,
+      args: [userId, date],
+    });
+    const row = pending.rows[0];
+    if (!row) return c.json({ done: true, plan: summaryOf(plan) } satisfies DailyPlanNext);
+
+    const puzzleId = String(row.puzzle_id);
+    const kind = parseKind(row.kind);
+    const position = Number(row.position);
+    if (kind === 'hanging') {
+      const exerciseRes = await db.execute({
+        sql: `SELECT * FROM daily_plan_hanging_exercises
+              WHERE id = ? AND user_id = ? AND plan_date = ?`,
+        args: [puzzleId, userId, date],
+      });
+      const exerciseRow = exerciseRes.rows[0];
+      if (!exerciseRow) return c.json({ error: 'Hanging exercise missing from daily plan' }, 500);
+      const hanging: HangExercise = {
+        id: puzzleId,
+        position: position + 1,
+        type: parseHangType(exerciseRow.type),
+        fen: String(exerciseRow.fen),
+        orientation: String(exerciseRow.fen).split(' ')[1] === 'b' ? 'black' : 'white',
+        prompt: JSON.parse(String(exerciseRow.payload)),
+      };
+      return c.json({
+        done: false,
+        plan: summaryOf(plan),
+        puzzle: {
+          id: puzzleId,
+          fen: hanging.fen,
+          moves: '',
+          rating: Number(exerciseRow.puzzle_rating),
+          themes: [],
+          kind,
+          mode: 'normal',
+          position,
+          index: position + 1,
+          total: plan.counts.total,
+          hanging,
+        },
+      } satisfies DailyPlanNext);
+    }
+    const [puzzle] = await puzzlesByIds(db, [puzzleId]);
+    if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+    const themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
+    return c.json({
+      done: false,
+      plan: summaryOf(plan),
+      puzzle: {
+        ...puzzle,
+        themes,
+        kind,
+        mode: kind === 'calculation' ? 'completeCalculation' : 'normal',
+        position,
+        index: position + 1,
+        total: plan.counts.total,
+      },
+    } satisfies DailyPlanNext);
+  });
+
+  app.get('/puzzles/:puzzleId/game', async c => {
+    const guard = requireFetchHeader(c);
+    if (guard) return guard;
+    const date = c.req.query('date');
+    if (!date || !isValidPlanDate(date)) return c.json({ error: 'date must be YYYY-MM-DD' }, 422);
+    const result = await db.execute({
+      sql: `SELECT p.game_url FROM daily_plan_items i
+            JOIN puzzles p ON p.id = i.puzzle_id
+            WHERE i.user_id = ? AND i.plan_date = ? AND i.puzzle_id = ? AND i.kind = 'blind'`,
+      args: [c.get('user').id, date, c.req.param('puzzleId')],
+    });
+    if (!result.rows[0]) return c.json({ error: 'Blind puzzle not found in this daily plan' }, 404);
+    const game = await fetchLichessGamePgn(result.rows[0].game_url, config, fetchImpl);
+    if ('error' in game) return c.json({ error: game.error }, game.status);
+    return c.json(game);
+  });
+
+  app.post('/attempts', c => handlePlanAttempt(c, attemptDeps));
+
+  app.post('/hanging-attempts', c => handleHangingAttempt(c, attemptDeps));
+
+  app.get('/submissions', async c => c.json(await submissionSummary(db, c.get('user').id)));
+
+  app.post('/submissions/retry', async c =>
+    c.json(await flushPendingSubmissions(db, config, fetchImpl, c.get('user').id)),
+  );
+
+  return app;
+}
