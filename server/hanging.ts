@@ -7,7 +7,7 @@ import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
 import { answersMatch, parseHangType, readJsonBody } from './internal.ts';
 import { generateExercise } from './hangingExercises.ts';
-import { ratingEventStatement } from './rating.ts';
+import { ratingEventStatements } from './rating.ts';
 import { HANG_PATTERN, HANG_POINTS, HANG_TIME_LIMIT_MS } from '../shared/hanging.ts';
 import type {
   HangingAnswer,
@@ -304,7 +304,8 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
             sql: 'UPDATE hanging_exercises SET wrong_attempts = wrong_attempts + 1 WHERE id = ?',
             args: [exerciseId],
           },
-          ratingEventStatement(
+          ...(await ratingEventStatements(
+            db,
             exerciseId,
             userId,
             'hanging',
@@ -312,7 +313,7 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
             Number(exercise.puzzle_deviation),
             false,
             now,
-          ),
+          )),
         ],
         'write',
       );
@@ -337,7 +338,8 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
           sql: 'UPDATE hanging_runs SET score = score + ? WHERE id = ? AND user_id = ?',
           args: [HANG_POINTS[type], String(runRow.id), userId],
         },
-        ratingEventStatement(
+        ...(await ratingEventStatements(
+          db,
           exerciseId,
           userId,
           'hanging',
@@ -345,7 +347,7 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
           Number(exercise.puzzle_deviation),
           true,
           Date.now(),
-        ),
+        )),
       ],
       'write',
     );

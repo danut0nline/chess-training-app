@@ -11,7 +11,7 @@ import { puzzlesByIds } from '../puzzles.ts';
 import { validatePlayedMoves } from '../puzzleValidation.ts';
 import { prepareReviewAttempt, queueFailedPuzzleStatement, type SqlStatement } from '../review.ts';
 import { flushPendingSubmissions } from '../submissions.ts';
-import { ratingEventStatement } from '../rating.ts';
+import { ratingEventStatements } from '../rating.ts';
 import type { DailyPlan } from '../../shared/dailyPlan.ts';
 import type { HangingAnswer } from '../../shared/hanging.ts';
 import { parseKind, summaryOf } from './serving.ts';
@@ -76,7 +76,8 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
     );
     statements = [
       ...prepared.statements,
-      ratingEventStatement(
+      ...(await ratingEventStatements(
+        db,
         prepared.attemptId,
         userId,
         'dailyPlan',
@@ -84,7 +85,7 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
         puzzle.ratingDeviation,
         parsed.result === 'solved',
         now,
-      ),
+      )),
       {
         sql: `UPDATE daily_plan_items SET completed_at = ?, result = ?
               WHERE user_id = ? AND plan_date = ? AND puzzle_id = ? AND completed_at IS NULL`,
@@ -120,7 +121,8 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
               VALUES (?, ?, '', ?, 'pending', ?)`,
         args: [attemptId, userId, parsed.puzzleId, now],
       },
-      ratingEventStatement(
+      ...(await ratingEventStatements(
+        db,
         attemptId,
         userId,
         'dailyPlan',
@@ -128,7 +130,7 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
         puzzle.ratingDeviation,
         parsed.result === 'solved',
         now,
-      ),
+      )),
       {
         sql: `UPDATE daily_plan_items SET completed_at = ?, result = ?
               WHERE user_id = ? AND plan_date = ? AND puzzle_id = ? AND completed_at IS NULL`,
@@ -190,7 +192,8 @@ export const handleHangingAttempt = async (c: Context<Env>, deps: AttemptDeps): 
               WHERE id = ? AND user_id = ? AND plan_date = ?`,
         args: [now, parsed.exerciseId, userId, parsed.date],
       },
-      ratingEventStatement(
+      ...(await ratingEventStatements(
+        db,
         parsed.exerciseId,
         userId,
         'dailyPlan',
@@ -198,7 +201,7 @@ export const handleHangingAttempt = async (c: Context<Env>, deps: AttemptDeps): 
         Number(exercise.puzzle_deviation),
         true,
         now,
-      ),
+      )),
     ],
     'write',
   );

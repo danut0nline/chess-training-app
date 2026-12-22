@@ -16,7 +16,7 @@ import {
 } from './submissions.ts';
 import { seededShuffle } from './random.ts';
 import { queueFailedPuzzleStatement } from './review.ts';
-import { ratingEventStatement } from './rating.ts';
+import { ratingEventStatements } from './rating.ts';
 import { THEMES } from '../shared/woodpecker.ts';
 import type {
   AttemptInput,
@@ -508,8 +508,9 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     }
     if (firstAttemptForPuzzle) {
       try {
-        await db.execute(
-          ratingEventStatement(
+        await db.batch(
+          await ratingEventStatements(
+            db,
             attemptId,
             c.get('user').id,
             'woodpecker',
@@ -518,6 +519,7 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
             parsed.result === 'solved',
             now,
           ),
+          'write',
         );
       } catch (err) {
         console.warn('Failed to update the app puzzle rating', err);
