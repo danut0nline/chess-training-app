@@ -30,12 +30,151 @@
     }
 
     .nav-link {
-      padding-inline: 0.5rem;
       white-space: nowrap;
     }
 
     .navbar-brand {
       margin-right: 0.5rem;
+    }
+  }
+}
+
+body > header.navbar.lichess-navbar {
+  --nav-bg: #2e2a24;
+  --nav-hover-bg: #423e37;
+  --nav-color: #bababa;
+  --nav-emphasis: #f0f0f0;
+  --nav-accent: #a3cf62;
+
+  border-bottom: 1px solid #403d39;
+  background: var(--nav-bg);
+
+  .container {
+    min-height: 2.4rem;
+  }
+
+  .navbar-brand,
+  .nav-link {
+    color: var(--nav-color);
+  }
+
+  .navbar-brand {
+    font-weight: 650;
+    white-space: nowrap;
+  }
+
+  .nav-link:hover,
+  .nav-link:focus-visible,
+  .navbar-brand:hover {
+    color: var(--nav-emphasis);
+  }
+
+  .nav-link {
+    border-radius: 0.25rem;
+    padding: 0.35rem 0.5rem;
+    font-size: 1.15rem;
+    font-weight: 400;
+    text-transform: uppercase;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .nav-link:hover,
+  .nav-link:focus-visible,
+  .nav-item.show > .nav-link {
+    background: var(--nav-hover-bg);
+  }
+
+  .dropdown-menu {
+    border-color: #403d39;
+    background: #262421;
+    box-shadow: 0 0.35rem 0.9rem rgb(0 0 0 / 25%);
+  }
+
+  .dropdown-header,
+  .dropdown-item-text {
+    color: #99958e;
+  }
+
+  .dropdown-item {
+    color: var(--nav-color);
+
+    &:hover,
+    &:focus {
+      background: var(--nav-hover-bg);
+      color: var(--nav-accent);
+    }
+  }
+
+  .dropdown-divider {
+    border-color: #403d39;
+  }
+
+  .brand-logo-mark {
+    display: block;
+    width: 52px;
+    height: 26px;
+    flex: 0 0 52px;
+    object-fit: contain;
+  }
+
+  .nav-user-name {
+    text-transform: none;
+    letter-spacing: 0;
+  }
+
+  .nav-user-icon {
+    position: relative;
+    display: inline-block;
+    width: 0.95rem;
+    height: 0.95rem;
+    margin-left: 0.35rem;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    vertical-align: -0.15rem;
+
+    &::before {
+      position: absolute;
+      top: 0.12rem;
+      left: 50%;
+      width: 0.23rem;
+      height: 0.23rem;
+      transform: translateX(-50%);
+      border: 1px solid currentColor;
+      border-radius: 50%;
+      content: '';
+    }
+
+    &::after {
+      position: absolute;
+      right: 0.13rem;
+      bottom: 0.1rem;
+      left: 0.13rem;
+      height: 0.26rem;
+      border: 1px solid currentColor;
+      border-radius: 0.4rem 0.4rem 0.25rem 0.25rem;
+      content: '';
+    }
+  }
+
+  .btn-primary {
+    --bs-btn-color: #17210f;
+    --bs-btn-bg: #81b64c;
+    --bs-btn-border-color: #81b64c;
+    --bs-btn-hover-color: #17210f;
+    --bs-btn-hover-bg: #96c65c;
+    --bs-btn-hover-border-color: #96c65c;
+  }
+
+  @media (max-width: 767.98px) {
+    .navbar-brand,
+    .nav-link {
+      font-size: 1rem;
+    }
+
+    .nav-link {
+      padding-inline: 0.35rem;
     }
   }
 }
