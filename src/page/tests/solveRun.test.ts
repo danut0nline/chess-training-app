@@ -356,7 +356,6 @@ describe('SolveRunPage', () => {
         config: { lichessHost: 'https://lichess.org' },
         redraw: appRedraw,
       } as unknown as App,
-      me,
       's1',
     );
     await vi.waitFor(() => expect(apiGet).toHaveBeenCalledWith('/sessions/s1/next'));
