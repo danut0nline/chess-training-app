@@ -22,6 +22,7 @@ import {
   type SolveKind,
   type SolveNext,
   type SolveOverview,
+  type SolvePuzzleGame,
   type SolveResult,
   type SolveSectionCount,
   type SolveSession,
@@ -31,6 +32,7 @@ import {
 
 const MAX_ATTEMPT_MS = 60 * 60 * 1000;
 const MAX_RATING = 4000;
+const MAX_GAME_PGN_BYTES = 512_000;
 // How many of the weakest themes a weakness-training session targets.
 const WEAKNESS_THEME_LIMIT = 5;
 
@@ -39,6 +41,52 @@ interface PickedBand {
   ratingMin: number;
   ratingMax: number;
 }
+
+const lichessGameId = (gameUrl: string | null): string | undefined => {
+  if (!gameUrl) return undefined;
+  try {
+    const url = new URL(gameUrl);
+    if (url.protocol !== 'https:' || !['lichess.org', 'www.lichess.org'].includes(url.hostname))
+      return undefined;
+    const path = url.pathname.split('/').filter(Boolean);
+    const id = path[0] === 'game' ? path[1] : path[0];
+    return id && /^[A-Za-z0-9]{8}$/.test(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const readBoundedText = async (response: Response, maxBytes: number): Promise<string | undefined> => {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    const text = await response.text();
+    return new TextEncoder().encode(text).byteLength <= maxBytes ? text : undefined;
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return undefined;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+};
 
 export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch }): Hono<Env> {
   const { db, config, fetch: fetchImpl } = deps;
@@ -225,6 +273,44 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     const session = await loadSession(c.get('user').id, c.req.param('id'));
     if (!session) return c.json({ error: 'Not found' }, 404);
     return c.json(session);
+  });
+
+  app.get('/sessions/:id/puzzles/:puzzleId/game', async c => {
+    const userId = c.get('user').id;
+    const sessionId = c.req.param('id');
+    const puzzleId = c.req.param('puzzleId');
+    if (!(await getSessionRow(userId, sessionId))) return c.json({ error: 'Not found' }, 404);
+
+    const result = await db.execute({
+      sql: `SELECT p.game_url FROM solve_session_items i
+            JOIN puzzles p ON p.id = i.puzzle_id
+            WHERE i.session_id = ? AND i.puzzle_id = ?`,
+      args: [sessionId, puzzleId],
+    });
+    if (!result.rows[0]) return c.json({ error: 'Puzzle does not belong to this session' }, 404);
+    const gameId = lichessGameId(result.rows[0].game_url == null ? null : String(result.rows[0].game_url));
+    if (!gameId) return c.json({ error: 'The full Lichess game is unavailable for this puzzle' }, 404);
+
+    try {
+      const url = new URL(`/game/export/${gameId}`, config.lichessHost);
+      url.searchParams.set('clocks', 'false');
+      url.searchParams.set('evals', 'false');
+      url.searchParams.set('opening', 'false');
+      const response = await fetchImpl(url, {
+        headers: { Accept: 'application/x-chess-pgn' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) return c.json({ error: 'Could not retrieve the full Lichess game' }, 502);
+      const contentLength = Number(response.headers.get('content-length'));
+      if (Number.isFinite(contentLength) && contentLength > MAX_GAME_PGN_BYTES)
+        return c.json({ error: 'The Lichess game is too large to load' }, 502);
+      const pgn = await readBoundedText(response, MAX_GAME_PGN_BYTES);
+      if (pgn === undefined) return c.json({ error: 'The Lichess game is too large to load' }, 502);
+      return c.json({ pgn } satisfies SolvePuzzleGame);
+    } catch {
+      return c.json({ error: 'Could not retrieve the full Lichess game' }, 502);
+    }
   });
 
   app.delete('/sessions/:id', async c => {

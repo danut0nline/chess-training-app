@@ -52,6 +52,8 @@ const setup = async (opts: { puzzles?: number } = {}) => {
         ...(state.puzzleRating == null ? {} : { perfs: { puzzle: { rating: state.puzzleRating } } }),
       });
     }
+    if (url.includes('/game/export/'))
+      return new Response('1. e4 e5 *', { headers: { 'Content-Type': 'application/x-chess-pgn' } });
     if (url.includes('/api/puzzle/batch/mix')) {
       const body = JSON.parse(String(init?.body ?? '{}')) as { solutions?: { id: string }[] };
       state.submissions++;
@@ -74,7 +76,7 @@ const setup = async (opts: { puzzles?: number } = {}) => {
     headers: { Cookie: stateCookie },
   });
   const cookie = cookieOf(callback);
-  return { app, db, state, cookie };
+  return { app, db, state, cookie, fetchMock };
 };
 
 const authed = (cookie: string, init: RequestInit = {}): RequestInit => {
@@ -180,6 +182,38 @@ describe('puzzle solving api', () => {
     expect(second.puzzle?.kind).toBe('calculation');
     expect(second.puzzle?.mode).toBe('completeCalculation');
     expect(second.puzzle?.index).toBe(2);
+  });
+
+  it('retrieves the original Lichess game from a game URL only for a puzzle in the user session', async () => {
+    const { app, db, cookie, fetchMock } = await setup({ puzzles: 1 });
+    await db.execute({
+      sql: 'UPDATE puzzles SET game_url = ? WHERE id = ?',
+      args: ['https://lichess.org/game/787zsVup/black#48', 'p1'],
+    });
+    const created = await startSolveSession(app, cookie, { selection: 'random', mode: 'normal' });
+    const session = await jsonOf<SolveSessionSummary>(created);
+    await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
+
+    const response = await getJson<{ pgn: string }>(
+      app,
+      cookie,
+      `/api/solve/sessions/${session.id}/puzzles/p1/game`,
+    );
+    expect(response.pgn).toBe('1. e4 e5 *');
+    const gameRequest = fetchMock.mock.calls.find(([input]) =>
+      String(input).includes('/game/export/787zsVup'),
+    );
+    expect(gameRequest).toBeTruthy();
+    expect(String(gameRequest?.[0])).toBe(
+      'https://lichess.org/game/export/787zsVup?clocks=false&evals=false&opening=false',
+    );
+    expect(gameRequest?.[1]?.headers).toEqual({ Accept: 'application/x-chess-pgn' });
+
+    const unrelated = await app.request(
+      'http://localhost/api/solve/sessions/not-owned/puzzles/p1/game',
+      authed(cookie),
+    );
+    expect(unrelated.status).toBe(404);
   });
 
   it('creates single-mode infinite sessions', async () => {

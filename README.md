@@ -76,7 +76,7 @@ Sessions are stored, so you can resume one after a reload. Attempts feed the wea
 
 ## Blind tactics
 
-The **Blind tactics** endpoint (`/endpoint/blind`) uses the same rated puzzle sessions with a frozen board to train visualization. Enter moves in SAN (such as `Nf3`) or UCI (such as `g1f3`); your moves and the opponent replies appear in a live move list. The board reveals the final position after solving or showing the solution. Attempts count toward the same review queue, ratings, and Lichess sync as regular puzzle sessions.
+The **Blind tactics** endpoint (`/endpoint/blind`) uses the full Lichess game for each rated puzzle to train visualization. Choose how many plies to hide before the tactical position (the setting applies to the next puzzle), click a piece to see its legal destinations, then click a destination square. The hidden game moves, your moves and opponent replies appear in the move list while the board stays frozen. You can flip the board, give up, or reveal the final position after solving. Attempts count toward the same review queue, ratings, and Lichess sync as regular puzzle sessions.
 
 ## Don't hang your pieces drill
 

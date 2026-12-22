@@ -1,4 +1,5 @@
 import { h } from 'snabbdom';
+import type { Square } from 'chess.js';
 import { Chessground } from '@lichess-org/chessground';
 import type { Api } from '@lichess-org/chessground/api';
 import type { Config } from '@lichess-org/chessground/config';
@@ -29,11 +30,12 @@ import {
   setSoundEnabled,
 } from '../board/sounds';
 import { PuzzleSession } from '../puzzle/session';
+import { blindPositionFromPgn } from '../puzzle/blindPosition';
 import { apiGet, apiPost } from '../solve/api';
 import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
 import { COMPLETE_CALCULATION_MOVE_MS } from '../../shared/woodpecker';
 import type { LichessSubmissionSummary } from '../../shared/lichess';
-import type { SolveKind, SolveNext, SolveSessionSummary } from '../../shared/solve';
+import type { SolveKind, SolveNext, SolvePuzzleGame, SolveSessionSummary } from '../../shared/solve';
 
 type Phase = 'playing' | 'choice' | 'practice' | 'solution';
 
@@ -46,6 +48,19 @@ const PROMOTION_PIECES: [string, string][] = [
 
 const kindLabel = (kind: SolveKind): string =>
   kind === 'calculation' ? 'Complete calculation' : 'Normal puzzle';
+
+const BLIND_HIDDEN_PLIES_KEY = 'blind-hidden-plies';
+const DEFAULT_BLIND_HIDDEN_PLIES = 4;
+const MAX_BLIND_HIDDEN_PLIES = 100;
+
+const loadBlindHiddenPlies = (): number => {
+  const raw = localStorage.getItem(BLIND_HIDDEN_PLIES_KEY);
+  if (raw === null) return DEFAULT_BLIND_HIDDEN_PLIES;
+  const saved = Number(raw);
+  return Number.isFinite(saved)
+    ? Math.max(0, Math.min(MAX_BLIND_HIDDEN_PLIES, Math.floor(saved)))
+    : DEFAULT_BLIND_HIDDEN_PLIES;
+};
 
 export class SolveRunPage {
   readonly app: App;
@@ -60,9 +75,15 @@ export class SolveRunPage {
   blindFrozenFen?: string;
   blindStartTurn?: 'w' | 'b';
   blindStartMoveNumber = 1;
-  blindInput = '';
-  blindInputEl?: HTMLInputElement;
+  blindInitialMoves: string[] = [];
+  blindSelectedFrom?: string;
+  blindLegalDests: string[] = [];
   blindRevealed = false;
+  blindHiddenPlies = loadBlindHiddenPlies();
+  blindActiveHiddenPlies = this.blindHiddenPlies;
+  blindGameLoading = false;
+  blindGameError?: string;
+  blindGameRequestId = 0;
   promotionOverlayEl?: HTMLElement;
   boardOrientation?: 'white' | 'black';
   loading = false;
@@ -264,6 +285,8 @@ export class SolveRunPage {
   };
 
   promptText = (): string => {
+    if (this.blindMode && (this.phase === 'playing' || (this.phase === 'practice' && !this.practiceSolved)))
+      return 'Click a piece, then click its destination square.';
     if (this.isCompleteCalculation() && this.phase === 'playing') {
       if (this.session && this.session.userMovesPlayed > 0)
         return 'Complete calculation: 3 seconds per move.';
@@ -372,10 +395,13 @@ export class SolveRunPage {
     if (!puzzle) return;
     this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
     this.boardOrientation = this.session.orientation();
-    this.blindFrozenFen = this.session.fen();
-    this.blindStartTurn = this.session.turn();
-    this.blindStartMoveNumber = this.session.game.moveNumber();
-    this.blindInput = '';
+    this.setBlindBoardStart(puzzle.fen);
+    this.blindInitialMoves = [];
+    this.blindActiveHiddenPlies = this.blindHiddenPlies;
+    this.blindGameError = undefined;
+    this.blindGameLoading = this.blindMode;
+    this.blindSelectedFrom = undefined;
+    this.blindLegalDests = [];
     this.blindRevealed = false;
     this.startedAt = Date.now();
     this.paused = false;
@@ -391,9 +417,43 @@ export class SolveRunPage {
     this.feedback = undefined;
     this.attemptSent = false;
     this.pendingAttempt = undefined;
-    this.startTimer();
+    if (this.blindMode) this.updateTimerText();
+    else this.startTimer();
     this.syncBoard();
     if (this.session.lastMove) playBoardSound(this.session.lastMove.capture ? 'capture' : 'move');
+    if (this.blindMode) void this.loadBlindGame(puzzle.id, puzzle.fen, puzzle.moves);
+  };
+
+  loadBlindGame = async (puzzleId: string, puzzleFen: string, puzzleMoves: string) => {
+    const requestId = ++this.blindGameRequestId;
+    try {
+      const { pgn } = await apiGet<SolvePuzzleGame>(`/sessions/${this.sessionId}/puzzles/${puzzleId}/game`);
+      if (requestId !== this.blindGameRequestId || this.next?.puzzle?.id !== puzzleId) return;
+      const setupMove = puzzleMoves.split(/\s+/)[0];
+      if (!setupMove) throw new Error('The puzzle has no setup move.');
+      const position = blindPositionFromPgn(pgn, puzzleFen, setupMove, this.blindActiveHiddenPlies);
+      this.setBlindBoardStart(position.fen);
+      this.blindInitialMoves = position.history;
+      this.syncBoard();
+    } catch (err) {
+      if (requestId !== this.blindGameRequestId || this.next?.puzzle?.id !== puzzleId) return;
+      this.setBlindBoardStart(puzzleFen);
+      this.blindInitialMoves = this.session?.game.history().slice(0, 1) ?? [];
+      this.blindGameError =
+        err instanceof Error
+          ? `Could not use the full Lichess game: ${err.message}`
+          : 'Could not use the full Lichess game.';
+      this.syncBoard();
+    } finally {
+      if (requestId === this.blindGameRequestId && this.next?.puzzle?.id === puzzleId) {
+        this.blindGameLoading = false;
+        if (this.phase === 'playing' && !this.attemptSent && !this.paused) {
+          this.startedAt = Date.now();
+          this.startTimer();
+        }
+        this.redraw();
+      }
+    }
   };
 
   startTimer = () => {
@@ -408,6 +468,24 @@ export class SolveRunPage {
   stopTimer = () => {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+  };
+
+  setBlindBoardStart = (fen: string) => {
+    const fields = fen.split(' ');
+    this.blindFrozenFen = fen;
+    this.blindStartTurn = fields[1] === 'b' ? 'b' : 'w';
+    this.blindStartMoveNumber = Number(fields[5]) || 1;
+  };
+
+  setBlindHiddenPlies = (event: Event) => {
+    const input = event.target as HTMLInputElement;
+    if (!input.value.trim()) return;
+    const parsed = Number(input.value);
+    if (!Number.isFinite(parsed)) return;
+    this.blindHiddenPlies = Math.max(0, Math.min(MAX_BLIND_HIDDEN_PLIES, Math.floor(parsed)));
+    localStorage.setItem(BLIND_HIDDEN_PLIES_KEY, String(this.blindHiddenPlies));
+    input.value = String(this.blindHiddenPlies);
+    this.redraw();
   };
 
   boardConfig = (): Config => {
@@ -463,6 +541,8 @@ export class SolveRunPage {
       this.syncBoard();
       return;
     }
+    this.blindSelectedFrom = undefined;
+    this.blindLegalDests = [];
     if (result === 'wrong') {
       this.handleWrong();
       return;
@@ -494,7 +574,13 @@ export class SolveRunPage {
     this.syncBoard(); // undo the wrong move on the board
     playBoardSound('wrong');
     if (this.phase === 'practice') {
-      this.feedback = { kind: 'info', text: 'Not the solution move - try again (not counted).' };
+      if (this.blindMode) {
+        this.phase = 'choice';
+        this.feedback = {
+          kind: 'info',
+          text: 'Not the solution move - retry or show the solution.',
+        };
+      } else this.feedback = { kind: 'info', text: 'Not the solution move - try again (not counted).' };
       this.redraw();
       return;
     }
@@ -570,9 +656,8 @@ export class SolveRunPage {
     this.pausedMoveRemainingMs = undefined;
     this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
     this.boardOrientation = this.session.orientation();
-    this.blindFrozenFen = this.session.fen();
-    this.blindStartTurn = this.session.turn();
-    this.blindStartMoveNumber = this.session.game.moveNumber();
+    this.blindSelectedFrom = undefined;
+    this.blindLegalDests = [];
     this.blindRevealed = false;
     this.feedback = { kind: 'info', text: 'Retry mode - this will not be counted in the plan.' };
     this.syncBoard();
@@ -590,32 +675,74 @@ export class SolveRunPage {
     this.redraw();
   };
 
-  submitBlindMove = (event: Event) => {
-    event.preventDefault();
+  clickBlindSquare = (square: string) => {
     const session = this.session;
-    const input = this.blindInput.trim();
-    if (!this.blindMode || !session || !input || this.paused) return;
-    if (this.phase !== 'playing' && this.phase !== 'practice') return;
+    const playing = this.phase === 'playing' && !this.attemptSent;
+    const practice = this.phase === 'practice' && !this.practiceSolved;
+    if (
+      !this.blindMode ||
+      !session ||
+      this.paused ||
+      this.loading ||
+      this.blindGameLoading ||
+      (!playing && !practice)
+    )
+      return;
 
-    const normalized = input.toLowerCase().replace(/0/g, 'o');
-    const move = session.game.moves({ verbose: true }).find(candidate => {
-      const uci = `${candidate.from}${candidate.to}${candidate.promotion ?? ''}`.toLowerCase();
-      const san = candidate.san.toLowerCase().replace(/0/g, 'o');
-      return normalized === uci || normalized === san;
-    });
-    if (!move) {
-      this.feedback = {
-        kind: 'info',
-        text: 'Enter a legal move in SAN (for example Nf3) or UCI (for example g1f3).',
-      };
+    if (this.blindSelectedFrom && this.blindLegalDests.includes(square)) {
+      const from = this.blindSelectedFrom;
+      this.blindSelectedFrom = undefined;
+      this.blindLegalDests = [];
+      if (session.needsPromotion(from, square)) {
+        this.pendingPromotion = { from, to: square };
+        this.redraw();
+        return;
+      }
+      this.applyMove(from, square);
+      return;
+    }
+
+    if (this.blindSelectedFrom === square) {
+      this.blindSelectedFrom = undefined;
+      this.blindLegalDests = [];
       this.redraw();
       return;
     }
 
-    this.blindInput = '';
-    if (this.blindInputEl) this.blindInputEl.value = '';
-    this.feedback = undefined;
-    this.applyMove(move.from, move.to, move.promotion);
+    const destinations = session.game
+      .moves({ verbose: true })
+      .filter(move => move.from === square)
+      .map(move => move.to);
+    if (destinations.length) {
+      this.blindSelectedFrom = square;
+      this.blindLegalDests = [...new Set(destinations)];
+      this.feedback = undefined;
+    } else {
+      this.blindSelectedFrom = undefined;
+      this.blindLegalDests = [];
+    }
+    this.redraw();
+  };
+
+  flipBlindBoard = () => {
+    if (!this.blindMode || !this.boardOrientation) return;
+    this.boardOrientation = this.boardOrientation === 'white' ? 'black' : 'white';
+    this.syncBoard();
+    this.redraw();
+  };
+
+  giveUpBlindPuzzle = async () => {
+    if (!this.blindMode || this.phase !== 'playing' || this.attemptSent || this.pendingAttempt) return;
+    this.phase = 'choice';
+    this.feedback = {
+      kind: 'danger',
+      text: 'You gave up - puzzle failed. It has been added to your review queue.',
+    };
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.redraw();
+    const pending = this.postAttempt('failed');
+    this.pendingAttempt = pending;
+    await pending;
   };
 
   choosePromotion = (role: string) => {
@@ -678,7 +805,7 @@ export class SolveRunPage {
             label: this.next?.done
               ? 'Session summary'
               : this.next?.puzzle
-                ? `Puzzle ${this.next.puzzle.index}`
+                ? `${this.blindMode ? 'Blind puzzle' : 'Puzzle'} ${this.next.puzzle.index}`
                 : 'Runner',
           },
         ]),
@@ -797,8 +924,9 @@ export class SolveRunPage {
                 },
               },
             }),
+            this.renderBlindSquareControls(),
             this.renderPromotionOverlay(),
-            this.loading
+            this.loading || this.blindGameLoading
               ? h(
                   'div.d-flex.align-items-center.justify-content-center',
                   {
@@ -811,7 +939,10 @@ export class SolveRunPage {
                   },
                   h('div.d-flex.flex-column.align-items-center.gap-2.text-white', [
                     h('div.spinner-border', { attrs: { 'aria-hidden': 'true' } }),
-                    h('span.fw-semibold', 'Loading puzzle...'),
+                    h(
+                      'span.fw-semibold',
+                      this.blindGameLoading ? 'Loading full game...' : 'Loading puzzle...',
+                    ),
                   ]),
                 )
               : undefined,
@@ -851,8 +982,10 @@ export class SolveRunPage {
           h('div.card-body', [
             h('div.d-flex.justify-content-between.align-items-center.mb-2', [
               h('h3.card-title.mb-0', [
-                puzzle ? `Puzzle ${puzzle.index}` : 'Loading...',
-                puzzle ? h('span.badge.text-bg-info.align-middle.ms-2', kindLabel(puzzle.kind)) : undefined,
+                puzzle ? `${this.blindMode ? 'Blind puzzle' : 'Puzzle'} ${puzzle.index}` : 'Loading...',
+                puzzle && !this.blindMode
+                  ? h('span.badge.text-bg-info.align-middle.ms-2', kindLabel(puzzle.kind))
+                  : undefined,
               ]),
               puzzle
                 ? h(
@@ -890,6 +1023,12 @@ export class SolveRunPage {
               : this.feedback
                 ? h(`div.alert.alert-${this.feedback.kind}`, this.feedback.text)
                 : h('p.text-body-secondary', this.promptText()),
+            this.blindGameError
+              ? h(
+                  'div.alert.alert-warning',
+                  `${this.blindGameError} The puzzle can still be played from its starting position.`,
+                )
+              : undefined,
             this.blindMode ? this.renderBlindMoveList() : undefined,
             this.solutionSan
               ? h('div.mb-3', [
@@ -905,12 +1044,12 @@ export class SolveRunPage {
   };
 
   renderBlindMoveList = () => {
-    const moves = this.session?.game.history().slice(1) ?? [];
+    const moves = [...this.blindInitialMoves, ...(this.session?.game.history().slice(1) ?? [])];
     const startTurn = this.blindStartTurn ?? 'w';
     const initialPly = startTurn === 'w' ? 0 : 1;
     return h('div.card.mb-3', [
       h('div.card-body', [
-        h('h3.h6.card-title', 'Moves since the board froze'),
+        h('h3.h6.card-title', 'In this position the following moves were played'),
         moves.length
           ? h(
               'div.d-flex.flex-wrap.gap-2',
@@ -926,57 +1065,99 @@ export class SolveRunPage {
                 return h('span.badge.text-bg-secondary', `${prefix}${san}`);
               }),
             )
-          : h('p.text-body-secondary.mb-0', 'Your moves and the opponent replies will appear here.'),
+          : h('p.text-body-secondary.mb-0', 'No moves have been played since the board froze.'),
       ]),
     ]);
   };
 
   renderBlindControls = () => {
-    if (this.paused || this.loading) return undefined;
-    const canEnterMove =
-      !this.attemptSent && (this.phase === 'playing' || (this.phase === 'practice' && !this.practiceSolved));
+    if (this.paused || this.loading || this.blindGameLoading) return undefined;
     return h('div', [
-      canEnterMove
-        ? h(
-            'form.mb-3',
-            {
-              on: {
-                submit: this.submitBlindMove,
-              },
-            },
-            [
-              h('label.form-label', { attrs: { for: 'blind-move' } }, 'Your move (SAN or UCI)'),
-              h('div.input-group', [
-                h('input#blind-move.form-control', {
-                  attrs: {
-                    type: 'text',
-                    autocomplete: 'off',
-                    autocapitalize: 'off',
-                    spellcheck: 'false',
-                    placeholder: 'e.g. Nf3 or g1f3',
-                    'aria-label': 'Your move in SAN or UCI',
-                  },
-                  hook: {
-                    insert: vnode => {
-                      this.blindInputEl = vnode.elm as HTMLInputElement;
-                    },
-                    destroy: () => {
-                      this.blindInputEl = undefined;
-                    },
-                  },
-                  on: {
-                    input: (event: Event) => {
-                      this.blindInput = (event.target as HTMLInputElement).value;
-                    },
-                  },
-                }),
-                h('button.btn.btn-primary', { attrs: { type: 'submit' } }, 'Play move'),
-              ]),
-            ],
-          )
-        : undefined,
-      this.renderActions(),
+      h('div.d-flex.flex-wrap.gap-2', [
+        h(
+          'button.btn.btn-sm.btn-outline-secondary',
+          { attrs: { type: 'button' }, on: { click: this.flipBlindBoard } },
+          'Flip board',
+        ),
+        this.phase === 'playing' && !this.attemptSent
+          ? h(
+              'button.btn.btn-sm.btn-outline-danger',
+              { attrs: { type: 'button' }, on: { click: this.giveUpBlindPuzzle } },
+              'Give up',
+            )
+          : undefined,
+        this.renderActions(),
+      ]),
+      h('div.mt-4', [
+        h(
+          'label.form-label',
+          { attrs: { for: 'blind-hidden-plies' } },
+          'How many plies should be hidden? (Updates next Tactic)',
+        ),
+        h('input#blind-hidden-plies.form-control', {
+          attrs: {
+            type: 'number',
+            min: '0',
+            max: String(MAX_BLIND_HIDDEN_PLIES),
+            step: '1',
+            value: String(this.blindHiddenPlies),
+            'aria-describedby': 'blind-hidden-plies-help',
+          },
+          on: { change: this.setBlindHiddenPlies },
+        }),
+        h(
+          'div#blind-hidden-plies-help.form-text',
+          `The next puzzle will begin ${this.blindHiddenPlies} plies before its tactical position.`,
+        ),
+      ]),
     ]);
+  };
+
+  renderBlindSquareControls = () => {
+    if (!this.blindMode || this.blindRevealed || this.paused || this.loading || this.blindGameLoading)
+      return undefined;
+    const orientation = this.boardOrientation ?? 'white';
+    const files = 'abcdefgh';
+    const canMove =
+      (this.phase === 'playing' && !this.attemptSent) || (this.phase === 'practice' && !this.practiceSolved);
+    const possibleFrom = new Set(
+      canMove ? (this.session?.game.moves({ verbose: true }) ?? []).map(move => move.from) : [],
+    );
+    return h(
+      'div.blind-square-controls',
+      {
+        attrs: { role: 'group', 'aria-label': 'Blind puzzle board move controls' },
+      },
+      Array.from({ length: 64 }, (_, index) => {
+        const row = Math.floor(index / 8);
+        const col = index % 8;
+        const file = orientation === 'white' ? col : 7 - col;
+        const rank = orientation === 'white' ? 7 - row : row;
+        const square = `${files[file]}${rank + 1}`;
+        const isSelected = square === this.blindSelectedFrom;
+        const isDestination = this.blindLegalDests.includes(square);
+        return h(
+          'button.blind-square-control',
+          {
+            class: {
+              'blind-square-selected': isSelected,
+              'blind-square-destination': isDestination,
+            },
+            attrs: {
+              type: 'button',
+              'aria-label': isDestination
+                ? `Move to ${square}`
+                : possibleFrom.has(square as Square)
+                  ? `Select piece on ${square}`
+                  : `Square ${square}`,
+              ...(canMove ? {} : { disabled: 'disabled' }),
+            },
+            on: { click: () => this.clickBlindSquare(square) },
+          },
+          isDestination ? h('span.blind-square-dot', { attrs: { 'aria-hidden': 'true' } }) : undefined,
+        );
+      }),
+    );
   };
 
   renderBoardSettingsButton = () =>

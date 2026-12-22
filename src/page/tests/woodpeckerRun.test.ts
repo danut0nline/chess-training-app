@@ -322,25 +322,25 @@ describe('WoodpeckerRunPage', () => {
   it('hides the board size slider and still resizes via the drag handle', async () => {
     const page = await render(next);
     const board = () => document.querySelector<HTMLElement>('.woodpecker-board')!;
-    expect(page.boardSize).toBe(480);
-    expect(board().style.width).toBe('480px');
+    expect(page.boardSize).toBe(720);
+    expect(board().style.width).toBe('720px');
     expect(document.querySelector('#board-size')).toBeNull();
     expect(document.body.textContent).not.toContain('Board size');
 
     const handle = document.querySelector<HTMLButtonElement>('.board-resize-handle')!;
     handle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 100 }));
-    document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 140 }));
-    expect(page.boardSize).toBe(520);
-    expect(board().style.width).toBe('520px');
+    document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 60 }));
+    expect(page.boardSize).toBe(680);
+    expect(board().style.width).toBe('680px');
     expect(localStorage.getItem('woodpecker.boardSize')).toBeNull();
     document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    expect(localStorage.getItem('woodpecker.boardSize')).toBe('520');
-    expect(board().style.width).toBe('520px');
+    expect(localStorage.getItem('woodpecker.boardSize')).toBe('680');
+    expect(board().style.width).toBe('680px');
 
     document
       .querySelector<HTMLButtonElement>('.board-resize-handle')!
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
-    expect(page.boardSize).toBe(500);
+    expect(page.boardSize).toBe(660);
   });
 
   it('restores the saved board size on a new run page', async () => {

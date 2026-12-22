@@ -1,14 +1,131 @@
 @use './bootstrap';
 @use './navbar';
 
+:root[data-bs-theme='dark'] {
+  color-scheme: dark;
+  --bs-body-bg: #161512;
+  --bs-body-color: #bababa;
+  --bs-emphasis-color: #f0f0f0;
+  --bs-secondary-color: #99958e;
+  --bs-secondary-bg: #262421;
+  --bs-tertiary-bg: #302e2b;
+  --bs-border-color: #403d39;
+  --bs-primary: #81b64c;
+  --bs-primary-rgb: 129, 182, 76;
+  --bs-link-color: #a3cf62;
+  --bs-link-hover-color: #c1e185;
+  --bs-success: #81b64c;
+  --bs-success-rgb: 129, 182, 76;
+  --bs-focus-ring-color: rgb(129 182 76 / 35%);
+}
+
+:root[data-bs-theme='light'] {
+  color-scheme: light;
+  --bs-body-bg: #f0f0f0;
+  --bs-body-color: #333;
+  --bs-emphasis-color: #222;
+  --bs-secondary-color: #777;
+  --bs-secondary-bg: #fff;
+  --bs-tertiary-bg: #e7e6e3;
+  --bs-border-color: #d5d2cd;
+  --bs-primary: #629924;
+  --bs-primary-rgb: 98, 153, 36;
+  --bs-link-color: #527f20;
+  --bs-link-hover-color: #3e6417;
+  --bs-success: #629924;
+  --bs-success-rgb: 98, 153, 36;
+  --bs-focus-ring-color: rgb(98 153 36 / 30%);
+}
+
+:root[data-bs-theme='light'] .lichess-logo-white {
+  filter: brightness(0);
+  opacity: 0.7;
+}
+
+body {
+  background: var(--bs-body-bg);
+  color: var(--bs-body-color);
+  font-family: 'Noto Sans', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+}
+
 body > .container {
-  min-height: 60vh;
+  min-height: calc(100vh - 12rem);
+  padding-top: clamp(1.25rem, 3vw, 2rem);
+}
+
+body > header.navbar {
+  border-bottom: 1px solid var(--bs-border-color);
+  background: var(--bs-secondary-bg) !important;
+
+  .navbar-brand,
+  .nav-link {
+    color: var(--bs-body-color);
+  }
+
+  .navbar-brand {
+    font-weight: 650;
+  }
+
+  .nav-link:hover,
+  .nav-link:focus-visible,
+  .navbar-brand:hover {
+    color: var(--bs-emphasis-color);
+  }
+
+  .lichess-logo-white {
+    opacity: 0.85;
+  }
+}
+
+body > footer.bd-footer {
+  border-top: 1px solid var(--bs-border-color);
+  background: var(--bs-secondary-bg) !important;
+}
+
+.card,
+.list-group,
+.dropdown-menu {
+  border-color: var(--bs-border-color);
+  border-radius: 0.3rem;
+}
+
+.card {
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.btn {
+  border-radius: 0.25rem;
+  font-weight: 600;
+}
+
+.btn-primary {
+  --bs-btn-color: #17210f;
+  --bs-btn-bg: var(--bs-primary);
+  --bs-btn-border-color: var(--bs-primary);
+  --bs-btn-hover-color: #111;
+  --bs-btn-hover-bg: color-mix(in srgb, var(--bs-primary), white 12%);
+  --bs-btn-hover-border-color: color-mix(in srgb, var(--bs-primary), white 12%);
+  --bs-btn-active-color: #111;
+  --bs-btn-active-bg: color-mix(in srgb, var(--bs-primary), black 8%);
+  --bs-btn-active-border-color: color-mix(in srgb, var(--bs-primary), black 8%);
+}
+
+.form-control,
+.form-select {
+  border-color: var(--bs-border-color);
+  border-radius: 0.25rem;
+}
+
+.form-control:focus,
+.form-select:focus {
+  border-color: var(--bs-primary);
+  box-shadow: 0 0 0 0.2rem var(--bs-focus-ring-color);
 }
 
 .app-home {
-  --home-ink: #192536;
-  --home-muted: #637084;
-  --home-border: #d7dee7;
+  --home-ink: #333;
+  --home-muted: #777;
+  --home-border: #d5d2cd;
   --home-surface: #fff;
   padding: clamp(1.5rem, 3vw, 2.75rem) 0 1rem;
   color: var(--home-ink);
@@ -20,7 +137,7 @@ body > .container {
   .home-eyebrow,
   .home-panel-kicker {
     margin: 0 0 0.4rem;
-    color: #a45b25;
+    color: var(--bs-primary);
     font-size: 0.75rem;
     font-weight: 700;
     letter-spacing: 0.08em;
@@ -51,7 +168,7 @@ body > .container {
   .home-panel,
   .home-stat-card {
     border: 1px solid var(--home-border);
-    border-radius: 0.85rem;
+    border-radius: 0.35rem;
     background: var(--home-surface);
   }
 
@@ -67,7 +184,7 @@ body > .container {
       right: 0;
       left: 0;
       height: 4px;
-      background: linear-gradient(90deg, #253247, #c87932, #e4a131);
+      background: var(--bs-primary);
       content: '';
     }
 
@@ -96,17 +213,17 @@ body > .container {
     min-width: 12.5rem;
     margin-top: 1.4rem;
     padding: 0.8rem 1rem;
-    border: 1px solid var(--home-ink);
-    border-radius: 0.45rem;
-    background: var(--home-ink);
-    color: #fff;
+    border: 1px solid var(--bs-primary);
+    border-radius: 0.25rem;
+    background: var(--bs-primary);
+    color: #17210f;
     font-weight: 600;
     text-decoration: none;
 
     &:hover,
     &:focus-visible {
-      background: #2b3c53;
-      color: #fff;
+      background: color-mix(in srgb, var(--bs-primary), white 12%);
+      color: #111;
     }
   }
 
@@ -122,7 +239,7 @@ body > .container {
     gap: 0.8rem;
     padding: 0.85rem;
     border: 1px solid var(--home-border);
-    border-radius: 0.8rem;
+    border-radius: 0.35rem;
     background: var(--home-surface);
     color: inherit;
     text-decoration: none;
@@ -133,8 +250,13 @@ body > .container {
     &:hover,
     &:focus-visible {
       transform: translateY(-1px);
-      border-color: #9daaba;
+      border-color: var(--bs-primary);
       color: inherit;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--bs-primary);
+      outline-offset: 2px;
     }
   }
 
@@ -356,30 +478,30 @@ body > .container {
 }
 
 html[data-bs-theme='dark'] .app-home {
-  --home-ink: #e7edf5;
-  --home-muted: #b1bdcb;
-  --home-border: #485362;
-  --home-surface: #2b3038;
+  --home-ink: #e5e3df;
+  --home-muted: #aaa69f;
+  --home-border: #403d39;
+  --home-surface: #262421;
 
   .home-primary-action {
-    border-color: #e4a131;
-    background: #e4a131;
-    color: #172131;
+    border-color: var(--bs-primary);
+    background: var(--bs-primary);
+    color: #17210f;
 
     &:hover,
     &:focus-visible {
-      background: #f0b34e;
-      color: #172131;
+      background: color-mix(in srgb, var(--bs-primary), white 12%);
+      color: #111;
     }
   }
 
   .home-action-button {
-    border-color: #596575;
+    border-color: #514e49;
   }
 
   .home-training-card:hover,
   .home-training-card:focus-visible {
-    background: #343b45;
+    background: #302e2b;
   }
 }
 
@@ -455,6 +577,37 @@ html[data-bs-theme='dark'] .app-home {
 .puzzle-board {
   position: relative;
   max-width: 100%;
+  .blind-square-controls {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    grid-template-rows: repeat(8, minmax(0, 1fr));
+
+    .blind-square-control {
+      position: relative;
+      min-width: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+
+    .blind-square-selected {
+      background: rgb(255 230 0 / 40%);
+    }
+
+    .blind-square-dot {
+      position: absolute;
+      inset: 38%;
+      border-radius: 50%;
+      background: rgb(0 0 0 / 35%);
+      pointer-events: none;
+    }
+  }
+
   .cg-wrap {
     width: 100%;
     aspect-ratio: 1 / 1;

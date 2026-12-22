@@ -121,7 +121,7 @@ export class SolvePage {
         h(
           'p.lead',
           this.blindMode
-            ? 'Train your chess visualization: the board stays frozen while you enter moves and follow the live move list. The board reveals the final position when you solve or reveal the line.'
+            ? 'Train your chess visualization using the full Lichess game: play by selecting a piece and destination on the frozen board, and follow the move list. Choose how many plies to hide; the setting applies to the next puzzle.'
             : 'Solve a focused puzzle session picked from your Lichess rating band (±100). Choose random puzzles or weakness training, and normal or complete calculation mode.',
         ),
         this.error ? h('div.alert.alert-danger', this.error) : undefined,
@@ -139,7 +139,7 @@ export class SolvePage {
       'div.card.mb-4',
       h('div.card-body', [
         h('h2.h5.card-title', 'New blind tactics session'),
-        h('p', 'Enter moves in standard algebraic notation (SAN), such as Nf3, or UCI, such as g1f3.'),
+        h('p', 'Click a piece, then click one of its highlighted legal destination squares to play a move.'),
         h(
           'button.btn.btn-primary.btn-lg',
           {

@@ -95,12 +95,16 @@ export class Help {
         section('Blind tactics', '/endpoint/blind', [
           h(
             'p',
-            'Solve regular rated puzzles without watching the position change. The board remains frozen while a move list shows your moves and the opponent replies.',
+            'Solve regular rated puzzles using their full Lichess game history. The board stays frozen while moves played since that position and your puzzle moves appear in the move list.',
           ),
           h('ul', [
             h('li', [
-              h('strong', 'Enter moves: '),
-              'use standard algebraic notation (SAN), such as Nf3, or UCI, such as g1f3.',
+              h('strong', 'Play moves: '),
+              'click a piece on the frozen board to see its legal destinations, then click the square you want to move to.',
+            ]),
+            h('li', [
+              h('strong', 'Hidden plies: '),
+              'choose how many game plies to hide before the tactical position. Changing the number applies to the next puzzle.',
             ]),
             h('li', [
               h('strong', 'Reveal: '),

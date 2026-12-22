@@ -43,6 +43,10 @@ const basePuzzle = {
   index: 1,
   total: 10,
 };
+const basePgn = `[SetUp "1"]
+[FEN "${basePuzzle.fen}"]
+
+1... Kh8 2. Re8#`;
 
 const nextNormal: SolveNext = {
   done: false,
@@ -101,11 +105,13 @@ describe('SolveRunPage', () => {
     let nextCalls = 0;
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === '/submissions') return undefined as never;
+      if (path.endsWith('/game')) return { pgn: basePgn } as never;
       nextCalls++;
       return (nextCalls === 1 ? first : after) as never;
     });
     const page = new SolveRunPage(app(), me, 's1', blindMode);
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
+    if (blindMode) await vi.waitFor(() => expect(page.blindGameLoading).toBe(false));
     return page;
   };
 
@@ -147,7 +153,7 @@ describe('SolveRunPage', () => {
     expect(document.body.textContent).toContain('Solved');
   });
 
-  it('keeps the board frozen while entering blind moves and reveals the final position when solved', async () => {
+  it('plays blind moves by square selection and reveals the final position when solved', async () => {
     let resolveAttempt!: (value: SolveSessionSummary) => void;
     vi.mocked(apiPost).mockReturnValueOnce(
       new Promise(resolve => {
@@ -155,17 +161,26 @@ describe('SolveRunPage', () => {
       }),
     );
     const page = await render(nextNormal, nextNormal, true);
+    expect(document.body.textContent).toContain('Blind puzzle 1');
+    expect(document.body.textContent).not.toContain('Normal puzzle');
+    expect(document.querySelectorAll('.blind-square-control')).toHaveLength(64);
+    expect(document.querySelector('#blind-move')).toBeNull();
     const frozenFen = page.blindFrozenFen;
     expect(page.board?.state.pieces.get('e1')).toBeTruthy();
     expect(page.board?.state.pieces.get('e8')).toBeUndefined();
+    expect(page.board?.state.pieces.get('g8')).toMatchObject({ color: 'black', role: 'king' });
+    expect(page.board?.state.pieces.get('h8')).toBeUndefined();
+    expect(document.body.textContent).toContain('1... Kh8');
 
-    page.blindInput = 'Re8#';
-    page.submitBlindMove(new Event('submit', { cancelable: true }));
+    document.querySelector<HTMLButtonElement>('[aria-label="Select piece on e1"]')!.click();
+    expect(page.blindLegalDests).toContain('e8');
+    expect(document.querySelector('[aria-label="Move to e8"]')).toBeTruthy();
+    document.querySelector<HTMLButtonElement>('[aria-label="Move to e8"]')!.click();
 
     expect(page.blindRevealed).toBe(true);
     expect(page.board?.state.pieces.get('e1')).toBeUndefined();
     expect(page.board?.state.pieces.get('e8')).toMatchObject({ color: 'white', role: 'rook' });
-    expect(document.body.textContent).toContain('Moves since the board froze');
+    expect(document.body.textContent).toContain('In this position the following moves were played');
     expect(document.body.textContent).toContain('Re8#');
     expect(frozenFen).not.toBe(page.session?.solutionFen());
 
@@ -176,8 +191,8 @@ describe('SolveRunPage', () => {
   it('keeps the blind board frozen after an incorrect legal move', async () => {
     vi.mocked(apiPost).mockResolvedValueOnce(summary);
     const page = await render(nextNormal, nextNormal, true);
-    page.blindInput = 'Re7';
-    page.submitBlindMove(new Event('submit', { cancelable: true }));
+    document.querySelector<HTMLButtonElement>('[aria-label="Select piece on e1"]')!.click();
+    document.querySelector<HTMLButtonElement>('[aria-label="Move to e7"]')!.click();
 
     await vi.waitFor(() =>
       expect(apiPost).toHaveBeenCalledWith(
@@ -189,6 +204,66 @@ describe('SolveRunPage', () => {
     expect(page.board?.state.pieces.get('e1')).toBeTruthy();
     expect(page.board?.state.pieces.get('e7')).toBeUndefined();
     expect(document.body.textContent).toContain('Wrong move');
+  });
+
+  it('allows blind square moves in an uncounted retry after a failed attempt', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce(summary);
+    const page = await render(nextNormal, nextNormal, true);
+    document.querySelector<HTMLButtonElement>('[aria-label="Select piece on e1"]')!.click();
+    document.querySelector<HTMLButtonElement>('[aria-label="Move to e7"]')!.click();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Retry'));
+    page.retry();
+
+    expect(document.body.textContent).toContain('Retry mode');
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="Select piece on e1"]')?.disabled).toBe(
+      false,
+    );
+    document.querySelector<HTMLButtonElement>('[aria-label="Select piece on e1"]')!.click();
+    document.querySelector<HTMLButtonElement>('[aria-label="Move to e8"]')!.click();
+
+    expect(page.practiceSolved).toBe(true);
+    expect(page.board?.state.pieces.get('e8')).toMatchObject({ color: 'white', role: 'rook' });
+    expect(apiPost).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows Retry again after a wrong move during blind retry practice', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce(summary);
+    const page = await render(nextNormal, nextNormal, true);
+
+    const missWithRe7 = () => {
+      document.querySelector<HTMLButtonElement>('[aria-label="Select piece on e1"]')!.click();
+      document.querySelector<HTMLButtonElement>('[aria-label="Move to e7"]')!.click();
+    };
+
+    missWithRe7();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Retry'));
+    page.retry();
+    missWithRe7();
+
+    expect(document.body.textContent).toContain('Not the solution move - retry or show the solution.');
+    expect([...document.querySelectorAll('button')].some(button => button.textContent === 'Retry')).toBe(
+      true,
+    );
+    expect(apiPost).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies the hidden-ply setting to the next blind puzzle and persists it', async () => {
+    const page = await render(nextNormal, nextNormal, true);
+    const setting = document.querySelector<HTMLInputElement>('#blind-hidden-plies')!;
+    setting.value = '0';
+    setting.dispatchEvent(new Event('change'));
+
+    expect(page.blindHiddenPlies).toBe(0);
+    expect(page.blindActiveHiddenPlies).toBe(4);
+    expect(localStorage.getItem('blind-hidden-plies')).toBe('0');
+
+    await page.nextPuzzle();
+    await vi.waitFor(() => expect(page.blindGameLoading).toBe(false));
+
+    expect(page.blindActiveHiddenPlies).toBe(0);
+    expect(page.blindInitialMoves).toEqual([]);
+    expect(page.blindFrozenFen).toBe(page.session?.fen());
   });
 
   it('records a failed puzzle and offers retry, next and solution', async () => {

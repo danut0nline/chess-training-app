@@ -75,6 +75,10 @@ export interface SolveRunPuzzle {
   total: number;
 }
 
+export interface SolvePuzzleGame {
+  pgn: string;
+}
+
 export interface SolveNext {
   done: boolean;
   session: SolveSessionSummary;

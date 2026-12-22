@@ -1,5 +1,5 @@
 const BOARD_SIZE_STORAGE_KEY = 'woodpecker.boardSize';
-export const DEFAULT_BOARD_SIZE = 480;
+export const DEFAULT_BOARD_SIZE = 720;
 const MIN_BOARD_SIZE = 240;
 const MAX_BOARD_SIZE = 720;
 export const BOARD_SIZE_STEP = 20;
