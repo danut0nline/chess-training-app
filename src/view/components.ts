@@ -16,6 +16,35 @@ export const statCard = (label: string, value: string, columns = 'col-md-3') =>
     ),
   );
 
+export interface ProgressBarOptions {
+  label: string;
+  height?: number;
+  variant?: string;
+  showLabel?: boolean;
+}
+
+export const progressBar = (ratio: number, opts: ProgressBarOptions) => {
+  const pct = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+  return h(
+    'div.progress',
+    {
+      attrs: {
+        role: 'progressbar',
+        'aria-valuenow': pct,
+        'aria-valuemin': 0,
+        'aria-valuemax': 100,
+        'aria-label': opts.label,
+        ...(opts.height ? { style: `height: ${opts.height}px` } : {}),
+      },
+    },
+    h(
+      `div.progress-bar${opts.variant ? `.${opts.variant}` : ''}`,
+      { attrs: { style: `width: ${pct}%` } },
+      opts.showLabel ? `${pct}%` : undefined,
+    ),
+  );
+};
+
 export const table = (headers: string[], rows: (string | VNode)[][], alignMiddle = false) =>
   h(`table.table.table-sm.table-striped${alignMiddle ? '.align-middle' : ''}.mb-4`, [
     h(

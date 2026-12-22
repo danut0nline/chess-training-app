@@ -339,18 +339,21 @@ body {
 
   .home-stat-grid {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    // Wrap instead of clipping when four cards no longer fit.
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
     gap: 1rem;
     margin: 1rem 0;
   }
 
   .home-stat-card {
+    min-width: 0;
     min-height: 7.6rem;
     padding: 1rem;
   }
 
   .home-stat-label {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.45rem;
     color: var(--home-muted);
@@ -366,6 +369,7 @@ body {
 
   .home-stat-value {
     display: block;
+    overflow-wrap: anywhere;
     margin-top: 0.55rem;
     font-size: clamp(1.4rem, 2.5vw, 1.85rem);
     letter-spacing: -0.035em;
@@ -452,6 +456,17 @@ body {
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem 1rem;
+  }
+
+  .home-set-meter {
+    display: grid;
+    gap: 0.25rem;
+    margin-top: 0.2rem;
+
+    .progress {
+      height: 4px;
+      margin: 0;
+    }
   }
 
   .home-section-heading {

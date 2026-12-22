@@ -73,6 +73,11 @@ const woodpeckerSets = [
       cyclesCompleted: 1,
       totalCycles: 4,
       lastPlayedAt: 3000,
+      activeCycle: 1,
+      activeCycleCompleted: 12,
+      activeCycleAccuracy: 0.75,
+      activeCycleAvgMs: 12000,
+      lastCycleAccuracy: 0.75,
     },
   },
   {
@@ -92,6 +97,11 @@ const woodpeckerSets = [
       cyclesCompleted: 0,
       totalCycles: 2,
       lastPlayedAt: 5000,
+      activeCycle: 1,
+      activeCycleCompleted: 5,
+      activeCycleAccuracy: 0.8,
+      activeCycleAvgMs: 9000,
+      lastCycleAccuracy: 0.8,
     },
   },
   {
@@ -200,9 +210,17 @@ describe('Home dashboard', () => {
     expect(document.body.textContent).toContain('Forks and pins');
     expect(document.body.textContent).toContain('Fork, Pin');
     expect(document.body.textContent).not.toContain('Older activity');
-    expect(document.body.textContent).toContain('Puzzles completed: 12 / 80');
-    expect(document.body.textContent).toContain('Performance: 75%');
-    expect(document.body.textContent).toContain('Cycles completed: 1 / 4');
+    expect(document.body.textContent).toContain('Set: 12 / 80 puzzles');
+    expect(document.body.textContent).toContain('Cycle 1 / 4: 12 / 20');
+    expect(document.body.textContent).toContain('Accuracy: 75%');
+    // Top KPI row: active cycle accuracy and pace from the most recent set.
+    expect(document.body.textContent).toContain('Active cycle accuracy');
+    expect(document.body.textContent).toContain('80%');
+    expect(document.body.textContent).toContain('Avg sec/puzzle');
+    expect(document.body.textContent).toContain('9.0s');
+    // The plan panel already covers the daily plan, so it is not repeated in
+    // "More ways to train".
+    expect(document.querySelectorAll('.home-training-card')).toHaveLength(3);
     expect(
       document
         .querySelector('.home-woodpecker-panel')!

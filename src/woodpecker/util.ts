@@ -12,3 +12,15 @@ export const formatDuration = (ms: number): string => {
 };
 
 export const formatPercent = (value: number): string => `${Math.round(value * 100)}%`;
+
+// Average seconds per puzzle from milliseconds, e.g. "12.4s".
+export const formatPace = (ms: number): string => `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
+
+// A value already expressed in seconds, e.g. "12.0s".
+export const formatSeconds = (seconds: number): string => `${Math.max(0, seconds).toFixed(1)}s`;
+
+export const formatDelta = (value: number): string => {
+  const pct = Math.round(value * 100);
+  if (pct === 0) return '0%';
+  return `${pct > 0 ? '+' : '−'}${Math.abs(pct)}%`;
+};

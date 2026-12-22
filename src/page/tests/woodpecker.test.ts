@@ -150,6 +150,44 @@ describe('Woodpecker set form', () => {
     );
   });
 
+  it('shows active cycle, set progress and the next cycle target on set cards', async () => {
+    mockGets({
+      '/sets': [
+        {
+          id: 'set1',
+          name: 'Forks',
+          themes: ['fork'],
+          ratingMin: 1000,
+          ratingMax: 2000,
+          puzzleCount: 20,
+          repetitions: 4,
+          mode: 'normal',
+          createdAt: 1,
+          progress: {
+            puzzlesCompleted: 12,
+            totalPuzzles: 80,
+            performance: 0.75,
+            cyclesCompleted: 1,
+            totalCycles: 4,
+            activeCycle: 2,
+            activeCycleCompleted: 5,
+            activeCycleAccuracy: 0.6,
+            activeCycleAvgMs: 8000,
+            lastCycleAccuracy: 0.6,
+          },
+        },
+      ],
+      '/library': { puzzles: 100, themes: [] },
+    });
+
+    new Woodpecker(app());
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Active cycle 2 / 4: 5 / 20 puzzles'));
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('Next cycle target: 60%');
+    expect(text).toContain('Set progress: 12 / 80 puzzles · 1 / 4 cycles');
+    expect(text).toContain('Accuracy: 75%');
+  });
+
   it('explains when weaknesses cannot be ranked and falls back to manual themes', async () => {
     mockGets({
       '/sets': [],
