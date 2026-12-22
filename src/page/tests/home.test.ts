@@ -4,10 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { App } from '../../app';
 import type { Me } from '../../auth';
 import type { ReviewOverview } from '../../../shared/review';
+import type { StatsDashboard } from '../../../shared/lichess';
 import { apiGet } from '../../review/api';
+import { apiGet as woodpeckerApiGet } from '../../woodpecker/api';
+import { fetchStatsDashboard } from '../../stats/api';
 import { Home } from '../home';
 
 vi.mock('../../review/api', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
+vi.mock('../../woodpecker/api', () => ({ apiGet: vi.fn(), apiPost: vi.fn(), apiDelete: vi.fn() }));
+vi.mock('../../stats/api', () => ({ fetchStatsDashboard: vi.fn() }));
 
 const me: Me = {
   id: 'user-1',
@@ -21,6 +26,39 @@ const reviewOverview: ReviewOverview = {
   due: 2,
   total: 7,
   cards: [],
+};
+
+const woodpeckerSets = [
+  {
+    id: 'set-1',
+    name: 'Forks and pins',
+    themes: ['fork', 'pin'],
+    ratingMin: 1000,
+    ratingMax: 2000,
+    puzzleCount: 20,
+    repetitions: 4,
+    mode: 'normal',
+    createdAt: 1,
+  },
+];
+
+const statsDashboard: StatsDashboard = {
+  dashboard: {
+    days: 30,
+    global: { nb: 12, firstWins: 8, replayWins: 2, puzzleRatingAvg: 1500, performance: 1650 },
+    themes: {
+      fork: {
+        theme: 'Fork',
+        results: { nb: 8, firstWins: 6, replayWins: 1, puzzleRatingAvg: 1500, performance: 1700 },
+      },
+      pin: {
+        theme: 'Pin',
+        results: { nb: 4, firstWins: 0, replayWins: 1, puzzleRatingAvg: 1500, performance: 1550 },
+      },
+    },
+  },
+  fetchedAt: 1,
+  cached: true,
 };
 
 describe('Home dashboard', () => {
@@ -41,6 +79,8 @@ describe('Home dashboard', () => {
     patch = init([attributesModule, eventListenersModule, classModule]);
     vnode = patch(document.getElementById('app')!, h('div'));
     vi.mocked(apiGet).mockReset();
+    vi.mocked(woodpeckerApiGet).mockReset();
+    vi.mocked(fetchStatsDashboard).mockReset();
   });
 
   afterEach(() => {
@@ -49,18 +89,41 @@ describe('Home dashboard', () => {
 
   it('shows personalized training actions and live account stats', async () => {
     vi.mocked(apiGet).mockResolvedValueOnce(reviewOverview);
+    vi.mocked(woodpeckerApiGet).mockResolvedValueOnce(woodpeckerSets);
+    vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(statsDashboard);
     new Home(app(me)).redraw();
 
     await vi.waitFor(() => expect(document.body.textContent).toContain('2 puzzles due now'));
+    await vi.waitFor(() => expect(document.querySelector('.home-mini-radar')).toBeTruthy());
 
     expect(document.body.textContent).toContain('Welcome back, danutonline');
     expect(document.body.textContent).toContain('1,560');
     expect(document.body.textContent).toContain('1,842');
     expect(document.body.textContent).toContain('More ways to train');
+    expect(document.querySelector('.home-mini-radar .radar-area')).toBeTruthy();
+    expect(document.querySelector('.home-mini-radar .theme-radar-chart')?.getAttribute('viewBox')).toBe(
+      '0 0 420 300',
+    );
+    expect(document.querySelector<HTMLAnchorElement>('.home-progress-links a')?.getAttribute('href')).toBe(
+      '/endpoint/stats',
+    );
     expect(document.querySelector<HTMLAnchorElement>('.home-primary-action')?.getAttribute('href')).toBe(
       '/endpoint/daily-plan',
     );
+    expect(document.querySelector<HTMLAnchorElement>('.home-set-link')?.getAttribute('href')).toBe(
+      '/endpoint/woodpecker/sets/set-1',
+    );
+    expect(document.body.textContent).toContain('Forks and pins');
+    expect(document.body.textContent).toContain('Fork, Pin');
+    expect(
+      document
+        .querySelector('.home-woodpecker-panel')!
+        .compareDocumentPosition(document.querySelector('.home-plan-panel')!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(apiGet).toHaveBeenCalledWith('/overview');
+    expect(woodpeckerApiGet).toHaveBeenCalledWith('/sets');
+    expect(fetchStatsDashboard).toHaveBeenCalledWith(30, false);
   });
 
   it('offers sign-in and public help to guests without requesting account data', () => {
@@ -74,6 +137,8 @@ describe('Home dashboard', () => {
       '/endpoint/help',
     );
     expect(apiGet).not.toHaveBeenCalled();
+    expect(woodpeckerApiGet).not.toHaveBeenCalled();
+    expect(fetchStatsDashboard).not.toHaveBeenCalled();
   });
 
   it('does not redraw the page after navigation while review data is loading', async () => {
@@ -83,6 +148,8 @@ describe('Home dashboard', () => {
         resolveReview = resolve;
       }),
     );
+    vi.mocked(woodpeckerApiGet).mockResolvedValueOnce([]);
+    vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(statsDashboard);
     const appRedraw = vi.fn(redraw);
     const home = new Home({ ...app(me), redraw: appRedraw } as unknown as App);
 

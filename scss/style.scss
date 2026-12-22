@@ -53,33 +53,195 @@ body > .container {
   padding-top: clamp(1.25rem, 3vw, 2rem);
 }
 
-body > header.navbar {
-  border-bottom: 1px solid var(--bs-border-color);
-  background: var(--bs-secondary-bg) !important;
+body > header.navbar.lichess-navbar {
+  --nav-bg: #2e2a24;
+  --nav-hover-bg: #423e37;
+  --nav-color: #bababa;
+  --nav-emphasis: #f0f0f0;
+  --nav-accent: #a3cf62;
+
+  border-bottom: 1px solid #403d39;
+  background: var(--nav-bg);
+
+  .container {
+    min-height: 2.4rem;
+  }
 
   .navbar-brand,
   .nav-link {
-    color: var(--bs-body-color);
+    color: var(--nav-color);
   }
 
   .navbar-brand {
     font-weight: 650;
+    white-space: nowrap;
   }
 
   .nav-link:hover,
   .nav-link:focus-visible,
   .navbar-brand:hover {
-    color: var(--bs-emphasis-color);
+    color: var(--nav-emphasis);
+  }
+
+  .nav-link {
+    border-radius: 0.25rem;
+    padding: 0.35rem 0.5rem;
+    font-size: 1.15rem;
+    font-weight: 400;
+    text-transform: uppercase;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .nav-link:hover,
+  .nav-link:focus-visible,
+  .nav-item.show > .nav-link {
+    background: var(--nav-hover-bg);
+  }
+
+  .dropdown-menu {
+    border-color: #403d39;
+    background: #262421;
+    box-shadow: 0 0.35rem 0.9rem rgb(0 0 0 / 25%);
+  }
+
+  .dropdown-header,
+  .dropdown-item-text {
+    color: #99958e;
+  }
+
+  .dropdown-item {
+    color: var(--nav-color);
+
+    &:hover,
+    &:focus {
+      background: var(--nav-hover-bg);
+      color: var(--nav-accent);
+    }
+  }
+
+  .dropdown-divider {
+    border-color: #403d39;
+  }
+
+  .brand-logo-mark {
+    display: block;
+    width: 52px;
+    height: 26px;
+    flex: 0 0 52px;
+    object-fit: contain;
+  }
+
+  .nav-user-name {
+    text-transform: none;
+    letter-spacing: 0;
+  }
+
+  .nav-user-icon {
+    position: relative;
+    display: inline-block;
+    width: 0.95rem;
+    height: 0.95rem;
+    margin-left: 0.35rem;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    vertical-align: -0.15rem;
+
+    &::before {
+      position: absolute;
+      top: 0.12rem;
+      left: 50%;
+      width: 0.23rem;
+      height: 0.23rem;
+      transform: translateX(-50%);
+      border: 1px solid currentColor;
+      border-radius: 50%;
+      content: '';
+    }
+
+    &::after {
+      position: absolute;
+      right: 0.13rem;
+      bottom: 0.1rem;
+      left: 0.13rem;
+      height: 0.26rem;
+      border: 1px solid currentColor;
+      border-radius: 0.4rem 0.4rem 0.25rem 0.25rem;
+      content: '';
+    }
   }
 
   .lichess-logo-white {
-    opacity: 0.85;
+    filter: none;
+    opacity: 1;
+  }
+
+  .btn-primary {
+    --bs-btn-color: #17210f;
+    --bs-btn-bg: #81b64c;
+    --bs-btn-border-color: #81b64c;
+    --bs-btn-hover-color: #17210f;
+    --bs-btn-hover-bg: #96c65c;
+    --bs-btn-hover-border-color: #96c65c;
+  }
+
+  @media (max-width: 767.98px) {
+    .navbar-brand,
+    .nav-link {
+      font-size: 1rem;
+    }
+
+    .nav-link {
+      padding-inline: 0.35rem;
+    }
   }
 }
 
 body > footer.bd-footer {
   border-top: 1px solid var(--bs-border-color);
   background: var(--bs-secondary-bg) !important;
+}
+
+.theme-radar-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+
+  .radar-grid {
+    fill: none;
+    stroke: var(--bs-border-color);
+    stroke-width: 1;
+  }
+
+  .radar-axis {
+    stroke: var(--bs-border-color);
+    stroke-width: 1;
+  }
+
+  .radar-area {
+    fill: color-mix(in srgb, var(--bs-warning) 28%, transparent);
+    stroke: var(--bs-warning);
+    stroke-width: 2.5;
+  }
+
+  .radar-point {
+    fill: var(--bs-warning);
+  }
+
+  .radar-label,
+  .radar-scale-label {
+    fill: var(--bs-secondary-color);
+    font-family: inherit;
+  }
+
+  .radar-scale-label {
+    paint-order: stroke;
+    stroke: var(--bs-body-bg);
+    stroke-width: 3px;
+    stroke-linejoin: round;
+  }
 }
 
 .card,
@@ -376,8 +538,60 @@ body > footer.bd-footer {
   }
 
   .home-explore-panel,
-  .home-progress-panel {
+  .home-progress-panel,
+  .home-woodpecker-panel {
     padding: 1.25rem;
+  }
+
+  .home-woodpecker-panel {
+    margin-bottom: 1rem;
+  }
+
+  .home-woodpecker-panel .home-section-heading {
+    align-items: center;
+
+    .home-text-link {
+      margin-top: 0;
+    }
+  }
+
+  .home-set-list {
+    display: grid;
+    gap: 0.35rem;
+  }
+
+  .home-set-link {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.65rem 0.75rem;
+    border-radius: 0.35rem;
+    color: inherit;
+    text-decoration: none;
+
+    &:hover,
+    &:focus-visible {
+      background: color-mix(in srgb, var(--home-surface), var(--home-ink) 6%);
+      color: inherit;
+    }
+  }
+
+  .home-set-copy {
+    display: grid;
+    gap: 0.15rem;
+    min-width: 0;
+
+    strong {
+      font-size: 0.95rem;
+    }
+
+    span {
+      overflow: hidden;
+      color: var(--home-muted);
+      font-size: 0.8rem;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
   }
 
   .home-section-heading {
@@ -438,6 +652,11 @@ body > footer.bd-footer {
       font-size: 0.9rem;
       line-height: 1.5;
     }
+  }
+
+  .home-mini-radar {
+    max-width: 27rem;
+    margin: 0.6rem auto 0;
   }
 
   .home-progress-links {
@@ -549,13 +768,6 @@ html[data-bs-theme='dark'] .app-home {
   justify-content: center;
   align-items: center;
   min-height: 70vh;
-}
-
-.navbar-brand {
-  .lichess-logo-white {
-    opacity: 0.8;
-    max-height: 30px;
-  }
 }
 
 .bd-footer {

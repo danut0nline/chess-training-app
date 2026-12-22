@@ -170,21 +170,24 @@ export class Help {
           ]),
         ]),
 
-        section('Lichess stats', '/endpoint/stats', [
+        section('Ratings & stats', '/endpoint/stats', [
           h(
             'p',
-            'Shows your Lichess puzzle dashboard aggregate for a selectable lookback period, cached per user and refreshed on demand.',
+            'Combines your separate app-owned Glicko-2 rating with your Lichess puzzle dashboard for a selectable lookback period.',
           ),
           h('ul', [
             h('li', [
-              h('strong', 'Source: '),
-              "data comes from your Lichess puzzle dashboard, not from this app's local attempts.",
+              h('strong', 'App rating: '),
+              'uses accepted results across training modules and is stored separately from your Lichess rating.',
             ]),
-            h('li', [h('strong', 'Separation: '), 'Lichess stats are kept separate from Woodpecker stats.']),
+            h('li', [
+              h('strong', 'Lichess stats: '),
+              'come from your Lichess puzzle dashboard and are cached per user, with refresh available on demand.',
+            ]),
           ]),
           h(
             'p.text-body-secondary',
-            'Requires the puzzle:read and puzzle:write OAuth scopes and a connected Lichess session.',
+            'Lichess stats require the puzzle:read and puzzle:write OAuth scopes and a connected Lichess session.',
           ),
         ]),
 

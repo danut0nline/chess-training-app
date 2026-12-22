@@ -10,23 +10,27 @@ export default function (app: App, body: MaybeVNodes, footer?: MaybeVNodes): VNo
 }
 
 const renderNavBar = (app: App) =>
-  h('header.navbar.navbar-expand-md.bg-body-tertiary', [
-    h('div.container.flex-wrap', [
+  h('header.navbar.navbar-expand-md.lichess-navbar', [
+    h('div.container.d-flex.align-items-center', [
       h(
         'a.navbar-brand',
         {
           attrs: href('/'),
         },
         [
-          h('img.lichess-logo-white.me-3', {
-            attrs: logoAttrs,
+          h('img.brand-logo-mark.me-2', {
+            attrs: {
+              src: '/logo_woodpecker_lichess_white.png',
+              alt: '',
+              'aria-hidden': 'true',
+            },
           }),
           h('span.d-none.d-sm-inline', 'Puzzles with Woodpecker sets'),
         ],
       ),
-      h('div.ms-auto.d-flex.flex-wrap.align-items-center.gap-2', [
-        endpointNav(),
-        h('ul.navbar-nav.flex-row.align-items-center', [app.auth.me ? userNav(app.auth.me) : anonNav()]),
+      endpointNav(),
+      h('ul.navbar-nav.flex-row.align-items-center.ms-auto', [
+        app.auth.me ? userNav(app.auth.me) : anonNav(),
       ]),
     ]),
   ]);
@@ -64,7 +68,6 @@ const endpointNav = () =>
             '/endpoint/blind',
             '/endpoint/review',
             '/endpoint/hanging',
-            '/endpoint/rating',
             '/endpoint/stats',
             '/endpoint/help',
           ].includes(e.path),
@@ -84,7 +87,7 @@ const userNav = (me: Me) =>
           'aria-expanded': false,
         },
       },
-      me.username,
+      [h('span.nav-user-name', me.username), h('span.nav-user-icon', { attrs: { 'aria-hidden': 'true' } })],
     ),
     h(
       'ul.dropdown-menu.dropdown-menu-end',
@@ -106,12 +109,11 @@ const userNav = (me: Me) =>
         h(
           'li',
           h(
-            'a.dropdown-item',
-            { attrs: href('/endpoint/rating') },
+            'span.dropdown-item-text',
             `Local rating: ${me.localRating === undefined ? '—' : me.localRating}`,
           ),
         ),
-        navItem('/endpoint/stats', 'Lichess stats'),
+        navItem('/endpoint/stats', 'Ratings & stats'),
         h('li', h('hr.dropdown-divider')),
         h(
           'li',
@@ -163,8 +165,3 @@ const renderFooter = (app: App, extra?: MaybeVNodes) =>
     ]),
   );
 const linkLi = (href: string, text: string) => h('li.mb-2', h('a', { attrs: { href } }, text));
-
-const logoAttrs = {
-  src: 'https://lichess1.org/assets/logo/lichess-white.svg',
-  alt: 'Lichess logo',
-};

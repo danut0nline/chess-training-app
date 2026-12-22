@@ -11,6 +11,9 @@ import { fetchStatsDashboard, StatsApiError } from '../stats/api';
 import { LICHESS_DASHBOARD_DAYS } from '../../shared/lichess';
 import type { PuzzlePerformance, StatsDashboard } from '../../shared/lichess';
 import type { WoodpeckerSet } from '../../shared/woodpecker';
+import { fetchAppRatingOverview } from '../rating/api';
+import type { AppRatingOverview, RatingModule } from '../../shared/rating';
+import { renderThemeRadar } from '../view/themeRadar';
 
 interface ThemeRow {
   key: string;
@@ -23,13 +26,24 @@ const accuracy = (results: PuzzlePerformance): number =>
 
 const failed = (results: PuzzlePerformance): number => Math.max(0, results.nb - results.firstWins);
 
+const MODULE_NAMES: Record<RatingModule, string> = {
+  dailyPlan: 'Daily plan',
+  solve: 'Puzzle solving',
+  woodpecker: 'Woodpecker training',
+  review: 'Puzzle review',
+  hanging: "Don't hang your pieces",
+};
+
 export class Stats {
   readonly app: App;
   readonly me: Me;
   days = 30;
   data?: StatsDashboard;
+  appRating?: AppRatingOverview;
   busy = false;
   error?: string;
+  appRatingError?: string;
+  isActive = true;
   needsReconnect = false;
   reconnectMessage?: string;
   creatingSet = false;
@@ -38,6 +52,7 @@ export class Stats {
     this.app = app;
     this.me = me;
     this.load();
+    void this.loadAppRating();
   }
 
   redraw = () => this.app.redraw(this.render());
@@ -87,7 +102,16 @@ export class Stats {
       }
     }
     this.busy = false;
-    this.redraw();
+    if (this.isActive) this.redraw();
+  };
+
+  loadAppRating = async () => {
+    try {
+      this.appRating = await fetchAppRatingOverview();
+    } catch (err) {
+      this.appRatingError = err instanceof Error ? err.message : String(err);
+    }
+    if (this.isActive) this.redraw();
   };
 
   changeDays = (days: number) => {
@@ -103,23 +127,134 @@ export class Stats {
   render = () =>
     layout(
       this.app,
-      h('div', [
-        breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Lichess stats' }]),
-        h('h1.mt-3', 'Lichess stats'),
-        h(
-          'p.lead',
-          'Your Lichess puzzle dashboard performance, grouped by theme. These stats are separate from Woodpecker stats.',
-        ),
-        this.renderControls(),
-        this.needsReconnect ? this.renderReconnect() : undefined,
-        this.error ? h('div.alert.alert-danger', this.error) : undefined,
-        this.data
-          ? this.renderDashboard(this.data)
-          : this.busy
-            ? h('div.m-5', h('div.spinner-border', { attrs: { role: 'status' } }))
-            : undefined,
-      ]),
+      h(
+        'div',
+        {
+          hook: {
+            destroy: () => {
+              this.isActive = false;
+            },
+          },
+        },
+        [
+          breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Ratings & stats' }]),
+          h('h1.mt-3', 'Ratings & stats'),
+          h('p.lead', 'Your local app rating and Lichess puzzle performance, together in one place.'),
+          this.appRatingError ? h('div.alert.alert-warning', this.appRatingError) : undefined,
+          this.appRating ? this.renderAppRating(this.appRating) : this.renderAppRatingLoading(),
+          h('h2.mt-4', 'Lichess puzzle stats'),
+          h(
+            'p.text-body-secondary',
+            'Review your Lichess puzzle performance and identify themes to improve.',
+          ),
+          this.renderControls(),
+          this.needsReconnect ? this.renderReconnect() : undefined,
+          this.error ? h('div.alert.alert-danger', this.error) : undefined,
+          this.data
+            ? this.renderDashboard(this.data)
+            : this.busy
+              ? h('div.m-5', h('div.spinner-border', { attrs: { role: 'status' } }))
+              : undefined,
+        ],
+      ),
     );
+
+  renderAppRatingLoading = () =>
+    this.appRatingError
+      ? undefined
+      : h('div.d-flex.align-items-center.gap-2.text-body-secondary.mb-4', [
+          h('div.spinner-border.spinner-border-sm', { attrs: { role: 'status' } }),
+          'Loading app rating…',
+        ]);
+
+  renderAppRating = (data: AppRatingOverview) =>
+    h('section.card.mb-4', [
+      h('div.card-body', [
+        h('h2.h4', 'App puzzle rating'),
+        h(
+          'p.text-body-secondary',
+          'A separate Glicko-2 rating, updated from accepted results across all training modules.',
+        ),
+        h('div.row.mb-3', [
+          statCard('App rating', String(data.rating)),
+          statCard('Rating deviation', `±${data.ratingDeviation}`),
+          statCard('Rated puzzles', data.games.toLocaleString()),
+          statCard('Solved', `${data.wins.toLocaleString()} / ${data.games.toLocaleString()}`),
+        ]),
+        data.games === 0
+          ? h('div.alert.alert-info', 'Your rating starts at 1500 and will update as you solve puzzles.')
+          : undefined,
+        this.renderModuleChart(data),
+        h('h3.h5', 'Rated results by module'),
+        this.renderModuleTable(data),
+        h(
+          'p.text-body-secondary.small.mb-0',
+          'This rating is stored by this app and does not change your Lichess rating. Puzzle difficulty and uncertainty use the imported Lichess puzzle ratings.',
+        ),
+      ]),
+    ]);
+
+  renderModuleTable = (data: AppRatingOverview) =>
+    h('div.table-responsive', [
+      h('table.table.table-sm.table-striped.mb-0', [
+        h(
+          'thead',
+          h(
+            'tr',
+            ['Module', 'Rated puzzles', 'Solved', 'Failed'].map(name => h('th', name)),
+          ),
+        ),
+        h(
+          'tbody',
+          data.modules.map(module =>
+            h('tr', [
+              h('td', MODULE_NAMES[module.module]),
+              h('td', String(module.games)),
+              h('td', String(module.wins)),
+              h('td', String(module.losses)),
+            ]),
+          ),
+        ),
+      ]),
+    ]);
+
+  renderModuleChart = (data: AppRatingOverview) =>
+    data.modules.some(module => module.games > 0)
+      ? h(
+          'div.d-grid.gap-2.mb-3',
+          data.modules
+            .filter(module => module.games > 0)
+            .map(module => {
+              const wins = Math.max(0, Math.min(module.wins, module.games));
+              const losses = Math.max(0, module.games - wins);
+              const winPercent = (wins / module.games) * 100;
+              return h('div.row.align-items-center.g-2', [
+                h('div.col-4.col-md-3.text-truncate', MODULE_NAMES[module.module]),
+                h(
+                  'div.col',
+                  h(
+                    'div.progress',
+                    {
+                      attrs: {
+                        role: 'img',
+                        'aria-label': `${MODULE_NAMES[module.module]}: ${wins} solved, ${losses} failed`,
+                      },
+                    },
+                    [
+                      h('div.progress-bar.bg-success', {
+                        attrs: { style: `width: ${winPercent}%` },
+                      }),
+                      h('div.progress-bar.bg-danger', {
+                        attrs: { style: `width: ${100 - winPercent}%` },
+                      }),
+                    ],
+                  ),
+                ),
+                h('div.col-auto.small.text-body-secondary', `${wins} / ${module.games} solved`),
+              ]);
+            }),
+        )
+      : undefined;
 
   renderControls = () => {
     const data = this.data;
@@ -188,6 +323,7 @@ export class Stats {
 
     return h('div', [
       g.nb === 0 ? h('div.alert.alert-info', 'No puzzles played in this period.') : undefined,
+      this.renderThemePerformance(data),
       h('div.row.mb-3', [
         statCard('Performance', String(g.performance)),
         statCard('Puzzles played', g.nb.toLocaleString()),
@@ -224,6 +360,19 @@ export class Stats {
       h('h2', 'Themes'),
       this.renderThemes(themes),
     ]);
+  };
+
+  renderThemePerformance = (data: StatsDashboard) => {
+    const radar = renderThemeRadar(data.dashboard);
+    return radar
+      ? h('section.card.mb-4', [
+          h('div.card-body', [
+            h('h3.h5', 'Areas to improve by theme'),
+            h('p.text-body-secondary', 'Only themes below your overall performance are shown.'),
+            radar,
+          ]),
+        ])
+      : undefined;
   };
 
   renderThemes = (themes: ThemeRow[]) => {

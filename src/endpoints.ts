@@ -36,13 +36,8 @@ export const endpoints: Endpoint[] = [
     path: '/endpoint/hanging',
   },
   {
-    name: 'App rating',
-    desc: 'Your separate Glicko-2 puzzle rating across every training module',
-    path: '/endpoint/rating',
-  },
-  {
-    name: 'Lichess stats',
-    desc: 'Your Lichess puzzle dashboard performance by theme',
+    name: 'Ratings & stats',
+    desc: 'Your app rating and Lichess puzzle dashboard performance',
     path: '/endpoint/stats',
   },
   {
@@ -53,5 +48,5 @@ export const endpoints: Endpoint[] = [
 ];
 
 export const homeEndpoints = endpoints.filter(
-  endpoint => !['/endpoint/rating', '/endpoint/stats', '/endpoint/help'].includes(endpoint.path),
+  endpoint => !['/endpoint/stats', '/endpoint/help'].includes(endpoint.path),
 );

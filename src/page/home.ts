@@ -2,19 +2,32 @@ import { App } from '../app';
 import { h } from 'snabbdom';
 import layout from '../view/layout';
 import type { Me } from '../auth';
-import { apiGet } from '../review/api';
+import { apiGet as reviewApiGet } from '../review/api';
 import type { ReviewOverview } from '../../shared/review';
 import { href } from '../view/util';
+import { apiGet as woodpeckerApiGet } from '../woodpecker/api';
+import type { WoodpeckerSet } from '../../shared/woodpecker';
+import { themeLabel } from '../woodpecker/util';
+import { fetchStatsDashboard } from '../stats/api';
+import type { StatsDashboard } from '../../shared/lichess';
+import { renderThemeRadar } from '../view/themeRadar';
 
 export class Home {
   readonly app: App;
   reviewOverview?: ReviewOverview;
   reviewUnavailable = false;
+  woodpeckerSets?: WoodpeckerSet[];
+  woodpeckerSetsUnavailable = false;
+  stats?: StatsDashboard;
   isActive = true;
 
   constructor(app: App) {
     this.app = app;
-    if (app.auth.me) void this.loadReviewOverview();
+    if (app.auth.me) {
+      void this.loadReviewOverview();
+      void this.loadWoodpeckerSets();
+      void this.loadStats();
+    }
   }
 
   render = () => {
@@ -51,15 +64,34 @@ export class Home {
 
   loadReviewOverview = async () => {
     try {
-      this.reviewOverview = await apiGet<ReviewOverview>('/overview');
+      this.reviewOverview = await reviewApiGet<ReviewOverview>('/overview');
     } catch {
       this.reviewUnavailable = true;
     }
     if (this.isActive) this.redraw();
   };
 
+  loadWoodpeckerSets = async () => {
+    try {
+      this.woodpeckerSets = await woodpeckerApiGet<WoodpeckerSet[]>('/sets');
+    } catch {
+      this.woodpeckerSetsUnavailable = true;
+    }
+    if (this.isActive) this.redraw();
+  };
+
+  loadStats = async () => {
+    try {
+      this.stats = await fetchStatsDashboard(30, false);
+    } catch {
+      // The progress graph is optional on the home page.
+    }
+    if (this.isActive) this.redraw();
+  };
+
   renderDashboard = (me: Me) =>
     h('div.home-dashboard', [
+      this.renderWoodpeckerSets(),
       h('div.home-feature-grid', [
         h('section.home-panel.home-plan-panel', [
           h('div.home-panel-kicker', 'TODAY’S PLAN'),
@@ -152,14 +184,55 @@ export class Home {
         h('section.home-panel.home-progress-panel', [
           h('div.home-panel-kicker', 'YOUR PROGRESS'),
           h('h2', 'Ratings & stats'),
-          h('p', 'See how your app rating develops and explore your Lichess puzzle performance.'),
+          h('p', 'Track your ratings and spot themes to improve.'),
+          this.renderMiniRadar(),
           h('div.home-progress-links', [
-            h('a', { attrs: href('/endpoint/rating') }, 'App rating →'),
-            h('a', { attrs: href('/endpoint/stats') }, 'Lichess stats →'),
+            h('a', { attrs: href('/endpoint/stats') }, 'View ratings & stats →'),
           ]),
         ]),
       ]),
     ]);
+
+  renderWoodpeckerSets = () =>
+    h('section.home-panel.home-woodpecker-panel', [
+      h('div.home-section-heading', [
+        h('div', [h('div.home-panel-kicker', 'WOODPECKER TRAINING'), h('h2', 'Your training sets')]),
+        h('a.home-text-link', { attrs: href('/endpoint/woodpecker') }, 'Manage sets →'),
+      ]),
+      this.woodpeckerSets === undefined
+        ? this.woodpeckerSetsUnavailable
+          ? h('p.text-body-secondary.mb-0', 'Your training sets are unavailable right now.')
+          : h('p.text-body-secondary.mb-0', 'Loading your training sets…')
+        : this.woodpeckerSets.length
+          ? h(
+              'div.home-set-list',
+              this.woodpeckerSets.map(set =>
+                h('a.home-set-link', { attrs: href(`/endpoint/woodpecker/sets/${set.id}`) }, [
+                  h('span.home-set-copy', [
+                    h('strong', set.name),
+                    h(
+                      'span',
+                      `${set.puzzleCount} puzzles × ${set.repetitions} repetitions · ${
+                        set.themes.length ? set.themes.map(themeLabel).join(', ') : 'All themes'
+                      }`,
+                    ),
+                  ]),
+                  h('span.home-training-arrow', { attrs: { 'aria-hidden': 'true' } }, '→'),
+                ]),
+              ),
+            )
+          : h('p.text-body-secondary.mb-0', [
+              'No training sets yet. ',
+              h('a', { attrs: href('/endpoint/woodpecker') }, 'Create your first set'),
+              '.',
+            ]),
+    ]);
+
+  renderMiniRadar = () => {
+    if (!this.stats) return undefined;
+    const radar = renderThemeRadar(this.stats.dashboard, true);
+    return radar ? h('div.home-mini-radar', radar) : undefined;
+  };
 
   renderGuestWelcome = () =>
     h('div.home-guest-grid', [

@@ -5,14 +5,17 @@
 .navbar {
   .navbar-brand {
     min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    margin-right: 1.25rem;
+    padding-block: 0.35rem;
+    font-size: 1.15rem;
   }
 
   .endpoint-nav {
     min-width: 0;
 
-    @media (min-width: 768px) {
-      flex-wrap: wrap;
-    }
+    flex-wrap: nowrap;
   }
 
   .dropdown-menu {
@@ -21,7 +24,6 @@
 
   @media (max-width: 767.98px) {
     .endpoint-nav {
-      flex-wrap: nowrap;
       overflow-x: auto;
       scrollbar-width: none;
       -webkit-overflow-scrolling: touch;
@@ -33,8 +35,11 @@
 
     .nav-link {
       padding-inline: 0.5rem;
-      font-size: 0.875rem;
       white-space: nowrap;
+    }
+
+    .navbar-brand {
+      margin-right: 0.5rem;
     }
   }
 }

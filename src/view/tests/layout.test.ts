@@ -71,6 +71,15 @@ describe('layout navigation', () => {
     expect(
       homeEndpoints.some(endpoint => ['/endpoint/rating', '/endpoint/stats'].includes(endpoint.path)),
     ).toBe(false);
+    expect(
+      endpoints.filter(endpoint => ['/endpoint/rating', '/endpoint/stats'].includes(endpoint.path)),
+    ).toEqual([
+      {
+        name: 'Ratings & stats',
+        desc: 'Your app rating and Lichess puzzle dashboard performance',
+        path: '/endpoint/stats',
+      },
+    ]);
   });
 
   it('keeps the navbar menu compact on small screens', () => {
@@ -79,7 +88,12 @@ describe('layout navigation', () => {
     const header = document.querySelector('header.navbar')!;
     const brandText = header.querySelector('.navbar-brand .d-none.d-sm-inline');
     expect(brandText?.textContent).toBe('Puzzles with Woodpecker sets');
+    expect(header.querySelector('.brand-logo-mark')?.getAttribute('src')).toBe(
+      '/logo_woodpecker_lichess_white.png',
+    );
+    expect(header.querySelector('.lichess-brand')).toBeNull();
     expect(header.querySelector('.endpoint-nav')).toBeTruthy();
+    expect(header.querySelector('.nav-user-icon')).toBeTruthy();
     const dropdown = header.querySelector('#navbarDropdown + .dropdown-menu');
     expect(dropdown?.classList.contains('dropdown-menu-end')).toBe(true);
   });
@@ -92,8 +106,10 @@ describe('layout navigation', () => {
     expect(menu.textContent).toContain('1500');
     expect(menu.textContent).toContain('Lichess rating: 1500');
     expect(menu.textContent).toContain('Local rating: 1620');
-    expect(menu.querySelector('a.dropdown-item[href*="endpoint/rating"]')).toBeTruthy();
-    expect(menu.querySelector('a.dropdown-item[href*="endpoint/stats"]')?.textContent).toBe('Lichess stats');
+    expect(menu.querySelector('a.dropdown-item[href*="endpoint/rating"]')).toBeNull();
+    expect(menu.querySelector('a.dropdown-item[href*="endpoint/stats"]')?.textContent).toBe(
+      'Ratings & stats',
+    );
   });
 
   it('renders breadcrumb links and marks the current page', () => {

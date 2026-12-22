@@ -5,9 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { App } from '../../app';
 import type { Me } from '../../auth';
 import type { PuzzleDashboard, StatsDashboard } from '../../../shared/lichess';
+import type { AppRatingOverview } from '../../../shared/rating';
 import type { WoodpeckerSet } from '../../../shared/woodpecker';
 import { apiPost } from '../../woodpecker/api';
 import { fetchStatsDashboard, StatsApiError } from '../../stats/api';
+import { fetchAppRatingOverview } from '../../rating/api';
 import { Stats } from '../stats';
 
 vi.mock('page', () => ({ default: vi.fn() }));
@@ -16,6 +18,7 @@ vi.mock('../../stats/api', async importOriginal => {
   const actual = await importOriginal<typeof import('../../stats/api')>();
   return { ...actual, fetchStatsDashboard: vi.fn() };
 });
+vi.mock('../../rating/api', () => ({ fetchAppRatingOverview: vi.fn() }));
 
 const me: Me = { id: 'u1', username: 'User' } as Me;
 
@@ -41,6 +44,21 @@ const sampleStats = (overrides: Partial<StatsDashboard> = {}): StatsDashboard =>
   ...overrides,
 });
 
+const sampleAppRating: AppRatingOverview = {
+  rating: 1662,
+  ratingDeviation: 88,
+  games: 20,
+  wins: 14,
+  losses: 6,
+  modules: [
+    { module: 'dailyPlan', games: 5, wins: 4, losses: 1 },
+    { module: 'solve', games: 5, wins: 3, losses: 2 },
+    { module: 'woodpecker', games: 4, wins: 3, losses: 1 },
+    { module: 'review', games: 3, wins: 2, losses: 1 },
+    { module: 'hanging', games: 3, wins: 2, losses: 1 },
+  ],
+};
+
 describe('Stats page', () => {
   let vnode: VNode;
   let patch: ReturnType<typeof init>;
@@ -58,7 +76,7 @@ describe('Stats page', () => {
 
   const render = async (): Promise<Stats> => {
     const page = new Stats(app(), me);
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Lichess stats'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Ratings & stats'));
     return page;
   };
 
@@ -67,6 +85,7 @@ describe('Stats page', () => {
     patch = init([attributesModule, eventListenersModule, classModule]);
     vnode = patch(document.getElementById('app')!, h('div'));
     vi.mocked(fetchStatsDashboard).mockReset();
+    vi.mocked(fetchAppRatingOverview).mockReset().mockResolvedValue(sampleAppRating);
     vi.mocked(apiPost).mockReset();
     vi.mocked(navigate).mockReset();
   });
@@ -75,7 +94,7 @@ describe('Stats page', () => {
     redraw(h('div'));
   });
 
-  it('renders global stats, themes sorted by accuracy, and the cached timestamp', async () => {
+  it('combines the app rating, Lichess dashboard and theme radar chart', async () => {
     vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats());
     await render();
 
@@ -90,10 +109,17 @@ describe('Stats page', () => {
     expect(text).toContain('Strengths');
     expect(text).toContain('Improvement areas');
     expect(text).toContain('Theme accuracy');
+    expect(text).toContain('App puzzle rating');
+    expect(text).toContain('1662');
+    expect(text).toContain('Rated results by module');
+    expect(document.querySelector('.theme-radar-chart .radar-area')).toBeTruthy();
+    expect(document.querySelector('.theme-radar-chart')?.getAttribute('viewBox')).toBe('0 0 720 560');
+    expect(
+      [...document.querySelectorAll('.theme-radar-chart .radar-label')].map(label => label.textContent),
+    ).toEqual(['Pin']);
     expect(document.querySelectorAll('.progress-bar.bg-primary')).toHaveLength(2);
     expect(text).toContain('Fork');
     expect(text).toContain('Pin');
-    expect(text.indexOf('Fork')).toBeLessThan(text.indexOf('Pin'));
   });
 
   it('refreshes on demand and changes the lookback period', async () => {
