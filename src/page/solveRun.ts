@@ -97,6 +97,7 @@ export class SolveRunPage {
   syncing = false;
   finishing = false;
   error?: string;
+  isActive = true;
 
   constructor(app: App, sessionId: string, blindMode = false) {
     this.app = app;
@@ -107,7 +108,9 @@ export class SolveRunPage {
     this.loadSubmissions();
   }
 
-  redraw = () => this.app.redraw(this.render());
+  redraw = () => {
+    if (this.isActive) this.app.redraw(this.render());
+  };
 
   applyBoardSize = () => {
     if (this.boardWrapEl) this.boardWrapEl.style.width = `${this.boardSize}px`;
@@ -212,6 +215,7 @@ export class SolveRunPage {
   loadSubmissions = async () => {
     try {
       const summary = await apiGet<LichessSubmissionSummary>('/submissions');
+      if (!this.isActive) return;
       if (summary) {
         this.submissions = summary;
         this.redraw();
@@ -227,8 +231,10 @@ export class SolveRunPage {
     this.redraw();
     try {
       const summary = await apiPost<LichessSubmissionSummary>('/submissions/retry');
+      if (!this.isActive) return;
       if (summary) this.submissions = summary;
     } catch (err) {
+      if (!this.isActive) return;
       const message = errorMessage(err);
       this.submissions = {
         sent: this.submissions?.sent ?? 0,
@@ -363,12 +369,16 @@ export class SolveRunPage {
     this.loading = true;
     this.redraw();
     try {
-      this.next = await apiGet<SolveNext>(`/sessions/${this.sessionId}/next`);
-      if (this.next.done) this.stopTimer();
+      const next = await apiGet<SolveNext>(`/sessions/${this.sessionId}/next`);
+      if (!this.isActive) return;
+      this.next = next;
+      if (next.done) this.stopTimer();
       else this.beginPuzzle();
     } catch (err) {
+      if (!this.isActive) return;
       this.error = errorMessage(err);
     }
+    if (!this.isActive) return;
     this.loading = false;
     this.redraw();
   };
@@ -411,7 +421,8 @@ export class SolveRunPage {
     const requestId = ++this.blindGameRequestId;
     try {
       const { pgn } = await apiGet<SolvePuzzleGame>(`/sessions/${this.sessionId}/puzzles/${puzzleId}/game`);
-      if (requestId !== this.blindGameRequestId || this.next?.puzzle?.id !== puzzleId) return;
+      if (!this.isActive || requestId !== this.blindGameRequestId || this.next?.puzzle?.id !== puzzleId)
+        return;
       const setupMove = puzzleMoves.split(/\s+/)[0];
       if (!setupMove) throw new Error('The puzzle has no setup move.');
       const position = blindPositionFromPgn(pgn, puzzleFen, setupMove, this.blindActiveHiddenPlies);
@@ -419,7 +430,8 @@ export class SolveRunPage {
       this.blindInitialMoves = position.history;
       this.syncBoard();
     } catch (err) {
-      if (requestId !== this.blindGameRequestId || this.next?.puzzle?.id !== puzzleId) return;
+      if (!this.isActive || requestId !== this.blindGameRequestId || this.next?.puzzle?.id !== puzzleId)
+        return;
       this.setBlindBoardStart(puzzleFen);
       this.blindInitialMoves = this.session?.game.history().slice(0, 1) ?? [];
       this.blindGameError =
@@ -428,7 +440,7 @@ export class SolveRunPage {
           : 'Could not use the full Lichess game.';
       this.syncBoard();
     } finally {
-      if (requestId === this.blindGameRequestId && this.next?.puzzle?.id === puzzleId) {
+      if (this.isActive && requestId === this.blindGameRequestId && this.next?.puzzle?.id === puzzleId) {
         this.blindGameLoading = false;
         if (this.phase === 'playing' && !this.attemptSent && !this.paused) {
           this.startedAt = Date.now();
@@ -440,6 +452,7 @@ export class SolveRunPage {
   };
 
   startTimer = () => {
+    if (!this.isActive) return;
     this.stopTimer();
     this.updateTimerText();
     this.timer = new RunTimer({
@@ -456,6 +469,12 @@ export class SolveRunPage {
   stopTimer = () => {
     this.timer?.stop();
     this.timer = undefined;
+  };
+
+  destroy = () => {
+    this.isActive = false;
+    this.stopTimer();
+    this.stopBoardResize();
   };
 
   setBlindBoardStart = (fen: string) => {
@@ -539,7 +558,8 @@ export class SolveRunPage {
     playBoardSound(session.lastUserMove?.capture ? 'capture' : 'move');
     if (result === 'correct') {
       setTimeout(() => {
-        if (this.session === session) playBoardSound(session.lastMove?.capture ? 'capture' : 'move');
+        if (this.isActive && this.session === session)
+          playBoardSound(session.lastMove?.capture ? 'capture' : 'move');
       }, 120);
     }
     if (this.phase === 'practice') {
@@ -603,6 +623,7 @@ export class SolveRunPage {
     const pending = this.postAttempt('solved');
     this.pendingAttempt = pending;
     const recorded = await pending;
+    if (!this.isActive) return;
     // Solving correctly moves on by itself; do not advance if recording failed.
     if (recorded) await this.nextPuzzle();
   };
@@ -624,9 +645,11 @@ export class SolveRunPage {
         moves: this.session.playedUserMoves(),
         ...(result === 'failed' ? { failedAtMove: this.session.userMovesPlayed + 1 } : {}),
       });
+      if (!this.isActive) return false;
       if (this.next) this.next.session = session;
       recorded = true;
     } catch (err) {
+      if (!this.isActive) return false;
       this.feedback = { kind: 'danger', text: errorMessage(err) };
     }
     if (recorded) void this.loadSubmissions();
@@ -762,6 +785,7 @@ export class SolveRunPage {
     this.redraw();
     // Ensure a failed attempt is recorded before fetching the next puzzle.
     if (this.pendingAttempt) await this.pendingAttempt;
+    if (!this.isActive) return;
     await this.load();
   };
 
@@ -771,8 +795,10 @@ export class SolveRunPage {
     this.redraw();
     try {
       await apiPost<SolveSessionSummary>(`/sessions/${this.sessionId}/finish`);
+      if (!this.isActive) return;
       await this.load();
     } catch (err) {
+      if (!this.isActive) return;
       this.error = errorMessage(err);
       this.finishing = false;
       this.redraw();
@@ -782,7 +808,7 @@ export class SolveRunPage {
   render = () =>
     layout(
       this.app,
-      h('div', [
+      h('div', { hook: { destroy: this.destroy } }, [
         breadcrumbs([
           { label: 'Home', path: '/' },
           {
