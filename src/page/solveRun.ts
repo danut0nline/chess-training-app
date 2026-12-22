@@ -36,6 +36,7 @@ import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
 import { COMPLETE_CALCULATION_MOVE_MS } from '../../shared/woodpecker';
 import type { LichessSubmissionSummary } from '../../shared/lichess';
 import type { SolveKind, SolveNext, SolvePuzzleGame, SolveSessionSummary } from '../../shared/solve';
+import { RUN_TIMER_COUNTDOWN_MS, RUN_TIMER_TICK_MS, RunTimer, setTimerText } from './runTimer';
 
 type Phase = 'playing' | 'choice' | 'practice' | 'solution';
 
@@ -93,7 +94,7 @@ export class SolveRunPage {
   soundOn = loadSoundEnabled();
   resizing?: { onMove: (event: Event) => void; onEnd: () => void };
   timerEl?: HTMLElement;
-  timer?: ReturnType<typeof setInterval>;
+  timer?: RunTimer;
   startedAt = 0;
   paused = false;
   pausedAt = 0;
@@ -281,7 +282,7 @@ export class SolveRunPage {
   };
 
   updateTimerText = () => {
-    if (this.timerEl) this.timerEl.textContent = this.timerDisplayText();
+    setTimerText(this.timerEl, this.timerDisplayText());
   };
 
   promptText = (): string => {
@@ -299,6 +300,8 @@ export class SolveRunPage {
     this.moveDeadlineAt = Date.now() + COMPLETE_CALCULATION_MOVE_MS;
     this.pausedMoveRemainingMs = undefined;
     this.updateTimerText();
+    // Switch to the fast cadence right away so the tenths never go stale.
+    this.timer?.restart();
   };
 
   checkMoveTimeout = (): boolean => {
@@ -459,14 +462,19 @@ export class SolveRunPage {
   startTimer = () => {
     this.stopTimer();
     this.updateTimerText();
-    this.timer = setInterval(() => {
-      if (!this.timerEl || this.attemptSent || this.paused) return;
-      if (!this.checkMoveTimeout()) this.updateTimerText();
-    }, 100);
+    this.timer = new RunTimer({
+      tick: () => {
+        if (this.attemptSent || this.paused) return false;
+        if (this.timerEl && !this.checkMoveTimeout()) this.updateTimerText();
+        return !this.attemptSent && !this.paused;
+      },
+      delay: () => (this.moveDeadlineAt !== undefined ? RUN_TIMER_COUNTDOWN_MS : RUN_TIMER_TICK_MS),
+    });
+    this.timer.start();
   };
 
   stopTimer = () => {
-    if (this.timer) clearInterval(this.timer);
+    this.timer?.stop();
     this.timer = undefined;
   };
 

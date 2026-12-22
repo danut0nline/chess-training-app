@@ -33,6 +33,7 @@ import { apiGet, apiPost } from '../review/api';
 import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
 import type { LichessSubmissionSummary } from '../../shared/lichess';
 import type { ReviewAttemptResult, ReviewNext } from '../../shared/review';
+import { RUN_TIMER_TICK_MS, RunTimer, setTimerText } from './runTimer';
 
 type Phase = 'playing' | 'choice' | 'practice' | 'solution';
 
@@ -60,7 +61,7 @@ export class ReviewRunPage {
   soundOn = loadSoundEnabled();
   resizing?: { onMove: (event: Event) => void; onEnd: () => void };
   timerEl?: HTMLElement;
-  timer?: ReturnType<typeof setInterval>;
+  timer?: RunTimer;
   startedAt = 0;
   paused = false;
   pausedAt = 0;
@@ -231,7 +232,7 @@ export class ReviewRunPage {
   };
 
   updateTimerText = () => {
-    if (this.timerEl) this.timerEl.textContent = formatDuration(this.elapsedMs());
+    setTimerText(this.timerEl, formatDuration(this.elapsedMs()));
   };
 
   canPause = (): boolean =>
@@ -307,14 +308,19 @@ export class ReviewRunPage {
   startTimer = () => {
     this.stopTimer();
     this.updateTimerText();
-    this.timer = setInterval(() => {
-      if (!this.timerEl || this.attemptSent || this.paused) return;
-      this.updateTimerText();
-    }, 100);
+    this.timer = new RunTimer({
+      tick: () => {
+        if (this.attemptSent || this.paused) return false;
+        this.updateTimerText();
+        return !this.attemptSent && !this.paused;
+      },
+      delay: () => RUN_TIMER_TICK_MS,
+    });
+    this.timer.start();
   };
 
   stopTimer = () => {
-    if (this.timer) clearInterval(this.timer);
+    this.timer?.stop();
     this.timer = undefined;
   };
 
