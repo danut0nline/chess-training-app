@@ -40,10 +40,20 @@ export interface WoodpeckerSet {
 export interface WoodpeckerSetProgress {
   puzzlesCompleted: number;
   totalPuzzles: number;
+  // Accuracy over the latest run's attempts. Kept under the historical name so
+  // existing clients keep working; the UI labels it "Accuracy".
   performance?: number;
   cyclesCompleted: number;
   totalCycles: number;
   lastPlayedAt?: number;
+  // Active (in-progress) cycle, its progress and its accuracy/time. The active
+  // cycle is the first cycle that is not complete, capped at totalCycles.
+  activeCycle?: number;
+  activeCycleCompleted?: number;
+  activeCycleAccuracy?: number;
+  activeCycleAvgMs?: number;
+  // Accuracy of the most recent cycle with attempts; the next cycle's target.
+  lastCycleAccuracy?: number;
 }
 
 export interface WoodpeckerSetListItem extends WoodpeckerSet {
@@ -134,6 +144,72 @@ export interface Report {
   accuracy: number;
   totalMs: number;
   generatedAt: number;
+}
+
+// Per-cycle statistics for the latest run of a set.
+export interface WoodpeckerCycleStats {
+  round: number;
+  attempts: number;
+  solved: number;
+  failed: number;
+  accuracy: number;
+  // Accuracy change from the previous cycle with attempts.
+  accuracyDelta?: number;
+  avgMs: number;
+  totalMs: number;
+  // Average seconds spent per attempted puzzle in this cycle.
+  secPerPuzzle: number;
+  // Cycle 1 sec/puzzle divided by this cycle's sec/puzzle (>1 = faster).
+  speedup?: number;
+  // Attempts whose puzzle was seen for the first time in this cycle.
+  firstTryAttempts: number;
+  firstTrySolved: number;
+}
+
+// A puzzle failed in two or more cycles (same run cycle or across runs).
+export interface WoodpeckerLeech {
+  puzzleId: string;
+  rating?: number;
+  themes: string[];
+  failedCycles: number;
+  failedAttempts: number;
+  lastFailedAt: number;
+  // Review card due time, when the puzzle is queued for spaced repetition.
+  dueAt?: number;
+}
+
+// A theme's accuracy compared with the set's overall (baseline) accuracy.
+export interface WoodpeckerThemeDelta {
+  theme: string;
+  attempts: number;
+  accuracy: number;
+  delta: number;
+}
+
+export interface WoodpeckerActivityStats {
+  streak: number;
+  days14: number;
+  days30: number;
+}
+
+export interface WoodpeckerSetStats {
+  setId: string;
+  runId?: string;
+  setSize: number;
+  rounds: number;
+  cycles: WoodpeckerCycleStats[];
+  // Solved on first exposure / puzzles attempted at least once.
+  firstTryRate?: number;
+  activeCycle?: number;
+  activeCycleAttempts: number;
+  cyclesCompleted: number;
+  // Latest cycle's speedup over cycle 1.
+  speedup?: number;
+  baselineAccuracy?: number;
+  themes: WoodpeckerThemeDelta[];
+  leeches: WoodpeckerLeech[];
+  overdueReviews: number;
+  activity: WoodpeckerActivityStats;
 }
 
 export interface LibraryInfo {

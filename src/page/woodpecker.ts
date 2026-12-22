@@ -8,9 +8,17 @@ import * as form from '../view/form';
 import { href } from '../view/util';
 import { errorMessage } from '../util';
 import { apiGet, apiPost } from '../woodpecker/api';
-import { themeLabel } from '../woodpecker/util';
+import { formatPercent, themeLabel } from '../woodpecker/util';
+import { progressBar } from '../view/components';
 import { THEMES, WOODPECKER_MODES } from '../../shared/woodpecker';
-import type { LibraryInfo, Weakness, WeaknessList, WoodpeckerSet } from '../../shared/woodpecker';
+import type {
+  LibraryInfo,
+  Weakness,
+  WeaknessList,
+  WoodpeckerSet,
+  WoodpeckerSetListItem,
+  WoodpeckerSetProgress,
+} from '../../shared/woodpecker';
 
 type ThemeSource = 'manual' | 'weakness';
 
@@ -19,7 +27,7 @@ const PRESELECTED_WEAKNESSES = 5;
 
 export class Woodpecker {
   readonly app: App;
-  sets?: WoodpeckerSet[];
+  sets?: WoodpeckerSetListItem[];
   library?: LibraryInfo;
   error?: string;
   busy = false;
@@ -45,7 +53,7 @@ export class Woodpecker {
   load = async () => {
     try {
       const [sets, library] = await Promise.all([
-        apiGet<WoodpeckerSet[]>('/sets'),
+        apiGet<WoodpeckerSetListItem[]>('/sets'),
         apiGet<LibraryInfo>('/library'),
       ]);
       this.sets = sets;
@@ -379,9 +387,12 @@ export class Woodpecker {
           'a.list-group-item.list-group-item-action',
           { attrs: href(`/endpoint/woodpecker/sets/${set.id}`) },
           [
-            h('div.d-flex.justify-content-between.align-items-center', [
+            h('div.d-flex.flex-wrap.justify-content-between.align-items-center.gap-2', [
               h('h3.mb-0', set.name),
-              h('span.badge.text-bg-primary', `${set.puzzleCount} puzzles × ${set.repetitions}`),
+              h('div.d-flex.flex-wrap.gap-1', [
+                this.renderNextCycleBadge(set.progress),
+                h('span.badge.text-bg-primary', `${set.puzzleCount} puzzles × ${set.repetitions}`),
+              ]),
             ]),
             h('div.mt-1', [
               ...(set.themes.length
@@ -392,9 +403,55 @@ export class Woodpecker {
                 ? h('span.badge.text-bg-info.ms-2', 'Complete calculation')
                 : undefined,
             ]),
+            this.renderSetProgress(set),
           ],
         ),
       ),
     );
+  };
+
+  renderNextCycleBadge = (progress: WoodpeckerSetProgress) => {
+    if (progress.cyclesCompleted >= progress.totalCycles)
+      return h('span.badge.text-bg-success', 'Set complete');
+    const next = progress.activeCycle ?? progress.cyclesCompleted + 1;
+    return progress.lastCycleAccuracy === undefined
+      ? h('span.badge.text-bg-warning', `Next cycle: ${next} / ${progress.totalCycles}`)
+      : h('span.badge.text-bg-warning', `Next cycle target: ${formatPercent(progress.lastCycleAccuracy)}`);
+  };
+
+  renderSetProgress = (set: WoodpeckerSetListItem) => {
+    const progress = set.progress;
+    const activeRatio = set.puzzleCount ? (progress.activeCycleCompleted ?? 0) / set.puzzleCount : 0;
+    const overallRatio = progress.totalPuzzles ? progress.puzzlesCompleted / progress.totalPuzzles : 0;
+    return h('div.mt-2', [
+      h('div.d-flex.flex-wrap.justify-content-between.small.text-body-secondary', [
+        h(
+          'span',
+          `Active cycle ${progress.activeCycle ?? 1} / ${progress.totalCycles}: ${
+            progress.activeCycleCompleted ?? 0
+          } / ${set.puzzleCount} puzzles`,
+        ),
+        h(
+          'span',
+          progress.activeCycleAccuracy === undefined
+            ? 'Accuracy: –'
+            : `Accuracy: ${formatPercent(progress.activeCycleAccuracy)}`,
+        ),
+      ]),
+      progressBar(activeRatio, { label: 'Active cycle progress', height: 6, variant: 'bg-primary' }),
+      h('div.d-flex.flex-wrap.justify-content-between.small.text-body-secondary.mt-2', [
+        h(
+          'span',
+          `Set progress: ${progress.puzzlesCompleted} / ${progress.totalPuzzles} puzzles · ${progress.cyclesCompleted} / ${progress.totalCycles} cycles`,
+        ),
+        h(
+          'span',
+          progress.performance === undefined
+            ? 'Accuracy: –'
+            : `Accuracy: ${formatPercent(progress.performance)}`,
+        ),
+      ]),
+      progressBar(overallRatio, { label: 'Set progress', height: 6, variant: 'bg-success' }),
+    ]);
   };
 }

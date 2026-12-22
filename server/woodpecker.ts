@@ -8,6 +8,7 @@ import { readJsonBody, toInt } from './internal.ts';
 import { buildReport, type Attempt } from './evaluation.ts';
 import { fetchPuzzleRating, ReconnectError } from './lichess.ts';
 import { libraryInfo, pickPuzzles, puzzlesByIds, setPuzzleIds, themesForPuzzles } from './puzzles.ts';
+import { computeSetStats } from './woodpeckerStats.ts';
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { rankUserWeaknesses } from './weaknesses.ts';
 import {
@@ -226,7 +227,8 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     const progressRes = await db.execute({
       sql: `SELECT latest.set_id, sets.puzzle_count, sets.repetitions, attempts.round,
               COUNT(attempts.puzzle_id) AS puzzles_completed,
-              SUM(CASE WHEN attempts.result = 'solved' THEN 1 ELSE 0 END) AS solved
+              SUM(CASE WHEN attempts.result = 'solved' THEN 1 ELSE 0 END) AS solved,
+              SUM(attempts.duration_ms) AS total_ms
             FROM runs AS latest
             JOIN sets ON sets.id = latest.set_id AND sets.user_id = latest.user_id
             LEFT JOIN attempts ON attempts.run_id = latest.id
@@ -253,50 +255,60 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     for (const row of historyRes.rows) {
       if (row.last_played_at !== null) lastPlayed.set(String(row.set_id), Number(row.last_played_at));
     }
+    interface RoundProgress {
+      completed: number;
+      solved: number;
+      totalMs: number;
+    }
     const progress = new Map<
       string,
-      {
-        puzzlesCompleted: number;
-        solved: number;
-        cyclesCompleted: number;
-        totalPuzzles: number;
-        totalCycles: number;
-        lastPlayedAt?: number;
-      }
+      { puzzleCount: number; repetitions: number; rounds: Map<number, RoundProgress> }
     >();
     for (const row of progressRes.rows) {
       const setId = String(row.set_id);
-      const lastPlayedAt = lastPlayed.get(setId);
       const entry = progress.get(setId) ?? {
-        puzzlesCompleted: 0,
-        solved: 0,
-        cyclesCompleted: 0,
-        totalPuzzles: Number(row.puzzle_count) * Number(row.repetitions),
-        totalCycles: Number(row.repetitions),
-        ...(lastPlayedAt === undefined ? {} : { lastPlayedAt }),
+        puzzleCount: Number(row.puzzle_count),
+        repetitions: Number(row.repetitions),
+        rounds: new Map<number, RoundProgress>(),
       };
-      const completed = Number(row.puzzles_completed);
-      entry.puzzlesCompleted += completed;
-      entry.solved += Number(row.solved ?? 0);
-      if (row.round !== null && completed >= Number(row.puzzle_count)) entry.cyclesCompleted++;
+      if (row.round !== null) {
+        entry.rounds.set(Number(row.round), {
+          completed: Number(row.puzzles_completed),
+          solved: Number(row.solved ?? 0),
+          totalMs: Number(row.total_ms ?? 0),
+        });
+      }
       progress.set(setId, entry);
     }
     const sets: WoodpeckerSetListItem[] = res.rows.map(row => {
       const set = mapSet(row);
-      const stats = progress.get(set.id) ?? {
-        puzzlesCompleted: 0,
-        solved: 0,
-        cyclesCompleted: 0,
-        totalPuzzles: set.puzzleCount * set.repetitions,
-        totalCycles: set.repetitions,
-      };
-      const { solved, ...summary } = stats;
-      const attempts = stats.puzzlesCompleted;
+      const entry = progress.get(set.id);
+      const rounds = [...(entry?.rounds ?? new Map<number, RoundProgress>())].sort(([a], [b]) => a - b);
+      const puzzlesCompleted = rounds.reduce((sum, [, stat]) => sum + stat.completed, 0);
+      const solved = rounds.reduce((sum, [, stat]) => sum + stat.solved, 0);
+      const cyclesCompleted = rounds.filter(([, stat]) => stat.completed >= set.puzzleCount).length;
+      const activeCycle = Math.min(set.repetitions, cyclesCompleted + 1);
+      const active = rounds.find(([round]) => round === activeCycle)?.[1];
+      const last = rounds[rounds.length - 1]?.[1];
+      const lastPlayedAt = lastPlayed.get(set.id);
       return {
         ...set,
         progress: {
-          ...summary,
-          ...(attempts ? { performance: solved / attempts } : {}),
+          puzzlesCompleted,
+          totalPuzzles: set.puzzleCount * set.repetitions,
+          ...(puzzlesCompleted ? { performance: solved / puzzlesCompleted } : {}),
+          cyclesCompleted,
+          totalCycles: set.repetitions,
+          ...(lastPlayedAt === undefined ? {} : { lastPlayedAt }),
+          activeCycle,
+          activeCycleCompleted: active?.completed ?? 0,
+          ...(active?.completed
+            ? {
+                activeCycleAccuracy: active.solved / active.completed,
+                activeCycleAvgMs: Math.round(active.totalMs / active.completed),
+              }
+            : {}),
+          ...(last?.completed ? { lastCycleAccuracy: last.solved / last.completed } : {}),
         },
       };
     });
@@ -365,6 +377,19 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
       runSummaryFrom(run, set, roundStats.get(String(run.id)) ?? [], setSize),
     );
     return c.json({ set: mapSet(set), runs: summaries });
+  });
+
+  // Cycle, speed and retention aggregates for the set's latest run.
+  app.get('/sets/:id/stats', async c => {
+    const set = await getSet(c.get('user').id, c.req.param('id'));
+    if (!set) return c.json({ error: 'Not found' }, 404);
+    return c.json(
+      await computeSetStats(db, c.get('user').id, {
+        id: String(set.id),
+        puzzleCount: Number(set.puzzle_count),
+        repetitions: Number(set.repetitions),
+      }),
+    );
   });
 
   app.delete('/sets/:id', async c => {

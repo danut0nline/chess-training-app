@@ -11,6 +11,7 @@ import type {
   WeaknessList,
   WoodpeckerSet,
   WoodpeckerSetListItem,
+  WoodpeckerSetStats,
 } from '../../shared/woodpecker.ts';
 
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
@@ -273,6 +274,111 @@ describe('woodpecker', () => {
     expect(sets[0].progress.lastPlayedAt).toBeTypeOf('number');
   });
 
+  it('aggregates cycle, speed, first-try and retention stats', async () => {
+    const { app } = await setup();
+    const cookie = await login(app);
+
+    const created = await app.request(
+      'http://localhost/api/woodpecker/sets',
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Forks',
+          themes: ['fork'],
+          ratingMin: 0,
+          ratingMax: 4000,
+          puzzleCount: 3,
+          repetitions: 2,
+        }),
+      }),
+    );
+    expect(created.status).toBe(201);
+    const set = await jsonOf<WoodpeckerSet>(created);
+    expect(set.puzzleCount).toBe(3);
+
+    const run = await jsonOf<Run>(
+      await app.request(
+        `http://localhost/api/woodpecker/sets/${set.id}/runs`,
+        authed(cookie, { method: 'POST' }),
+      ),
+    );
+
+    // Fail p1 in both cycles and solve the rest; the second cycle is twice as fast.
+    for (let i = 0; i < 6; i++) {
+      const next = await jsonOf<NextPuzzle>(
+        await app.request(`http://localhost/api/woodpecker/runs/${run.id}/next`, authed(cookie)),
+      );
+      expect(next.done).toBe(false);
+      const puzzle = next.puzzle!;
+      const solved = puzzle.id !== 'p1';
+      const attempt = await app.request(
+        `http://localhost/api/woodpecker/runs/${run.id}/attempts`,
+        authed(cookie, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            puzzleId: puzzle.id,
+            round: puzzle.round,
+            durationMs: puzzle.round === 1 ? 10000 : 5000,
+            result: solved ? 'solved' : 'failed',
+            movesPlayed: 2,
+            moves: solved ? userMoves(puzzle.moves) : [],
+          }),
+        }),
+      );
+      expect(attempt.status).toBe(200);
+    }
+
+    const stats = await jsonOf<WoodpeckerSetStats>(
+      await app.request(`http://localhost/api/woodpecker/sets/${set.id}/stats`, authed(cookie)),
+    );
+    expect(stats.cycles).toHaveLength(2);
+    expect(stats.cycles[0]).toMatchObject({
+      round: 1,
+      attempts: 3,
+      solved: 2,
+      failed: 1,
+      secPerPuzzle: 10,
+    });
+    expect(stats.cycles[0].accuracy).toBeCloseTo(2 / 3);
+    expect(stats.cycles[1]).toMatchObject({
+      round: 2,
+      attempts: 3,
+      solved: 2,
+      failed: 1,
+      secPerPuzzle: 5,
+      speedup: 2,
+    });
+    expect(stats.cycles[1].accuracyDelta).toBeCloseTo(0);
+    expect(stats.firstTryRate).toBeCloseTo(2 / 3);
+    expect(stats.speedup).toBe(2);
+    expect(stats.cyclesCompleted).toBe(2);
+    expect(stats.activeCycle).toBe(2);
+    expect(stats.activeCycleAttempts).toBe(3);
+    expect(stats.leeches.map(leech => leech.puzzleId)).toEqual(['p1']);
+    expect(stats.leeches[0].failedCycles).toBe(2);
+    expect(stats.overdueReviews).toBeGreaterThanOrEqual(1);
+    expect(stats.baselineAccuracy).toBeCloseTo(2 / 3);
+    expect(stats.themes.find(theme => theme.theme === 'fork')?.attempts).toBe(6);
+    expect(stats.activity.days14).toBe(1);
+    expect(stats.activity.streak).toBe(1);
+
+    const sets = await jsonOf<WoodpeckerSetListItem[]>(
+      await app.request('http://localhost/api/woodpecker/sets', authed(cookie)),
+    );
+    const listed = sets.find(item => item.id === set.id)!;
+    expect(listed.progress).toMatchObject({
+      activeCycle: 2,
+      activeCycleCompleted: 3,
+      cyclesCompleted: 2,
+      totalCycles: 2,
+    });
+    expect(listed.progress.activeCycleAccuracy).toBeCloseTo(2 / 3);
+    expect(listed.progress.activeCycleAvgMs).toBe(5000);
+    expect(listed.progress.lastCycleAccuracy).toBeCloseTo(2 / 3);
+  });
+
   it('only shows the current user data', async () => {
     const { app, db } = await setup();
     const aliceCookie = await login(app);
@@ -305,6 +411,11 @@ describe('woodpecker', () => {
     expect(bobList).toEqual([]);
     const bobSet = await app.request(`http://localhost/api/woodpecker/sets/${set.id}`, authed(bobCookie));
     expect(bobSet.status).toBe(404);
+    const bobStats = await app.request(
+      `http://localhost/api/woodpecker/sets/${set.id}/stats`,
+      authed(bobCookie),
+    );
+    expect(bobStats.status).toBe(404);
   });
 
   it('persists the set mode and defaults to normal', async () => {

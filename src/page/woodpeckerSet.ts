@@ -6,14 +6,16 @@ import { breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
 import { errorMessage } from '../util';
 import { apiDelete, apiGet, apiPost } from '../woodpecker/api';
-import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
-import type { RoundStat, Run, WoodpeckerSet } from '../../shared/woodpecker';
+import { formatDelta, formatDuration, formatPercent, formatSeconds, themeLabel } from '../woodpecker/util';
+import { progressBar, statCard, table } from '../view/components';
+import type { RoundStat, Run, WoodpeckerSet, WoodpeckerSetStats } from '../../shared/woodpecker';
 
 export class WoodpeckerSetPage {
   readonly app: App;
   readonly id: string;
   set?: WoodpeckerSet;
   runs?: Run[];
+  stats?: WoodpeckerSetStats;
   error?: string;
   busy = false;
 
@@ -27,9 +29,13 @@ export class WoodpeckerSetPage {
 
   load = async () => {
     try {
-      const data = await apiGet<{ set: WoodpeckerSet; runs: Run[] }>(`/sets/${this.id}`);
+      const [data, stats] = await Promise.all([
+        apiGet<{ set: WoodpeckerSet; runs: Run[] }>(`/sets/${this.id}`),
+        apiGet<WoodpeckerSetStats>(`/sets/${this.id}/stats`),
+      ]);
       this.set = data.set;
       this.runs = data.runs;
+      this.stats = stats;
     } catch (err) {
       this.error = errorMessage(err);
     }
@@ -93,7 +99,7 @@ export class WoodpeckerSetPage {
               ? ' Complete calculation mode: unlimited time before the first move, then 3 seconds per move.'
               : ' Normal mode.',
           ]),
-          h('div.d-flex.gap-2', [
+          h('div.d-flex.flex-wrap.gap-2', [
             h(
               'button.btn.btn-primary.btn-lg',
               { on: { click: this.startRun } },
@@ -103,10 +109,186 @@ export class WoodpeckerSetPage {
           ]),
         ]),
       ]),
+      this.renderStats(),
       h('h2', 'Runs'),
       this.renderRuns(),
     ]);
   };
+
+  renderStats = () => {
+    const stats = this.stats;
+    if (!stats) return undefined;
+    return h('section.card.mb-4', [
+      h('div.card-header', h('strong', 'Woodpecker statistics')),
+      h(
+        'div.card-body',
+        stats.cycles.length || stats.leeches.length || stats.themes.length
+          ? [
+              h('div.row', [
+                statCard(
+                  'First-try rate',
+                  stats.firstTryRate === undefined ? '–' : formatPercent(stats.firstTryRate),
+                  'col-6 col-md-3',
+                ),
+                statCard(
+                  'Speedup vs cycle 1',
+                  stats.speedup === undefined ? '–' : `${stats.speedup.toFixed(2)}×`,
+                  'col-6 col-md-3',
+                ),
+                statCard(
+                  'Active cycle',
+                  stats.activeCycle === undefined ? '–' : `${stats.activeCycle} / ${stats.rounds}`,
+                  'col-6 col-md-3',
+                ),
+                statCard('Overdue reviews', String(stats.overdueReviews), 'col-6 col-md-3'),
+              ]),
+              this.renderActiveCycle(stats),
+              this.renderCycleBreakdown(stats),
+              this.renderRetention(stats),
+              this.renderThemeDeltas(stats),
+              this.renderActivity(stats),
+            ]
+          : h(
+              'p.text-body-secondary.mb-0',
+              'Play a few puzzles to unlock cycle, speed and retention statistics.',
+            ),
+      ),
+    ]);
+  };
+
+  renderActiveCycle = (stats: WoodpeckerSetStats) =>
+    h('div.d-flex.flex-wrap.align-items-center.gap-3.mb-3', [
+      h('div.flex-grow-1', [
+        h(
+          'div.small.text-body-secondary.mb-1',
+          `Active cycle progress: ${stats.activeCycleAttempts} / ${stats.setSize} puzzles · ${stats.cyclesCompleted} / ${stats.rounds} cycles complete`,
+        ),
+        progressBar(stats.setSize ? stats.activeCycleAttempts / stats.setSize : 0, {
+          label: 'Active cycle progress',
+          height: 8,
+          variant: 'bg-primary',
+        }),
+      ]),
+      h(
+        'a.btn.btn-sm.btn-outline-primary',
+        { attrs: href('/endpoint/review') },
+        `Review due puzzles (${stats.overdueReviews})`,
+      ),
+    ]);
+
+  renderCycleBreakdown = (stats: WoodpeckerSetStats) => {
+    if (!stats.cycles.length) return undefined;
+    return h('div.mt-4', [
+      h('h3.h5', 'Cycle breakdown'),
+      h(
+        'p.text-body-secondary',
+        'Accuracy per cycle with the change from the previous one, time, pace and speedup over cycle 1.',
+      ),
+      h(
+        'div.table-responsive',
+        h('table.table.table-sm.table-striped.align-middle.mb-0', [
+          h(
+            'thead',
+            h(
+              'tr',
+              ['Cycle', 'Puzzles', 'Accuracy', 'Δ vs prev', 'Time', 'Sec/puzzle', 'Speedup', 'First try'].map(
+                label => h('th', label),
+              ),
+            ),
+          ),
+          h(
+            'tbody',
+            stats.cycles.map(cycle =>
+              h('tr', [
+                h('td', `${cycle.round} / ${stats.rounds}`),
+                h('td', `${cycle.attempts} / ${stats.setSize}`),
+                h('td', formatPercent(cycle.accuracy)),
+                h('td', cycle.accuracyDelta === undefined ? '–' : deltaNode(cycle.accuracyDelta)),
+                h('td', formatDuration(cycle.totalMs)),
+                h('td', formatSeconds(cycle.secPerPuzzle)),
+                h('td', cycle.speedup === undefined ? '–' : `${cycle.speedup.toFixed(2)}×`),
+                h(
+                  'td',
+                  cycle.firstTryAttempts ? formatPercent(cycle.firstTrySolved / cycle.firstTryAttempts) : '–',
+                ),
+              ]),
+            ),
+          ),
+        ]),
+      ),
+    ]);
+  };
+
+  renderRetention = (stats: WoodpeckerSetStats) =>
+    h('div.mt-4', [
+      h('h3.h5', 'Retention'),
+      stats.leeches.length
+        ? h('div', [
+            h(
+              'p.text-body-secondary',
+              'Leech puzzles failed in two or more cycles. Rework them in the review queue.',
+            ),
+            h(
+              'div.list-group.mb-2',
+              stats.leeches.map(leech =>
+                h('div.list-group-item', [
+                  h('div.d-flex.flex-wrap.justify-content-between.gap-2', [
+                    h('span', [
+                      h('strong', leech.puzzleId),
+                      leech.rating === undefined
+                        ? undefined
+                        : h('span.text-body-secondary', ` · rating ${leech.rating}`),
+                    ]),
+                    h('span.badge.text-bg-danger', `${leech.failedCycles} cycles failed`),
+                  ]),
+                  h('div.small.text-body-secondary.mt-1', [
+                    ...leech.themes.map(theme => h('span.badge.text-bg-secondary.me-1', themeLabel(theme))),
+                    leech.dueAt === undefined
+                      ? `${leech.failedAttempts} failed attempts`
+                      : `review due ${timeFormat(new Date(leech.dueAt))}`,
+                  ]),
+                ]),
+              ),
+            ),
+            h(
+              'a.btn.btn-sm.btn-outline-primary',
+              { attrs: href('/endpoint/review') },
+              'Review these puzzles',
+            ),
+          ])
+        : h('p.text-body-secondary', 'No leech puzzles yet: no puzzle has failed in two different cycles.'),
+    ]);
+
+  renderThemeDeltas = (stats: WoodpeckerSetStats) => {
+    if (!stats.themes.length) return undefined;
+    const themes = [...stats.themes].sort((a, b) => a.delta - b.delta);
+    return h('div.mt-4', [
+      h('h3.h5', 'Theme accuracy vs baseline'),
+      h(
+        'p.text-body-secondary',
+        stats.baselineAccuracy === undefined
+          ? 'Theme accuracy compared with the set baseline.'
+          : `Set baseline: ${formatPercent(stats.baselineAccuracy)} across every attempt. Negative deltas are the themes to rework.`,
+      ),
+      table(
+        ['Theme', 'Attempts', 'Accuracy', 'Δ vs baseline'],
+        themes.map(theme => [
+          themeLabel(theme.theme),
+          String(theme.attempts),
+          formatPercent(theme.accuracy),
+          deltaNode(theme.delta),
+        ]),
+      ),
+    ]);
+  };
+
+  renderActivity = (stats: WoodpeckerSetStats) =>
+    h(
+      'p.text-body-secondary.mb-0',
+      `Active training days: ${stats.activity.days14} in the last 14 days, ${stats.activity.days30} in the last 30 · current streak ${stats.activity.streak} ${
+        stats.activity.streak === 1 ? 'day' : 'days'
+      }.`,
+    );
 
   // The latest cycle that has attempts: the cycle in progress while a run is
   // active, or the final cycle once it is finished.
@@ -126,13 +308,13 @@ export class WoodpeckerSetPage {
   };
 
   renderRunsTable = (runs: Run[]) =>
-    h('table.table.table-striped', [
+    h('table.table.table-striped.runs-table', [
       h('thead', [
         h('tr', [
           h('th', 'Status'),
           h('th', 'Cycle'),
           h('th', 'Puzzles'),
-          h('th', 'Performance'),
+          h('th', 'Accuracy'),
           h('th', 'Time'),
           h('th', 'Started'),
         ]),
@@ -208,3 +390,6 @@ export class WoodpeckerSetPage {
     ]);
   };
 }
+
+const deltaNode = (value: number) =>
+  h('span', { class: { 'text-success': value > 0, 'text-danger': value < 0 } }, formatDelta(value));

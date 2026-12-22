@@ -7,10 +7,11 @@ import type { ReviewOverview } from '../../shared/review';
 import { href } from '../view/util';
 import { apiGet as woodpeckerApiGet } from '../woodpecker/api';
 import type { WoodpeckerSetListItem } from '../../shared/woodpecker';
-import { formatPercent, themeLabel } from '../woodpecker/util';
+import { formatPace, formatPercent, themeLabel } from '../woodpecker/util';
 import { fetchStatsDashboard } from '../stats/api';
 import type { StatsDashboard } from '../../shared/lichess';
 import { renderThemeRadar } from '../view/themeRadar';
+import { progressBar } from '../view/components';
 import { coalesceRedraw } from '../util';
 import { apiGet as dailyPlanApiGet } from '../dailyPlan/api';
 import { localPlanDate, type DailyPlanNext } from '../../shared/dailyPlan';
@@ -174,8 +175,16 @@ export class Home {
     ]);
   };
 
-  renderDashboard = (me: Me) =>
-    h('div.home-dashboard', [
+  activeSet = (): WoodpeckerSetListItem | undefined => this.recentSets()[0];
+
+  recentSets = (): WoodpeckerSetListItem[] =>
+    [...(this.woodpeckerSets ?? [])].sort(
+      (a, b) => (b.progress.lastPlayedAt ?? 0) - (a.progress.lastPlayedAt ?? 0) || b.createdAt - a.createdAt,
+    );
+
+  renderDashboard = (me: Me) => {
+    const activeSet = this.activeSet();
+    return h('div.home-dashboard', [
       this.renderWoodpeckerSets(),
       h('div.home-feature-grid', [
         this.renderPlanPanel(),
@@ -211,13 +220,17 @@ export class Home {
         this.statCard('App puzzle rating', metric(me.localRating), 'home-stat-rating'),
         this.statCard('Lichess puzzle rating', metric(me.puzzleRating), 'home-stat-blue'),
         this.statCard(
-          'Review cards',
-          this.reviewOverview ? String(this.reviewOverview.total) : '—',
+          'Active cycle accuracy',
+          activeSet?.progress.activeCycleAccuracy === undefined
+            ? '—'
+            : formatPercent(activeSet.progress.activeCycleAccuracy),
           'home-stat-violet',
         ),
         this.statCard(
-          'Due for review',
-          this.reviewOverview ? String(this.reviewOverview.due) : '—',
+          'Avg sec/puzzle',
+          activeSet?.progress.activeCycleAvgMs === undefined
+            ? '—'
+            : formatPace(activeSet.progress.activeCycleAvgMs),
           'home-stat-orange',
         ),
       ]),
@@ -243,13 +256,6 @@ export class Home {
               'home-icon-violet',
             ),
             this.trainingLink(
-              'Daily plan',
-              'Keep your daily practice in one guided session.',
-              '/endpoint/daily-plan',
-              '◎',
-              'home-icon-orange',
-            ),
-            this.trainingLink(
               'Puzzle review',
               'Revisit missed puzzles with spaced repetition.',
               '/endpoint/review',
@@ -269,14 +275,10 @@ export class Home {
         ]),
       ]),
     ]);
+  };
 
   renderWoodpeckerSets = () => {
-    const sets = [...(this.woodpeckerSets ?? [])]
-      .sort(
-        (a, b) =>
-          (b.progress.lastPlayedAt ?? 0) - (a.progress.lastPlayedAt ?? 0) || b.createdAt - a.createdAt,
-      )
-      .slice(0, 2);
+    const sets = this.recentSets().slice(0, 2);
     return h('section.home-panel.home-woodpecker-panel', [
       h('div.home-section-heading', [
         h('div', [h('div.home-panel-kicker', 'WOODPECKER TRAINING'), h('h2', 'Your training sets')]),
@@ -302,19 +304,33 @@ export class Home {
                     h('span.home-set-progress', [
                       h(
                         'span',
-                        `Puzzles completed: ${set.progress.puzzlesCompleted} / ${set.progress.totalPuzzles}`,
+                        `Set: ${set.progress.puzzlesCompleted} / ${set.progress.totalPuzzles} puzzles`,
                       ),
                       h(
                         'span',
-                        `Performance: ${
+                        `Cycle ${set.progress.activeCycle ?? 1} / ${set.progress.totalCycles}: ${
+                          set.progress.activeCycleCompleted ?? 0
+                        } / ${set.puzzleCount}`,
+                      ),
+                      h(
+                        'span',
+                        `Accuracy: ${
                           set.progress.performance === undefined
                             ? '—'
                             : formatPercent(set.progress.performance)
                         }`,
                       ),
-                      h(
-                        'span',
-                        `Cycles completed: ${set.progress.cyclesCompleted} / ${set.progress.totalCycles}`,
+                    ]),
+                    h('div.home-set-meter', [
+                      progressBar(
+                        set.progress.totalPuzzles
+                          ? set.progress.puzzlesCompleted / set.progress.totalPuzzles
+                          : 0,
+                        { label: 'Set progress', height: 4, variant: 'bg-success' },
+                      ),
+                      progressBar(
+                        set.puzzleCount ? (set.progress.activeCycleCompleted ?? 0) / set.puzzleCount : 0,
+                        { label: 'Active cycle progress', height: 4, variant: 'bg-primary' },
                       ),
                     ]),
                   ]),
