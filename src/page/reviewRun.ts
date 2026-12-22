@@ -588,7 +588,7 @@ export class ReviewRunPage {
       h('div', { attrs: { style: 'max-width: 100%;' } }, [
         this.session ? turnIndicator(this.session.turn() === 'w' ? 'white' : 'black') : undefined,
         h(
-          'div.puzzle-board',
+          'div.woodpecker-board',
           {
             attrs: {
               style: `width: ${this.boardSize}px; max-width: 100%; ${boardAppearanceStyle(this.boardTheme, this.pieceSet)};`,

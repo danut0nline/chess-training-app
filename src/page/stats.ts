@@ -34,7 +34,7 @@ const MODULE_NAMES: Record<RatingModule, string> = {
   hanging: "Don't hang your pieces",
 };
 
-export class Stats {
+export class StatsPage {
   readonly app: App;
   readonly me: Me;
   days = 30;

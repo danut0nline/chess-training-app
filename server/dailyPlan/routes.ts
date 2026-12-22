@@ -9,7 +9,7 @@ import { fetchLichessGamePgn } from '../lichessGame.ts';
 import { puzzlesByIds, themesForPuzzles } from '../puzzles.ts';
 import { flushPendingSubmissions, submissionSummary } from '../submissions.ts';
 import { isValidPlanDate, type DailyPlanNext } from '../../shared/dailyPlan.ts';
-import type { HangExercise } from '../../shared/hanging.ts';
+import type { HangingExercise } from '../../shared/hanging.ts';
 import { ensurePlan } from './generation.ts';
 import { loadFor, loadPlan, loadSummaryFor, parseHangType, parseKind } from './serving.ts';
 import { getPlan, saveSettings } from './store.ts';
@@ -123,7 +123,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
       });
       const exerciseRow = exerciseRes.rows[0];
       if (!exerciseRow) return c.json({ error: 'Hanging exercise missing from daily plan' }, 500);
-      const hanging: HangExercise = {
+      const hanging: HangingExercise = {
         id: puzzleId,
         position: position + 1,
         type: parseHangType(exerciseRow.type),

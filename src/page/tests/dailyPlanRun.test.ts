@@ -5,7 +5,7 @@ import type { Key } from '@lichess-org/chessground/types';
 import type { App } from '../../app';
 import type { Me } from '../../auth';
 import type { DailyPlanCounts, DailyPlanNext, DailyPlanSummary } from '../../../shared/dailyPlan';
-import type { HangAnswer } from '../../../shared/hanging';
+import type { HangingAnswer } from '../../../shared/hanging';
 import { apiGet, apiPost } from '../../dailyPlan/api';
 import { DailyPlanRunPage } from '../dailyPlanRun';
 
@@ -331,7 +331,7 @@ describe('DailyPlanRunPage', () => {
       done: true,
       plan: finishedSummary,
     });
-    const answer: HangAnswer = { kind: 'squares', squares: ['d4'] };
+    const answer: HangingAnswer = { kind: 'squares', squares: ['d4'] };
 
     await page.submitHangingAnswer(answer);
 

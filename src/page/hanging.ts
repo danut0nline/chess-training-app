@@ -6,16 +6,21 @@ import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
 import { apiGet, apiPost } from '../hanging/api';
-import { HANG_MODES, type HangMode, type HangOverview, type HangStartResult } from '../../shared/hanging';
+import {
+  HANG_MODES,
+  type HangingMode,
+  type HangingOverview,
+  type HangingStartResult,
+} from '../../shared/hanging';
 
-const modeLabel = (mode: HangMode): string => HANG_MODES.find(option => option.id === mode)?.label ?? mode;
+const modeLabel = (mode: HangingMode): string => HANG_MODES.find(option => option.id === mode)?.label ?? mode;
 
 export class HangingPage {
   readonly app: App;
   readonly me: Me;
-  overview?: HangOverview;
+  overview?: HangingOverview;
   error?: string;
-  busyMode?: HangMode;
+  busyMode?: HangingMode;
 
   constructor(app: App, me: Me) {
     this.app = app;
@@ -27,7 +32,7 @@ export class HangingPage {
 
   load = async () => {
     try {
-      this.overview = await apiGet<HangOverview>('/runs');
+      this.overview = await apiGet<HangingOverview>('/runs');
       this.error = undefined;
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
@@ -35,13 +40,13 @@ export class HangingPage {
     this.redraw();
   };
 
-  start = async (mode: HangMode) => {
+  start = async (mode: HangingMode) => {
     if (this.busyMode) return;
     this.busyMode = mode;
     this.error = undefined;
     this.redraw();
     try {
-      const result = await apiPost<HangStartResult>('/runs', { mode });
+      const result = await apiPost<HangingStartResult>('/runs', { mode });
       page(`/endpoint/hanging/run/${result.run.id}`);
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);

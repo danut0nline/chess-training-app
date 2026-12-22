@@ -1,23 +1,23 @@
 // DTOs shared between the Hono backend and the Snabbdom frontend for the
 // "Don't hang your pieces" drill.
 
-export type HangExerciseType = 'oneMoveBlunder' | 'variationBlunder' | 'loosePieces';
-export type HangMode = 'timed' | 'untimed';
-export type HangStatus = 'active' | 'finished';
-export type HangColor = 'white' | 'black';
+export type HangingExerciseType = 'oneMoveBlunder' | 'variationBlunder' | 'loosePieces';
+export type HangingMode = 'timed' | 'untimed';
+export type HangingStatus = 'active' | 'finished';
+export type HangingColor = 'white' | 'black';
 
 /** Timed runs last five minutes, like the original drill. */
 export const HANG_TIME_LIMIT_MS = 5 * 60 * 1000;
 
 /** Points awarded for solving an exercise, by type. */
-export const HANG_POINTS: Record<HangExerciseType, number> = {
+export const HANG_POINTS: Record<HangingExerciseType, number> = {
   oneMoveBlunder: 1,
   variationBlunder: 2,
   loosePieces: 1,
 };
 
 /** Exercises cycle through this pattern, repeating. */
-export const HANG_PATTERN: HangExerciseType[] = [
+export const HANG_PATTERN: HangingExerciseType[] = [
   'oneMoveBlunder',
   'variationBlunder',
   'oneMoveBlunder',
@@ -25,19 +25,19 @@ export const HANG_PATTERN: HangExerciseType[] = [
   'loosePieces',
 ];
 
-export const HANG_EXERCISE_LABELS: Record<HangExerciseType, string> = {
+export const HANG_EXERCISE_LABELS: Record<HangingExerciseType, string> = {
   oneMoveBlunder: 'Hanging piece after your move',
   variationBlunder: 'Hanging piece after a variation',
   loosePieces: 'Undefended pieces',
 };
 
-export interface HangModeOption {
-  id: HangMode;
+export interface HangingModeOption {
+  id: HangingMode;
   label: string;
   description: string;
 }
 
-export const HANG_MODES: HangModeOption[] = [
+export const HANG_MODES: HangingModeOption[] = [
   {
     id: 'timed',
     label: 'Timed',
@@ -54,46 +54,46 @@ export const HANG_MODES: HangModeOption[] = [
  * What the exercise asks, in a form the UI can render. Never contains the
  * solution.
  */
-export type HangPrompt =
+export type HangingPrompt =
   // Play `san`, then the opponent's best reply.
   | { kind: 'oneMoveBlunder'; san: string }
   // The line `lineSan` was played; find the move that wins material for
   // `winningColor` by selecting its start and end square.
-  | { kind: 'variationBlunder'; lineSan: string[]; winningColor: HangColor }
+  | { kind: 'variationBlunder'; lineSan: string[]; winningColor: HangingColor }
   // Mark every undefended non-pawn piece of `color`.
-  | { kind: 'loosePieces'; color: HangColor };
+  | { kind: 'loosePieces'; color: HangingColor };
 
-export interface HangExercise {
+export interface HangingExercise {
   id: string;
   /** 1-based index of the exercise within the run. */
   position: number;
-  type: HangExerciseType;
+  type: HangingExerciseType;
   fen: string;
-  orientation: HangColor;
-  prompt: HangPrompt;
+  orientation: HangingColor;
+  prompt: HangingPrompt;
 }
 
-export interface HangTypeStats {
-  type: HangExerciseType;
+export interface HangingTypeStats {
+  type: HangingExerciseType;
   solved: number;
   /** Wrong attempts recorded across exercises of this type. */
   wrong: number;
 }
 
-export interface HangRun {
+export interface HangingRun {
   id: string;
-  mode: HangMode;
-  status: HangStatus;
+  mode: HangingMode;
+  status: HangingStatus;
   score: number;
   /** Number of exercises solved. */
   solved: number;
-  byType: HangTypeStats[];
+  byType: HangingTypeStats[];
   startedAt: number;
   finishedAt?: number;
 }
 
 /** A personal best entry, shown in the in-run leaderboard. */
-export interface HangBestEntry {
+export interface HangingBestEntry {
   runId: string;
   score: number;
   solved: number;
@@ -101,22 +101,22 @@ export interface HangBestEntry {
 }
 
 /** Response of `GET /api/hanging/runs`: personal bests and recent runs. */
-export interface HangOverview {
-  best: HangBestEntry[];
-  recent: HangRun[];
+export interface HangingOverview {
+  best: HangingBestEntry[];
+  recent: HangingRun[];
 }
 
 /** Response of `GET /api/hanging/runs/:id`. */
-export interface HangRunState {
-  run: HangRun;
+export interface HangingRunState {
+  run: HangingRun;
   /** Missing when the run is finished. */
-  exercise?: HangExercise;
+  exercise?: HangingExercise;
 }
 
 /** Response of `POST /api/hanging/runs`. */
-export interface HangStartResult {
-  run: HangRun;
-  exercise: HangExercise;
+export interface HangingStartResult {
+  run: HangingRun;
+  exercise: HangingExercise;
 }
 
 /**
@@ -125,17 +125,17 @@ export interface HangStartResult {
  * - `squares`: T2 (exactly the start and end square) or T3 (every marked
  *   square) as an unordered set.
  */
-export type HangAnswer = { kind: 'moves'; moves: string[] } | { kind: 'squares'; squares: string[] };
+export type HangingAnswer = { kind: 'moves'; moves: string[] } | { kind: 'squares'; squares: string[] };
 
-export interface HangAnswerInput {
+export interface HangingAnswerInput {
   exerciseId: string;
-  answer: HangAnswer;
+  answer: HangingAnswer;
 }
 
 /** Response of `POST /api/hanging/runs/:id/answers`. */
-export interface HangAnswerResult {
+export interface HangingAnswerResult {
   correct: boolean;
-  run: HangRun;
+  run: HangingRun;
   /** Prefetched when the answer was correct, so the UI can advance instantly. */
-  nextExercise?: HangExercise;
+  nextExercise?: HangingExercise;
 }

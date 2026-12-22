@@ -5,13 +5,13 @@ import { loadConfig } from '../config.ts';
 import { createDb, migrate } from '../db.ts';
 import { createSession } from '../sessions.ts';
 import type { DailyPlan, DailyPlanNext, DailyPlanSummary } from '../../shared/dailyPlan.ts';
-import type { HangAnswer, HangExerciseType } from '../../shared/hanging.ts';
+import type { HangingAnswer, HangingExerciseType } from '../../shared/hanging.ts';
 import { rankUserWeaknesses } from '../weaknesses.ts';
 
 vi.mock('../hangingExercises.ts', () => {
   let generated = 0;
   return {
-    generateExercise: vi.fn(async (_db: unknown, type: HangExerciseType) => ({
+    generateExercise: vi.fn(async (_db: unknown, type: HangingExerciseType) => ({
       type,
       fen: `8/8/8/8/8/8/8/K6k w - - 0 ${++generated}`,
       payload:
@@ -25,7 +25,7 @@ vi.mock('../hangingExercises.ts', () => {
         : {
             kind: 'squares',
             squares: type === 'variationBlunder' ? ['a1', 'a2'] : ['a1'],
-          }) satisfies HangAnswer,
+          }) satisfies HangingAnswer,
       puzzleRating: 1500,
       puzzleDeviation: 0,
     })),
@@ -475,7 +475,7 @@ describe('daily plan api', () => {
             WHERE user_id = 'alice' AND plan_date = ? AND kind != 'hanging'`,
       args: [Date.now(), DATE],
     });
-    const wrongAnswer: HangAnswer =
+    const wrongAnswer: HangingAnswer =
       item.hangingType === 'oneMoveBlunder'
         ? { kind: 'moves', moves: ['a1a2', 'h1g1'] }
         : { kind: 'moves', moves: ['a1b2', 'h1g1'] };
@@ -700,7 +700,7 @@ describe('daily plan api', () => {
   });
 });
 
-const answerFor = (type: HangExerciseType): HangAnswer =>
+const answerFor = (type: HangingExerciseType): HangingAnswer =>
   type === 'oneMoveBlunder'
     ? { kind: 'moves', moves: ['a1b2', 'h1g1'] }
     : { kind: 'squares', squares: type === 'variationBlunder' ? ['a1', 'a2'] : ['a1'] };

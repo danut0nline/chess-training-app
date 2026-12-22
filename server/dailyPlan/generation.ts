@@ -10,7 +10,7 @@ import type { SqlStatement } from '../review.ts';
 import { generateExercise } from '../hangingExercises.ts';
 import { rankUserWeaknesses } from '../weaknesses.ts';
 import { DAILY_PLAN_BAND } from '../../shared/dailyPlan.ts';
-import { HANG_PATTERN, type HangExerciseType } from '../../shared/hanging.ts';
+import { HANG_PATTERN, type HangingExerciseType } from '../../shared/hanging.ts';
 import { getPlan, getSettings } from './store.ts';
 import type { EnsureOutcome, PickedBand, PlanError } from './types.ts';
 
@@ -107,7 +107,7 @@ const ensureHangingExercises = async (
     );
     const generated: {
       id: string;
-      type: HangExerciseType;
+      type: HangingExerciseType;
       exercise: NonNullable<Awaited<ReturnType<typeof generateExercise>>>;
     }[] = [];
     const usedFens = new Set<string>();

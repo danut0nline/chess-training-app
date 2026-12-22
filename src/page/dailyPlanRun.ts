@@ -37,7 +37,7 @@ import { COMPLETE_CALCULATION_MOVE_MS } from '../../shared/woodpecker';
 import type { LichessSubmissionSummary } from '../../shared/lichess';
 import type { SolvePuzzleGame } from '../../shared/solve';
 import { HANG_EXERCISE_LABELS } from '../../shared/hanging';
-import type { HangAnswer } from '../../shared/hanging';
+import type { HangingAnswer } from '../../shared/hanging';
 import {
   localPlanDate,
   type DailyPlanKind,
@@ -803,7 +803,7 @@ export class DailyPlanRunPage {
     this.redraw();
   };
 
-  submitHangingAnswer = async (answer: HangAnswer) => {
+  submitHangingAnswer = async (answer: HangingAnswer) => {
     const exercise = this.next?.puzzle?.hanging;
     if (!exercise || this.attemptSent) return;
     this.attemptSent = true;

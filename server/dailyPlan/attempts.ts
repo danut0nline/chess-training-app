@@ -12,7 +12,7 @@ import { prepareReviewAttempt, queueFailedPuzzleStatement, type SqlStatement } f
 import { flushPendingSubmissions } from '../submissions.ts';
 import { ratingEventStatement } from '../rating.ts';
 import type { DailyPlan } from '../../shared/dailyPlan.ts';
-import type { HangAnswer } from '../../shared/hanging.ts';
+import type { HangingAnswer } from '../../shared/hanging.ts';
 import { parseKind, summaryOf } from './serving.ts';
 import { hangAnswersMatch, validateAttempt, validateHangingAttempt } from './validation.ts';
 import type { PlanError } from './types.ts';
@@ -181,7 +181,7 @@ export const handleHangingAttempt = async (c: Context<Env>, deps: AttemptDeps): 
   });
   const exercise = exerciseRes.rows[0];
   if (!exercise) return c.json({ error: 'Daily hanging exercise not found' }, 404);
-  const expected = JSON.parse(String(exercise.answer)) as HangAnswer;
+  const expected = JSON.parse(String(exercise.answer)) as HangingAnswer;
   if (!hangAnswersMatch(expected, parsed.answer)) return c.json({ correct: false });
 
   const now = Date.now();
