@@ -361,6 +361,23 @@ describe('puzzle solving api', () => {
     expect(state.submissions).toBeGreaterThan(0);
   });
 
+  it('returns 404 instead of crashing when the session disappears while finishing', async () => {
+    const { app, db, cookie } = await setup();
+    const res = await startSolveSession(app, cookie, { selection: 'random', mode: 'mixed' });
+    const session = await jsonOf<SolveSessionSummary>(res);
+
+    // Simulate a concurrent delete slipping in between the finish write and the re-read.
+    await db.execute(`CREATE TRIGGER delete_finished_session AFTER UPDATE OF finished_at ON solve_sessions
+      WHEN NEW.finished_at IS NOT NULL
+      BEGIN
+        DELETE FROM solve_sessions WHERE id = NEW.id;
+      END`);
+
+    const finishRes = await postJson(app, cookie, `/api/solve/sessions/${session.id}/finish`, {});
+    expect(finishRes.status).toBe(404);
+    expect(await jsonOf<{ error: string }>(finishRes)).toEqual({ error: 'Not found' });
+  });
+
   it('does not let another user see or attempt the session', async () => {
     const { app, db, cookie } = await setup();
     const res = await startSolveSession(app, cookie, { selection: 'random', mode: 'mixed' });
