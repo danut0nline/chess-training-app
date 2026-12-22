@@ -81,6 +81,7 @@ export class HangingRunPage {
   bests?: HangingBestEntry[];
   bestsOpen = false;
   keyHandler?: (event: KeyboardEvent) => void;
+  isActive = true;
 
   constructor(app: App, runId: string) {
     this.app = app;
@@ -91,9 +92,12 @@ export class HangingRunPage {
     void this.load();
   }
 
-  redraw = () => this.app.redraw(this.render());
+  redraw = () => {
+    if (this.isActive) this.app.redraw(this.render());
+  };
 
   destroy = () => {
+    this.isActive = false;
     this.stopTimer();
     this.stopBoardResize();
     if (this.keyHandler) document.removeEventListener('keydown', this.keyHandler);
@@ -108,6 +112,7 @@ export class HangingRunPage {
     this.redraw();
     try {
       const state = await apiGet<HangingRunState>(`/runs/${this.runId}`);
+      if (!this.isActive) return;
       this.run = state.run;
       if (state.run.status === 'finished') {
         this.showFinished();
@@ -120,8 +125,10 @@ export class HangingRunPage {
         if (state.run.mode === 'timed') this.startTimer();
       }
     } catch (err) {
+      if (!this.isActive) return;
       this.error = errorMessage(err);
     }
+    if (!this.isActive) return;
     this.loading = false;
     this.redraw();
   };
@@ -327,6 +334,7 @@ export class HangingRunPage {
         exerciseId: ex.id,
         answer,
       });
+      if (!this.isActive) return;
       this.run = result.run;
       if (result.correct) {
         playBoardSound('success');
@@ -341,6 +349,7 @@ export class HangingRunPage {
         this.handleIncorrect();
       }
     } catch (err) {
+      if (!this.isActive) return;
       this.error = errorMessage(err);
     }
     this.busy = false;
@@ -380,11 +389,14 @@ export class HangingRunPage {
     this.redraw();
     try {
       const run = await apiPost<HangingRun>(`/runs/${this.runId}/finish`);
+      if (!this.isActive) return;
       this.run = run;
       this.showFinished();
       await this.loadBests();
+      if (!this.isActive) return;
       void this.app.auth.refreshLocalRating?.();
     } catch (err) {
+      if (!this.isActive) return;
       this.error = errorMessage(err);
     }
     this.finishing = false;
@@ -399,6 +411,7 @@ export class HangingRunPage {
     this.redraw();
     try {
       const result = await apiPost<HangingStartResult>('/runs', { mode: run.mode });
+      if (!this.isActive) return;
       page(`/endpoint/hanging/run/${result.run.id}`);
     } catch (err) {
       this.error = errorMessage(err);
@@ -435,6 +448,7 @@ export class HangingRunPage {
   };
 
   startTimer = () => {
+    if (!this.isActive) return;
     this.stopTimer();
     this.updateTimerText();
     this.timer = new RunTimer({
@@ -464,6 +478,7 @@ export class HangingRunPage {
   loadBests = async () => {
     try {
       const overview = await apiGet<HangingOverview>('/runs');
+      if (!this.isActive) return;
       this.bests = overview.best;
     } catch {
       // Personal bests are supplementary; never break the run over them.

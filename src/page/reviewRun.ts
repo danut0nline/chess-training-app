@@ -71,6 +71,7 @@ export class ReviewRunPage {
   startDue?: number;
   solved = 0;
   failed = 0;
+  isActive = true;
 
   constructor(app: App) {
     this.app = app;
@@ -79,7 +80,9 @@ export class ReviewRunPage {
     this.loadSubmissions();
   }
 
-  redraw = () => this.app.redraw(this.render());
+  redraw = () => {
+    if (this.isActive) this.app.redraw(this.render());
+  };
 
   applyBoardSize = () => {
     if (this.boardWrapEl) this.boardWrapEl.style.width = `${this.boardSize}px`;
@@ -184,6 +187,7 @@ export class ReviewRunPage {
   loadSubmissions = async () => {
     try {
       const summary = await apiGet<LichessSubmissionSummary>('/submissions');
+      if (!this.isActive) return;
       if (summary) {
         this.submissions = summary;
         this.redraw();
@@ -199,8 +203,10 @@ export class ReviewRunPage {
     this.redraw();
     try {
       const summary = await apiPost<LichessSubmissionSummary>('/submissions/retry');
+      if (!this.isActive) return;
       if (summary) this.submissions = summary;
     } catch (err) {
+      if (!this.isActive) return;
       const message = errorMessage(err);
       this.submissions = {
         sent: this.submissions?.sent ?? 0,
@@ -259,13 +265,17 @@ export class ReviewRunPage {
     this.loading = true;
     this.redraw();
     try {
-      this.next = await apiGet<ReviewNext>('/next');
-      if (this.startDue === undefined && !this.next.done) this.startDue = this.next.due;
-      if (this.next.done) this.stopTimer();
+      const next = await apiGet<ReviewNext>('/next');
+      if (!this.isActive) return;
+      this.next = next;
+      if (this.startDue === undefined && !next.done) this.startDue = next.due;
+      if (next.done) this.stopTimer();
       else this.beginPuzzle();
     } catch (err) {
+      if (!this.isActive) return;
       this.error = errorMessage(err);
     }
+    if (!this.isActive) return;
     this.loading = false;
     this.redraw();
   };
@@ -293,6 +303,7 @@ export class ReviewRunPage {
   };
 
   startTimer = () => {
+    if (!this.isActive) return;
     this.stopTimer();
     this.updateTimerText();
     this.timer = new RunTimer({
@@ -309,6 +320,12 @@ export class ReviewRunPage {
   stopTimer = () => {
     this.timer?.stop();
     this.timer = undefined;
+  };
+
+  destroy = () => {
+    this.isActive = false;
+    this.stopTimer();
+    this.stopBoardResize();
   };
 
   boardConfig = (): Config => {
@@ -366,7 +383,8 @@ export class ReviewRunPage {
     playBoardSound(session.lastUserMove?.capture ? 'capture' : 'move');
     if (result === 'correct') {
       setTimeout(() => {
-        if (this.session === session) playBoardSound(session.lastMove?.capture ? 'capture' : 'move');
+        if (this.isActive && this.session === session)
+          playBoardSound(session.lastMove?.capture ? 'capture' : 'move');
       }, 120);
     }
     if (this.phase === 'practice') {
@@ -407,6 +425,7 @@ export class ReviewRunPage {
     const pending = this.postAttempt('solved');
     this.pendingAttempt = pending;
     const recorded = await pending;
+    if (!this.isActive) return;
     // Solving correctly moves on by itself; do not advance if recording failed.
     if (recorded) await this.nextPuzzle();
   };
@@ -428,6 +447,7 @@ export class ReviewRunPage {
         moves: this.session.playedUserMoves(),
         ...(result === 'failed' ? { failedAtMove: this.session.userMovesPlayed + 1 } : {}),
       });
+      if (!this.isActive) return false;
       if (this.next) {
         this.next.due = summary.due;
         this.next.total = summary.total;
@@ -437,6 +457,7 @@ export class ReviewRunPage {
       else this.failed++;
       recorded = true;
     } catch (err) {
+      if (!this.isActive) return false;
       this.feedback = { kind: 'danger', text: errorMessage(err) };
     }
     if (recorded) void this.loadSubmissions();
@@ -495,6 +516,7 @@ export class ReviewRunPage {
     this.redraw();
     // Ensure a failed attempt is recorded before fetching the next puzzle.
     if (this.pendingAttempt) await this.pendingAttempt;
+    if (!this.isActive) return;
     await this.load();
   };
 
@@ -502,7 +524,7 @@ export class ReviewRunPage {
     const reviewed = this.solved + this.failed;
     return layout(
       this.app,
-      h('div', [
+      h('div', { hook: { destroy: this.destroy } }, [
         breadcrumbs([
           { label: 'Home', path: '/' },
           { label: 'Puzzle review', path: '/endpoint/review' },

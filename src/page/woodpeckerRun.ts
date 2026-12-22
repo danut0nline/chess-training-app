@@ -74,6 +74,7 @@ export class WoodpeckerRunPage {
   submissions?: LichessSubmissionSummary;
   syncing = false;
   error?: string;
+  isActive = true;
 
   constructor(app: App, runId: string) {
     this.app = app;
@@ -83,7 +84,9 @@ export class WoodpeckerRunPage {
     this.loadSubmissions();
   }
 
-  redraw = () => this.app.redraw(this.render());
+  redraw = () => {
+    if (this.isActive) this.app.redraw(this.render());
+  };
 
   applyBoardSize = () => {
     if (this.boardWrapEl) this.boardWrapEl.style.width = `${this.boardSize}px`;
@@ -188,6 +191,7 @@ export class WoodpeckerRunPage {
   loadSubmissions = async () => {
     try {
       const summary = await apiGet<LichessSubmissionSummary>(`/runs/${this.runId}/submissions`);
+      if (!this.isActive) return;
       if (summary) {
         this.submissions = summary;
         this.redraw();
@@ -205,8 +209,10 @@ export class WoodpeckerRunPage {
       const summary = await apiPost<LichessSubmissionSummary>('/submissions/retry', {
         runId: this.runId,
       });
+      if (!this.isActive) return;
       if (summary) this.submissions = summary;
     } catch (err) {
+      if (!this.isActive) return;
       const message = errorMessage(err);
       this.submissions = {
         sent: this.submissions?.sent ?? 0,
@@ -339,20 +345,27 @@ export class WoodpeckerRunPage {
     this.loading = true;
     this.redraw();
     try {
-      this.next = await apiGet<NextPuzzle>(`/runs/${this.runId}/next`);
-      if (this.next.done) await this.loadReport();
+      const next = await apiGet<NextPuzzle>(`/runs/${this.runId}/next`);
+      if (!this.isActive) return;
+      this.next = next;
+      if (next.done) await this.loadReport();
       else this.beginPuzzle();
     } catch (err) {
+      if (!this.isActive) return;
       this.error = errorMessage(err);
     }
+    if (!this.isActive) return;
     this.loading = false;
     this.redraw();
   };
 
   loadReport = async () => {
     try {
-      this.report = await apiGet<Report>(`/runs/${this.runId}/report`);
+      const report = await apiGet<Report>(`/runs/${this.runId}/report`);
+      if (!this.isActive) return;
+      this.report = report;
     } catch (err) {
+      if (!this.isActive) return;
       this.error = errorMessage(err);
     }
   };
@@ -382,6 +395,7 @@ export class WoodpeckerRunPage {
   };
 
   startTimer = () => {
+    if (!this.isActive) return;
     this.stopTimer();
     this.updateTimerText();
     this.timer = new RunTimer({
@@ -398,6 +412,12 @@ export class WoodpeckerRunPage {
   stopTimer = () => {
     this.timer?.stop();
     this.timer = undefined;
+  };
+
+  destroy = () => {
+    this.isActive = false;
+    this.stopTimer();
+    this.stopBoardResize();
   };
 
   boardConfig = (): Config => {
@@ -456,7 +476,8 @@ export class WoodpeckerRunPage {
     playBoardSound(session.lastUserMove?.capture ? 'capture' : 'move');
     if (result === 'correct') {
       setTimeout(() => {
-        if (this.session === session) playBoardSound(session.lastMove?.capture ? 'capture' : 'move');
+        if (this.isActive && this.session === session)
+          playBoardSound(session.lastMove?.capture ? 'capture' : 'move');
       }, 120);
     }
     if (this.phase === 'practice') {
@@ -502,6 +523,7 @@ export class WoodpeckerRunPage {
     const pending = this.postAttempt('solved');
     this.pendingAttempt = pending;
     const recorded = await pending;
+    if (!this.isActive) return;
     // Solving correctly moves on by itself; do not advance if recording failed.
     if (recorded) await this.nextPuzzle();
   };
@@ -524,9 +546,11 @@ export class WoodpeckerRunPage {
         moves: this.session.playedUserMoves(),
         ...(result === 'failed' ? { failedAtMove: this.session.userMovesPlayed + 1 } : {}),
       });
+      if (!this.isActive) return false;
       if (this.next) this.next.run = run;
       recorded = true;
     } catch (err) {
+      if (!this.isActive) return false;
       this.feedback = { kind: 'danger', text: errorMessage(err) };
     }
     if (recorded) void this.loadSubmissions();
@@ -587,6 +611,7 @@ export class WoodpeckerRunPage {
     this.redraw();
     // Ensure a failed attempt is recorded before fetching the next puzzle.
     if (this.pendingAttempt) await this.pendingAttempt;
+    if (!this.isActive) return;
     await this.load();
   };
 
@@ -595,6 +620,7 @@ export class WoodpeckerRunPage {
     if (!report || !report.weaknesses.length) return;
     try {
       const data = await apiGet<{ set: WoodpeckerSet; runs: Run[] }>(`/sets/${report.setId}`);
+      if (!this.isActive) return;
       const set = await apiPost<WoodpeckerSet>('/sets', {
         name: `${data.set.name} - focus`,
         themes: report.weaknesses.slice(0, 3).map(w => w.theme),
@@ -604,8 +630,10 @@ export class WoodpeckerRunPage {
         repetitions: data.set.repetitions,
         mode: data.set.mode,
       });
+      if (!this.isActive) return;
       page(`/endpoint/woodpecker/sets/${set.id}`);
     } catch (err) {
+      if (!this.isActive) return;
       this.error = errorMessage(err);
       this.redraw();
     }
@@ -614,7 +642,7 @@ export class WoodpeckerRunPage {
   render = () =>
     layout(
       this.app,
-      h('div', [
+      h('div', { hook: { destroy: this.destroy } }, [
         breadcrumbs([
           { label: 'Home', path: '/' },
           { label: 'Woodpecker training', path: '/endpoint/woodpecker' },

@@ -341,4 +341,34 @@ describe('SolveRunPage', () => {
     );
     expect(document.body.textContent).toContain('∞');
   });
+
+  it('ignores a pending load after the page is destroyed', async () => {
+    let resolveNext!: (value: SolveNext) => void;
+    const pendingNext = new Promise<SolveNext>(resolve => (resolveNext = resolve));
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/submissions') return undefined as never;
+      return pendingNext as never;
+    });
+    const appRedraw = vi.fn(redraw);
+    const page = new SolveRunPage(
+      {
+        auth: { me, refreshPuzzleRating: vi.fn(async () => {}) },
+        config: { lichessHost: 'https://lichess.org' },
+        redraw: appRedraw,
+      } as unknown as App,
+      me,
+      's1',
+    );
+    await vi.waitFor(() => expect(apiGet).toHaveBeenCalledWith('/sessions/s1/next'));
+
+    redraw(h('div')); // Simulate the router replacing the run page.
+    const redrawsAfterDestroy = appRedraw.mock.calls.length;
+    resolveNext(nextNormal);
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(page.next).toBeUndefined();
+    expect(page.session).toBeUndefined();
+    expect(page.timer).toBeUndefined();
+    expect(appRedraw).toHaveBeenCalledTimes(redrawsAfterDestroy);
+  });
 });

@@ -120,6 +120,7 @@ export class DailyPlanRunPage {
   submissions?: LichessSubmissionSummary;
   syncing = false;
   error?: string;
+  isActive = true;
 
   constructor(app: App) {
     this.app = app;
@@ -128,7 +129,9 @@ export class DailyPlanRunPage {
     this.loadSubmissions();
   }
 
-  redraw = () => this.app.redraw(this.render());
+  redraw = () => {
+    if (this.isActive) this.app.redraw(this.render());
+  };
 
   applyBoardSize = () => {
     if (this.boardWrapEl) this.boardWrapEl.style.width = `${this.boardSize}px`;
@@ -233,6 +236,7 @@ export class DailyPlanRunPage {
   loadSubmissions = async () => {
     try {
       const summary = await apiGet<LichessSubmissionSummary>('/submissions');
+      if (!this.isActive) return;
       if (summary) {
         this.submissions = summary;
         this.redraw();
@@ -248,8 +252,10 @@ export class DailyPlanRunPage {
     this.redraw();
     try {
       const summary = await apiPost<LichessSubmissionSummary>('/submissions/retry');
+      if (!this.isActive) return;
       if (summary) this.submissions = summary;
     } catch (err) {
+      if (!this.isActive) return;
       const message = errorMessage(err);
       this.submissions = {
         sent: this.submissions?.sent ?? 0,
@@ -396,12 +402,16 @@ export class DailyPlanRunPage {
     this.loading = true;
     this.redraw();
     try {
-      this.next = await apiGet<DailyPlanNext>(`/next?date=${encodeURIComponent(this.planDate)}`);
-      if (this.next.done) this.stopTimer();
+      const next = await apiGet<DailyPlanNext>(`/next?date=${encodeURIComponent(this.planDate)}`);
+      if (!this.isActive) return;
+      this.next = next;
+      if (next.done) this.stopTimer();
       else this.beginPuzzle();
     } catch (err) {
+      if (!this.isActive) return;
       this.error = errorMessage(err);
     }
+    if (!this.isActive) return;
     this.loading = false;
     this.redraw();
   };
@@ -461,7 +471,8 @@ export class DailyPlanRunPage {
       const { pgn } = await apiGet<SolvePuzzleGame>(
         `/puzzles/${puzzleId}/game?date=${encodeURIComponent(this.planDate)}`,
       );
-      if (requestId !== this.blindGameRequestId || this.next?.puzzle?.id !== puzzleId) return;
+      if (!this.isActive || requestId !== this.blindGameRequestId || this.next?.puzzle?.id !== puzzleId)
+        return;
       const setupMove = puzzleMoves.split(/\s+/)[0];
       if (!setupMove) throw new Error('The puzzle has no setup move.');
       const position = blindPositionFromPgn(pgn, puzzleFen, setupMove, this.blindActiveHiddenPlies);
@@ -469,7 +480,8 @@ export class DailyPlanRunPage {
       this.blindInitialMoves = position.history;
       this.syncBoard();
     } catch (err) {
-      if (requestId !== this.blindGameRequestId || this.next?.puzzle?.id !== puzzleId) return;
+      if (!this.isActive || requestId !== this.blindGameRequestId || this.next?.puzzle?.id !== puzzleId)
+        return;
       this.setBlindBoardStart(puzzleFen);
       this.blindInitialMoves = this.session?.game.history().slice(0, 1) ?? [];
       this.blindGameError =
@@ -478,7 +490,7 @@ export class DailyPlanRunPage {
           : 'Could not use the full Lichess game.';
       this.syncBoard();
     } finally {
-      if (requestId === this.blindGameRequestId && this.next?.puzzle?.id === puzzleId) {
+      if (this.isActive && requestId === this.blindGameRequestId && this.next?.puzzle?.id === puzzleId) {
         this.blindGameLoading = false;
         if (this.phase === 'playing' && !this.attemptSent && !this.paused) {
           this.startedAt = Date.now();
@@ -490,6 +502,7 @@ export class DailyPlanRunPage {
   };
 
   startTimer = () => {
+    if (!this.isActive) return;
     this.stopTimer();
     this.updateTimerText();
     this.timer = new RunTimer({
@@ -506,6 +519,12 @@ export class DailyPlanRunPage {
   stopTimer = () => {
     this.timer?.stop();
     this.timer = undefined;
+  };
+
+  destroy = () => {
+    this.isActive = false;
+    this.stopTimer();
+    this.stopBoardResize();
   };
 
   setBlindBoardStart = (fen: string) => {
@@ -789,6 +808,7 @@ export class DailyPlanRunPage {
         exerciseId: exercise.id,
         answer,
       });
+      if (!this.isActive) return;
       if (result.correct) {
         if (this.next && result.plan) this.next.plan = result.plan;
         this.feedback = { kind: 'success', text: 'Correct!' };
@@ -807,6 +827,7 @@ export class DailyPlanRunPage {
       this.syncBoard();
       this.redraw();
     } catch (err) {
+      if (!this.isActive) return;
       this.attemptSent = false;
       this.feedback = { kind: 'danger', text: errorMessage(err) };
       if (exercise.type === 'oneMoveBlunder') {
@@ -835,7 +856,8 @@ export class DailyPlanRunPage {
     playBoardSound(session.lastUserMove?.capture ? 'capture' : 'move');
     if (result === 'correct') {
       setTimeout(() => {
-        if (this.session === session) playBoardSound(session.lastMove?.capture ? 'capture' : 'move');
+        if (this.isActive && this.session === session)
+          playBoardSound(session.lastMove?.capture ? 'capture' : 'move');
       }, 120);
     }
     if (this.phase === 'practice') {
@@ -902,6 +924,7 @@ export class DailyPlanRunPage {
     const pending = this.postAttempt('solved');
     this.pendingAttempt = pending;
     const recorded = await pending;
+    if (!this.isActive) return;
     // Solving correctly moves on by itself; do not advance if recording failed.
     if (recorded) await this.nextPuzzle();
   };
@@ -924,9 +947,11 @@ export class DailyPlanRunPage {
         moves: this.session.playedUserMoves(),
         ...(result === 'failed' ? { failedAtMove: this.session.userMovesPlayed + 1 } : {}),
       });
+      if (!this.isActive) return false;
       if (this.next) this.next.plan = plan;
       recorded = true;
     } catch (err) {
+      if (!this.isActive) return false;
       this.feedback = { kind: 'danger', text: errorMessage(err) };
     }
     if (recorded) void this.loadSubmissions();
@@ -992,13 +1017,14 @@ export class DailyPlanRunPage {
     this.redraw();
     // Ensure a failed attempt is recorded before fetching the next puzzle.
     if (this.pendingAttempt) await this.pendingAttempt;
+    if (!this.isActive) return;
     await this.load();
   };
 
   render = () =>
     layout(
       this.app,
-      h('div', [
+      h('div', { hook: { destroy: this.destroy } }, [
         breadcrumbs([
           { label: 'Home', path: '/' },
           { label: 'Daily plan', path: '/endpoint/daily-plan' },
