@@ -83,19 +83,34 @@ export async function flushPendingSubmissions(
   if (!pending.rows.length) return submissionSummary(db, userId, runId);
 
   const attemptIds = pending.rows.map(row => String(row.attempt_id));
-  const solutions = pending.rows.map(row => ({
-    id: String(row.puzzle_id),
-    win: String(row.result) === 'solved',
+
+  // Lichess scores a puzzle once, so a puzzle that is pending more than once
+  // (repeated in a run or queued by several modules) is submitted only once.
+  // The single verdict then resolves every pending row for that puzzle.
+  const groups = new Map<string, { puzzleId: string; win: boolean; attemptIds: string[] }>();
+  for (const row of pending.rows) {
+    const puzzleId = String(row.puzzle_id);
+    const attemptId = String(row.attempt_id);
+    const group = groups.get(puzzleId);
+    if (group) group.attemptIds.push(attemptId);
+    else groups.set(puzzleId, { puzzleId, win: String(row.result) === 'solved', attemptIds: [attemptId] });
+  }
+  const solutions = [...groups.values()].map(group => ({
+    id: group.puzzleId,
+    win: group.win,
     rated: true,
   }));
 
   try {
     const accepted = await submitPuzzleSolutions(db, config, userId, fetchImpl, solutions);
     const now = Date.now();
-    const acceptedAttempts = pending.rows.filter(row => accepted.has(String(row.puzzle_id)));
-    const rejectedAttempts = pending.rows.filter(row => !accepted.has(String(row.puzzle_id)));
-    if (acceptedAttempts.length) {
-      const acceptedIds = acceptedAttempts.map(row => String(row.attempt_id));
+    const acceptedIds: string[] = [];
+    const rejected: { puzzleId: string; attemptIds: string[] }[] = [];
+    for (const group of groups.values()) {
+      if (accepted.has(group.puzzleId)) acceptedIds.push(...group.attemptIds);
+      else rejected.push(group);
+    }
+    if (acceptedIds.length) {
       const placeholders = acceptedIds.map(() => '?').join(', ');
       await db.execute({
         sql: `UPDATE lichess_submissions
@@ -105,15 +120,17 @@ export async function flushPendingSubmissions(
       });
       await db.execute({ sql: 'DELETE FROM lichess_dashboard WHERE user_id = ?', args: [userId] });
     }
-    if (rejectedAttempts.length) {
-      const rejectedIds = rejectedAttempts.map(row => String(row.attempt_id));
-      const rejectedPuzzles = [...new Set(rejectedAttempts.map(row => String(row.puzzle_id)))];
-      const placeholders = rejectedIds.map(() => '?').join(', ');
+    for (const group of rejected) {
+      const placeholders = group.attemptIds.map(() => '?').join(', ');
       await db.execute({
         sql: `UPDATE lichess_submissions
               SET error = ?, needs_reconnect = 0, updated_at = ?
               WHERE attempt_id IN (${placeholders})`,
-        args: [`Lichess did not accept puzzle ${rejectedPuzzles.join(', ')}`, now, ...rejectedIds],
+        args: [
+          `Lichess did not accept puzzle ${group.puzzleId} (attempt ${group.attemptIds.join(', ')})`,
+          now,
+          ...group.attemptIds,
+        ],
       });
     }
   } catch (err) {
