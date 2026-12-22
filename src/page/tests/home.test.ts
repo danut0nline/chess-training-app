@@ -5,13 +5,17 @@ import type { App } from '../../app';
 import type { Me } from '../../auth';
 import type { ReviewOverview } from '../../../shared/review';
 import type { StatsDashboard } from '../../../shared/lichess';
+import type { DailyPlanCounts, DailyPlanNext } from '../../../shared/dailyPlan';
+import { localPlanDate } from '../../../shared/dailyPlan';
 import { apiGet } from '../../review/api';
 import { apiGet as woodpeckerApiGet } from '../../woodpecker/api';
+import { apiGet as dailyPlanApiGet } from '../../dailyPlan/api';
 import { fetchStatsDashboard } from '../../stats/api';
 import { Home } from '../home';
 
 vi.mock('../../review/api', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
 vi.mock('../../woodpecker/api', () => ({ apiGet: vi.fn(), apiPost: vi.fn(), apiDelete: vi.fn() }));
+vi.mock('../../dailyPlan/api', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
 vi.mock('../../stats/api', () => ({ fetchStatsDashboard: vi.fn() }));
 
 const me: Me = {
@@ -26,6 +30,30 @@ const reviewOverview: ReviewOverview = {
   total: 7,
   cards: [],
 };
+
+const emptySection = () => ({ total: 0, completed: 0, solved: 0, failed: 0 });
+
+const planCounts = (completed: number, total: number): DailyPlanCounts => ({
+  total,
+  completed,
+  solved: completed,
+  failed: 0,
+  review: { total, completed, solved: completed, failed: 0 },
+  rating: emptySection(),
+  calculation: emptySection(),
+  blind: emptySection(),
+  hanging: emptySection(),
+});
+
+const planNext = (completed: number, total: number, done = false): DailyPlanNext => ({
+  done,
+  plan: {
+    date: '2026-12-19',
+    createdAt: 1,
+    needsReconnect: false,
+    counts: planCounts(completed, total),
+  },
+});
 
 const woodpeckerSets = [
   {
@@ -124,6 +152,7 @@ describe('Home dashboard', () => {
     vnode = patch(document.getElementById('app')!, h('div'));
     vi.mocked(apiGet).mockReset();
     vi.mocked(woodpeckerApiGet).mockReset();
+    vi.mocked(dailyPlanApiGet).mockReset();
     vi.mocked(fetchStatsDashboard).mockReset();
   });
 
@@ -134,6 +163,7 @@ describe('Home dashboard', () => {
   it('shows personalized training actions and live account stats', async () => {
     vi.mocked(apiGet).mockResolvedValueOnce(reviewOverview);
     vi.mocked(woodpeckerApiGet).mockResolvedValueOnce(woodpeckerSets);
+    vi.mocked(dailyPlanApiGet).mockResolvedValueOnce(planNext(12, 25));
     vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(statsDashboard);
     new Home(app(me)).redraw();
 
@@ -153,6 +183,13 @@ describe('Home dashboard', () => {
     );
     expect(document.querySelector<HTMLAnchorElement>('.home-primary-action')?.getAttribute('href')).toBe(
       '/endpoint/daily-plan',
+    );
+    expect(document.querySelector('.home-plan-panel h2')?.textContent).toBe('12 of 25 done');
+    expect(document.querySelector('.home-plan-panel')?.textContent).toContain(
+      '13 tasks left in today’s plan.',
+    );
+    expect(document.querySelector<HTMLAnchorElement>('.home-primary-action')?.textContent).toContain(
+      'Continue today’s plan',
     );
     const setLinks = [...document.querySelectorAll<HTMLAnchorElement>('.home-set-link')];
     expect(setLinks).toHaveLength(2);
@@ -174,6 +211,7 @@ describe('Home dashboard', () => {
     ).toBeTruthy();
     expect(apiGet).toHaveBeenCalledWith('/overview');
     expect(woodpeckerApiGet).toHaveBeenCalledWith('/sets');
+    expect(dailyPlanApiGet).toHaveBeenCalledWith(`/next?date=${localPlanDate()}`);
     expect(fetchStatsDashboard).toHaveBeenCalledWith(30, false);
   });
 
@@ -189,7 +227,68 @@ describe('Home dashboard', () => {
     );
     expect(apiGet).not.toHaveBeenCalled();
     expect(woodpeckerApiGet).not.toHaveBeenCalled();
+    expect(dailyPlanApiGet).not.toHaveBeenCalled();
     expect(fetchStatsDashboard).not.toHaveBeenCalled();
+  });
+
+  it('prompts to start today’s plan when nothing has been done yet', async () => {
+    vi.mocked(dailyPlanApiGet).mockResolvedValueOnce(planNext(0, 25));
+    new Home(app(me)).redraw();
+
+    await vi.waitFor(() =>
+      expect(document.querySelector('.home-plan-panel h2')?.textContent).toBe('Today’s plan is ready'),
+    );
+    expect(document.querySelector('.home-plan-panel')?.textContent).toContain('25 tasks waiting for you.');
+    expect(document.querySelector<HTMLAnchorElement>('.home-primary-action')?.textContent).toContain(
+      'Start today’s plan',
+    );
+  });
+
+  it('prompts to start when the plan has no tasks yet', async () => {
+    vi.mocked(dailyPlanApiGet).mockResolvedValueOnce(planNext(0, 0, true));
+    new Home(app(me)).redraw();
+
+    await vi.waitFor(() =>
+      expect(document.querySelector('.home-plan-panel h2')?.textContent).toBe('No plan for today yet'),
+    );
+    expect(document.querySelector<HTMLAnchorElement>('.home-primary-action')?.textContent).toContain(
+      'Start today’s plan',
+    );
+  });
+
+  it('marks today’s plan as complete', async () => {
+    vi.mocked(dailyPlanApiGet).mockResolvedValueOnce(planNext(25, 25, true));
+    new Home(app(me)).redraw();
+
+    await vi.waitFor(() =>
+      expect(document.querySelector('.home-plan-panel h2')?.textContent).toBe('Today’s plan complete ✓'),
+    );
+    expect(document.querySelector('.home-plan-panel')?.textContent).toContain(
+      'All 25 tasks done. Nicely played.',
+    );
+    expect(document.querySelector<HTMLAnchorElement>('.home-primary-action')?.textContent).toContain(
+      'View today’s plan',
+    );
+  });
+
+  it('keeps the generic prompt when the plan cannot be loaded', async () => {
+    let rejectPlan: (error: Error) => void = () => undefined;
+    vi.mocked(dailyPlanApiGet).mockReturnValueOnce(
+      new Promise((_, reject) => {
+        rejectPlan = reject;
+      }),
+    );
+    const appRedraw = vi.fn(redraw);
+    new Home({ ...app(me), redraw: appRedraw } as unknown as App).redraw();
+    expect(appRedraw).toHaveBeenCalledTimes(1);
+
+    rejectPlan(new Error('offline'));
+    await vi.waitFor(() => expect(appRedraw).toHaveBeenCalledTimes(2));
+
+    expect(document.querySelector('.home-plan-panel h2')?.textContent).toBe('Ready when you are');
+    expect(document.querySelector<HTMLAnchorElement>('.home-primary-action')?.textContent).toContain(
+      'Start today’s plan',
+    );
   });
 
   it('does not redraw the page after navigation while review data is loading', async () => {
@@ -200,6 +299,7 @@ describe('Home dashboard', () => {
       }),
     );
     vi.mocked(woodpeckerApiGet).mockResolvedValueOnce([]);
+    vi.mocked(dailyPlanApiGet).mockResolvedValueOnce(planNext(0, 25));
     vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(statsDashboard);
     const appRedraw = vi.fn(redraw);
     const home = new Home({ ...app(me), redraw: appRedraw } as unknown as App);

@@ -12,6 +12,15 @@ import { fetchStatsDashboard } from '../stats/api';
 import type { StatsDashboard } from '../../shared/lichess';
 import { renderThemeRadar } from '../view/themeRadar';
 import { coalesceRedraw } from '../util';
+import { apiGet as dailyPlanApiGet } from '../dailyPlan/api';
+import { localPlanDate, type DailyPlanNext } from '../../shared/dailyPlan';
+
+interface PlanPanel {
+  title: string;
+  description: string;
+  action: string;
+  path: string;
+}
 
 export class Home {
   readonly app: App;
@@ -19,6 +28,7 @@ export class Home {
   reviewUnavailable = false;
   woodpeckerSets?: WoodpeckerSetListItem[];
   woodpeckerSetsUnavailable = false;
+  dailyPlan?: DailyPlanNext;
   stats?: StatsDashboard;
   isActive = true;
 
@@ -27,6 +37,7 @@ export class Home {
     if (app.auth.me) {
       void this.loadReviewOverview();
       void this.loadWoodpeckerSets();
+      void this.loadDailyPlan();
       void this.loadStats();
     }
   }
@@ -93,19 +104,81 @@ export class Home {
     this.redrawSoon();
   };
 
+  loadDailyPlan = async () => {
+    try {
+      this.dailyPlan = await dailyPlanApiGet<DailyPlanNext>(
+        `/next?date=${encodeURIComponent(localPlanDate())}`,
+      );
+    } catch {
+      // The static prompt below is the fallback when the plan cannot be loaded.
+    }
+    this.redrawSoon();
+  };
+
+  // While the plan loads (or when the request fails) the panel keeps the
+  // generic prompt. Once loaded it reflects the plan's actual state.
+  planPanel = (): PlanPanel => {
+    const next = this.dailyPlan;
+    if (!next) {
+      return {
+        title: 'Ready when you are',
+        description: 'A focused mix of review, rating puzzles, full calculation, and hanging-piece drills.',
+        action: 'Start today’s plan',
+        path: '/endpoint/daily-plan',
+      };
+    }
+    const { total, completed } = next.plan.counts;
+    if (total === 0) {
+      return {
+        title: 'No plan for today yet',
+        description: 'Set up today’s training mix and it will be ready to start.',
+        action: 'Start today’s plan',
+        path: '/endpoint/daily-plan',
+      };
+    }
+    if (next.done) {
+      return {
+        title: 'Today’s plan complete ✓',
+        description: `All ${total} ${total === 1 ? 'task' : 'tasks'} done. Nicely played.`,
+        action: 'View today’s plan',
+        path: '/endpoint/daily-plan',
+      };
+    }
+    if (completed === 0) {
+      return {
+        title: 'Today’s plan is ready',
+        description: `${total} ${total === 1 ? 'task' : 'tasks'} waiting for you.`,
+        action: 'Start today’s plan',
+        path: '/endpoint/daily-plan',
+      };
+    }
+    const remaining = total - completed;
+    return {
+      title: `${completed} of ${total} done`,
+      description: `${remaining} ${remaining === 1 ? 'task' : 'tasks'} left in today’s plan.`,
+      action: 'Continue today’s plan',
+      path: '/endpoint/daily-plan',
+    };
+  };
+
+  renderPlanPanel = () => {
+    const panel = this.planPanel();
+    return h('section.home-panel.home-plan-panel', [
+      h('div.home-panel-kicker', 'TODAY’S PLAN'),
+      h('h2', panel.title),
+      h('p', panel.description),
+      h('a.home-primary-action', { attrs: href(panel.path) }, [
+        panel.action,
+        h('span', { attrs: { 'aria-hidden': 'true' } }, '→'),
+      ]),
+    ]);
+  };
+
   renderDashboard = (me: Me) =>
     h('div.home-dashboard', [
       this.renderWoodpeckerSets(),
       h('div.home-feature-grid', [
-        h('section.home-panel.home-plan-panel', [
-          h('div.home-panel-kicker', 'TODAY’S PLAN'),
-          h('h2', 'Ready when you are'),
-          h('p', 'A focused mix of review, rating puzzles, full calculation, and hanging-piece drills.'),
-          h('a.home-primary-action', { attrs: href('/endpoint/daily-plan') }, [
-            'Start today’s plan',
-            h('span', { attrs: { 'aria-hidden': 'true' } }, '→'),
-          ]),
-        ]),
+        this.renderPlanPanel(),
         h('div.home-action-stack', [
           this.actionCard(
             'Review queue',
