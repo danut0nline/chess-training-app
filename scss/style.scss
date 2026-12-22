@@ -37,11 +37,6 @@
   --bs-focus-ring-color: rgb(98 153 36 / 30%);
 }
 
-:root[data-bs-theme='light'] .lichess-logo-white {
-  filter: brightness(0);
-  opacity: 0.7;
-}
-
 body {
   background: var(--bs-body-bg);
   color: var(--bs-body-color);
@@ -170,11 +165,6 @@ body > header.navbar.lichess-navbar {
       border-radius: 0.4rem 0.4rem 0.25rem 0.25rem;
       content: '';
     }
-  }
-
-  .lichess-logo-white {
-    filter: none;
-    opacity: 1;
   }
 
   .btn-primary {
@@ -753,22 +743,6 @@ html[data-bs-theme='dark'] .app-home {
   }
 }
 
-.login {
-  .about {
-    margin: 10vh 10vw;
-  }
-  .big {
-    font-size: 2rem;
-  }
-  & .btn {
-    font-size: 3rem;
-  }
-}
-
-.about {
-  padding: 5em 0;
-}
-
 .loading {
   display: flex;
   justify-content: center;
@@ -780,10 +754,6 @@ html[data-bs-theme='dark'] .app-home {
   a {
     color: var(--bs-body-color);
     text-decoration: none;
-  }
-  .lichess-logo-white {
-    max-height: 30px;
-    opacity: 0.8;
   }
 }
 
