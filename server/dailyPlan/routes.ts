@@ -5,13 +5,14 @@ import { Hono } from 'hono';
 import type { Config } from '../config.ts';
 import type { Db } from '../db.ts';
 import { requireUser, requireFetchHeader, type Env } from '../middleware.ts';
+import { parseHangType, readJsonBody } from '../internal.ts';
 import { fetchLichessGamePgn } from '../lichessGame.ts';
 import { puzzlesByIds, themesForPuzzles } from '../puzzles.ts';
 import { flushPendingSubmissions, submissionSummary } from '../submissions.ts';
 import { isValidPlanDate, type DailyPlanNext } from '../../shared/dailyPlan.ts';
 import type { HangingExercise } from '../../shared/hanging.ts';
 import { ensurePlan } from './generation.ts';
-import { loadFor, loadPlan, loadSummaryFor, parseHangType, parseKind } from './serving.ts';
+import { loadFor, loadPlan, loadSummaryFor, parseKind } from './serving.ts';
 import { getPlan, saveSettings } from './store.ts';
 import { validateSettingsUpdate } from './validation.ts';
 import { handleHangingAttempt, handlePlanAttempt, type AttemptDeps } from './attempts.ts';
@@ -40,13 +41,9 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
   app.post('/settings', async c => {
     const guard = requireFetchHeader(c);
     if (guard) return guard;
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: 'Invalid JSON body' }, 400);
-    }
-    const parsed = validateSettingsUpdate(body);
+    const json = await readJsonBody(c);
+    if ('response' in json) return json.response;
+    const parsed = validateSettingsUpdate(json.body);
     if ('error' in parsed) return c.json({ error: parsed.error }, 422);
 
     const userId = c.get('user').id;

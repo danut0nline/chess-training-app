@@ -4,6 +4,7 @@ import type { Row } from '@libsql/client';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
+import { readJsonBody, toInt } from './internal.ts';
 import { puzzlesByIds, themesForPuzzles } from './puzzles.ts';
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
@@ -219,13 +220,9 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
 
   app.post('/attempts', async c => {
     const userId = c.get('user').id;
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: 'Invalid JSON body' }, 400);
-    }
-    const parsed = validateAttempt(body);
+    const json = await readJsonBody(c);
+    if ('response' in json) return json.response;
+    const parsed = validateAttempt(json.body);
     if ('error' in parsed) return c.json({ error: parsed.error }, 422);
 
     const cardRes = await db.execute({
@@ -304,10 +301,4 @@ const validateAttempt = (body: unknown): ReviewAttemptInput | { error: string } 
     ...(failedAtMove === undefined ? {} : { failedAtMove }),
     moves,
   };
-};
-
-const toInt = (value: unknown, min: number): number | undefined => {
-  const n =
-    typeof value === 'number' ? Math.floor(value) : typeof value === 'string' ? parseInt(value, 10) : NaN;
-  return Number.isFinite(n) && n >= min ? n : undefined;
 };

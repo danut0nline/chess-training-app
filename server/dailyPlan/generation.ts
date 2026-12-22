@@ -5,29 +5,16 @@ import { randomUUID } from 'node:crypto';
 import type { Config } from '../config.ts';
 import type { Db } from '../db.ts';
 import { fetchPuzzleRating } from '../lichess.ts';
+import { shuffle, topWeakThemes } from '../internal.ts';
 import { pickPuzzlesExcludingReviewCards } from '../puzzles.ts';
 import type { SqlStatement } from '../review.ts';
 import { generateExercise } from '../hangingExercises.ts';
-import { rankUserWeaknesses } from '../weaknesses.ts';
 import { DAILY_PLAN_BAND } from '../../shared/dailyPlan.ts';
 import { HANG_PATTERN, type HangingExerciseType } from '../../shared/hanging.ts';
 import { getPlan, getSettings } from './store.ts';
 import type { EnsureOutcome, PickedBand, PlanError } from './types.ts';
 
 const MAX_RATING = 4000;
-const WEAKNESS_THEME_LIMIT = 5;
-
-const weakThemesFor = async (db: Db, userId: string): Promise<string[]> =>
-  (await rankUserWeaknesses(db, userId)).slice(0, WEAKNESS_THEME_LIMIT).map(weakness => weakness.theme);
-
-const shuffle = <T>(items: T[]): T[] => {
-  const result = items.slice();
-  for (let i = result.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [result[i], result[j]] = [result[j], result[i]];
-  }
-  return result;
-};
 
 const randomizeHangingPositions = async (db: Db, userId: string, planDate: string) => {
   const res = await db.execute({
@@ -320,7 +307,7 @@ export const ensurePlan = async (
       if (cachedThemes === undefined) {
         cachedThemes =
           settings.rating + settings.calculation + settings.blind + settings.hanging > 0
-            ? await weakThemesFor(db, userId)
+            ? await topWeakThemes(db, userId)
             : [];
       }
       return cachedThemes;

@@ -4,6 +4,7 @@ import type { Row } from '@libsql/client';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
+import { readJsonBody, toInt } from './internal.ts';
 import { buildReport, type Attempt } from './evaluation.ts';
 import { fetchPuzzleRating, ReconnectError } from './lichess.ts';
 import { libraryInfo, pickPuzzles, puzzlesByIds, setPuzzleIds, themesForPuzzles } from './puzzles.ts';
@@ -281,13 +282,9 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
   });
 
   app.post('/sets', async c => {
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: 'Invalid JSON body' }, 400);
-    }
-    const parsed = validateCreateSet(body);
+    const json = await readJsonBody(c);
+    if ('response' in json) return json.response;
+    const parsed = validateCreateSet(json.body);
     if ('error' in parsed) return c.json({ error: parsed.error }, 422);
 
     const ids = await pickPuzzles(db, {
@@ -445,13 +442,9 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     const set = await getSet(c.get('user').id, String(run.set_id));
     if (!set) return c.json({ error: 'Not found' }, 404);
 
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: 'Invalid JSON body' }, 400);
-    }
-    const parsed = validateAttempt(body, Number(set.repetitions));
+    const json = await readJsonBody(c);
+    if ('response' in json) return json.response;
+    const parsed = validateAttempt(json.body, Number(set.repetitions));
     if ('error' in parsed) return c.json({ error: parsed.error }, 422);
 
     const belongs = await db.execute({
@@ -655,10 +648,4 @@ const validateAttempt = (body: unknown, rounds: number): AttemptInput | { error:
     failedAtMove,
     moves,
   };
-};
-
-const toInt = (value: unknown, min: number): number | undefined => {
-  const n =
-    typeof value === 'number' ? Math.floor(value) : typeof value === 'string' ? parseInt(value, 10) : NaN;
-  return Number.isFinite(n) && n >= min ? n : undefined;
 };

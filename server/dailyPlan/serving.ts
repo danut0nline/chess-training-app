@@ -13,7 +13,7 @@ import type {
   DailyPlanSectionCount,
   DailyPlanSummary,
 } from '../../shared/dailyPlan.ts';
-import type { HangingExerciseType } from '../../shared/hanging.ts';
+import { parseHangType } from '../internal.ts';
 import { ensurePlan } from './generation.ts';
 import { getPlan, getSettings } from './store.ts';
 import type { PlanError } from './types.ts';
@@ -28,9 +28,6 @@ export const parseKind = (value: unknown): DailyPlanKind =>
         : value === 'hanging'
           ? 'hanging'
           : 'rating';
-
-export const parseHangType = (value: unknown): HangingExerciseType =>
-  value === 'variationBlunder' || value === 'loosePieces' ? value : 'oneMoveBlunder';
 
 const parseResult = (value: unknown): DailyPlanResult => (value === 'solved' ? 'solved' : 'failed');
 
