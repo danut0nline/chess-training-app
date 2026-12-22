@@ -338,12 +338,10 @@ describe('Lichess result sync', () => {
     state.rejectPuzzleIds.add(puzzle.id);
     const attempt = await postAttempt(app, cookie, run.id, puzzle, 'solved');
     expect(attempt.status).toBe(200);
-    expect(await getSubmissions(app, cookie, run.id)).toEqual({
-      sent: 0,
-      pending: 1,
-      lastError: `Lichess did not accept puzzle ${puzzle.id}`,
-      needsReconnect: false,
-    });
+    const summary = await getSubmissions(app, cookie, run.id);
+    expect(summary).toMatchObject({ sent: 0, pending: 1, needsReconnect: false });
+    expect(summary.lastError).toContain(`Lichess did not accept puzzle ${puzzle.id}`);
+    expect(summary.lastError).toContain('attempt');
 
     state.rejectPuzzleIds.clear();
     const retry = await app.request(
@@ -360,6 +358,60 @@ describe('Lichess result sync', () => {
       needsReconnect: false,
     });
     expect(state.batchCalls).toHaveLength(2);
+  });
+
+  it('submits a puzzle only once when it is pending more than once', async () => {
+    const { app, db, state } = await setup();
+    const cookie = await login(app);
+    state.batchStatus = 500;
+    const { run } = await createRun(app, cookie, 1, 2);
+
+    const round1 = await nextPuzzle(app, cookie, run.id);
+    const puzzle = round1.puzzle!;
+    await postAttempt(app, cookie, run.id, puzzle, 'failed');
+    const round2 = await nextPuzzle(app, cookie, run.id);
+    expect(round2.puzzle!.id).toBe(puzzle.id);
+    await postAttempt(app, cookie, run.id, round2.puzzle!, 'solved');
+
+    // Queue the second attempt of the same puzzle again: the same puzzle is
+    // now pending twice, which happens across modules or repeated runs.
+    const attempts = await db.execute({
+      sql: 'SELECT id FROM attempts WHERE run_id = ? AND puzzle_id = ? ORDER BY round',
+      args: [run.id, puzzle.id],
+    });
+    expect(attempts.rows).toHaveLength(2);
+    await db.execute({
+      sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
+            VALUES (?, ?, ?, ?, 'pending', ?)`,
+      args: [String(attempts.rows[1].id), 'alice', run.id, puzzle.id, Date.now()],
+    });
+
+    state.batchStatus = 200;
+    const retry = await app.request(
+      'http://localhost/api/woodpecker/submissions/retry',
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ runId: run.id }),
+      }),
+    );
+    expect(await jsonOf<LichessSubmissionSummary>(retry)).toEqual({
+      sent: 2,
+      pending: 0,
+      needsReconnect: false,
+    });
+
+    // The duplicate is never sent to Lichess twice: one solution per puzzle.
+    const lastCall = state.batchCalls[state.batchCalls.length - 1];
+    expect(JSON.parse(lastCall.body ?? '{}')).toEqual({
+      solutions: [{ id: puzzle.id, win: false, rated: true }],
+    });
+    const rows = await db.execute({
+      sql: 'SELECT status FROM lichess_submissions WHERE run_id = ?',
+      args: [run.id],
+    });
+    expect(rows.rows).toHaveLength(2);
+    expect(rows.rows.every(row => String(row.status) === 'sent')).toBe(true);
   });
 
   it('submits failures as win:false and flags reconnects on 403', async () => {
