@@ -86,29 +86,18 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     }
   };
 
-  const sessionItems = async (sessionId: string): Promise<SolveItem[]> => {
-    const res = await db.execute({
-      sql: `SELECT i.position, i.kind, i.puzzle_id, i.completed_at, i.result, p.rating
-            FROM solve_session_items i LEFT JOIN puzzles p ON p.id = i.puzzle_id
-            WHERE i.session_id = ?
-            ORDER BY i.position`,
-      args: [sessionId],
-    });
-    const ids = res.rows.map(row => String(row.puzzle_id));
-    const themes = await themesForPuzzles(db, ids);
-    return res.rows.map(row => {
-      const puzzleId = String(row.puzzle_id);
-      return {
-        position: Number(row.position),
-        kind: parseKind(row.kind),
-        puzzleId,
-        rating: row.rating == null ? 0 : Number(row.rating),
-        themes: themes.get(puzzleId) ?? [],
-        completed: row.completed_at != null,
-        ...(row.result == null ? {} : { result: parseResult(row.result) }),
-        ...(row.completed_at == null ? {} : { completedAt: Number(row.completed_at) }),
-      };
-    });
+  const itemOf = (row: Row, themes: Map<string, string[]>): SolveItem => {
+    const puzzleId = String(row.puzzle_id);
+    return {
+      position: Number(row.position),
+      kind: parseKind(row.kind),
+      puzzleId,
+      rating: row.rating == null ? 0 : Number(row.rating),
+      themes: themes.get(puzzleId) ?? [],
+      completed: row.completed_at != null,
+      ...(row.result == null ? {} : { result: parseResult(row.result) }),
+      ...(row.completed_at == null ? {} : { completedAt: Number(row.completed_at) }),
+    };
   };
 
   // Counts come from one aggregate query so summaries never materialize every
@@ -149,7 +138,40 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     return counts;
   };
 
-  const summaryOfRow = async (row: Row, counts?: SolveCounts): Promise<SolveSessionSummary> => {
+  // Loads the items (and their themes) for many sessions with one items query
+  // and one themes query instead of two queries per session.
+  const sessionItemsFor = async (sessionIds: string[]): Promise<Map<string, SolveItem[]>> => {
+    const bySession = new Map<string, SolveItem[]>();
+    if (!sessionIds.length) return bySession;
+    const res = await db.execute({
+      sql: `SELECT i.session_id, i.position, i.kind, i.puzzle_id, i.completed_at, i.result, p.rating
+            FROM solve_session_items i LEFT JOIN puzzles p ON p.id = i.puzzle_id
+            WHERE i.session_id IN (${sessionIds.map(() => '?').join(', ')})
+            ORDER BY i.session_id, i.position`,
+      args: sessionIds,
+    });
+    const themes = await themesForPuzzles(
+      db,
+      res.rows.map(row => String(row.puzzle_id)),
+    );
+    for (const row of res.rows) {
+      const sessionId = String(row.session_id);
+      const item = itemOf(row, themes);
+      const items = bySession.get(sessionId);
+      if (items) items.push(item);
+      else bySession.set(sessionId, [item]);
+    }
+    return bySession;
+  };
+
+  const sessionItems = async (sessionId: string): Promise<SolveItem[]> =>
+    (await sessionItemsFor([sessionId])).get(sessionId) ?? [];
+
+  const summaryFromRow = (
+    row: Row,
+    items: SolveItem[],
+    counts: SolveCounts = countItems(items),
+  ): SolveSessionSummary => {
     const focusThemes = parseFocusThemes(row.focus_themes);
     return {
       id: String(row.id),
@@ -161,15 +183,18 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
       ...(row.rating_max == null ? {} : { ratingMax: Number(row.rating_max) }),
       createdAt: Number(row.created_at),
       ...(row.finished_at == null ? {} : { finishedAt: Number(row.finished_at) }),
-      counts: counts ?? (await countsForSession(String(row.id))),
+      counts,
     };
   };
+
+  const summaryOfRow = async (row: Row, counts?: SolveCounts): Promise<SolveSessionSummary> =>
+    summaryFromRow(row, [], counts ?? (await countsForSession(String(row.id))));
 
   const loadSession = async (userId: string, sessionId: string): Promise<SolveSession | undefined> => {
     const row = await getSessionRow(userId, sessionId);
     if (!row) return undefined;
     const items = await sessionItems(sessionId);
-    return { ...(await summaryOfRow(row, countItems(items))), items };
+    return { ...summaryFromRow(row, items), items };
   };
 
   app.get('/overview', async c => {
@@ -201,8 +226,8 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
       sql: 'SELECT * FROM solve_sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 20',
       args: [c.get('user').id],
     });
-    const summaries: SolveSessionSummary[] = [];
-    for (const row of res.rows) summaries.push(await summaryOfRow(row));
+    const itemsBySession = await sessionItemsFor(res.rows.map(row => String(row.id)));
+    const summaries = res.rows.map(row => summaryFromRow(row, itemsBySession.get(String(row.id)) ?? []));
     return c.json(summaries);
   });
 
