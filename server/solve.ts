@@ -42,6 +42,12 @@ interface PickedBand {
   ratingMax: number;
 }
 
+interface PendingSolveItem {
+  position: number;
+  kind: SolveKind;
+  puzzleId: string;
+}
+
 export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch }): Hono<Env> {
   const { db, config, fetch: fetchImpl } = deps;
   const app = new Hono<Env>();
@@ -54,6 +60,12 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     });
     return res.rows[0];
   };
+
+  const pendingItemOf = (row: Row): PendingSolveItem => ({
+    position: Number(row.position),
+    kind: parseKind(row.kind),
+    puzzleId: String(row.puzzle_id),
+  });
 
   const pickBand = async (
     userId: string,
@@ -220,7 +232,11 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
       ],
     });
     const row = await getSessionRow(userId, id);
-    return c.json(await summaryOfRow(row!), 201);
+    if (!row) {
+      console.error('Solve session row missing right after insert', id);
+      return c.json({ error: 'Failed to create the solve session' }, 500);
+    }
+    return c.json(await summaryOfRow(row), 201);
   });
 
   app.get('/sessions/:id', async c => {
@@ -283,7 +299,8 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
             ORDER BY position LIMIT 1`,
       args: [sessionId],
     });
-    let item = pending.rows[0];
+    const pendingRow = pending.rows[0];
+    let item: PendingSolveItem | undefined = pendingRow ? pendingItemOf(pendingRow) : undefined;
 
     if (!item) {
       const countRes = await db.execute({
@@ -317,16 +334,16 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
               VALUES (?, ?, ?, ?)`,
         args: [sessionId, position, kind, puzzleId],
       });
-      item = { position, kind, puzzle_id: puzzleId } as unknown as Row;
+      item = { position, kind, puzzleId };
     }
 
     const summary = await summaryOfRow(row);
-    const puzzleId = String(item.puzzle_id);
+    const puzzleId = item.puzzleId;
     const [puzzle] = await puzzlesByIds(db, [puzzleId]);
     if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
     const themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
-    const kind = parseKind(item.kind);
-    const position = Number(item.position);
+    const kind = item.kind;
+    const position = item.position;
     const total = Math.max(summary.counts.total, position + 1);
     return c.json({
       done: false,
@@ -424,7 +441,8 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     }
 
     const updated = await getSessionRow(userId, sessionId);
-    return c.json(await summaryOfRow(updated!));
+    if (!updated) return c.json({ error: 'Not found' }, 404);
+    return c.json(await summaryOfRow(updated));
   });
 
   app.get('/history', async c => {
@@ -459,8 +477,9 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
         'write',
       );
     }
-    const updated = await getSessionRow(c.get('user').id, c.req.param('id'));
-    return c.json(await summaryOfRow(updated!));
+    const updated = await getSessionRow(c.get('user').id, sessionId);
+    if (!updated) return c.json({ error: 'Not found' }, 404);
+    return c.json(await summaryOfRow(updated));
   });
 
   app.get('/submissions', async c => c.json(await submissionSummary(db, c.get('user').id)));
