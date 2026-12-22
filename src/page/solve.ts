@@ -1,7 +1,7 @@
 import { h } from 'snabbdom';
 import page from 'page';
 import { App } from '../app';
-import { apiUrl, type Me } from '../auth';
+import { apiUrl } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
@@ -24,7 +24,6 @@ import {
 
 export class SolvePage {
   readonly app: App;
-  readonly me: Me;
   readonly blindMode: boolean;
   selection: SolveSelection = 'random';
   mode: SolveMode = 'mixed';
@@ -36,9 +35,8 @@ export class SolvePage {
   error?: string;
   errorNeedsReconnect = false;
 
-  constructor(app: App, me: Me, blindMode = false) {
+  constructor(app: App, blindMode = false) {
     this.app = app;
-    this.me = me;
     this.blindMode = blindMode;
     this.load();
   }

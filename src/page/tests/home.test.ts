@@ -19,7 +19,6 @@ const me: Me = {
   username: 'danutonline',
   puzzleRating: 1842,
   localRating: 1560,
-  httpClient: vi.fn(),
 };
 
 const reviewOverview: ReviewOverview = {
@@ -116,7 +115,6 @@ describe('Home dashboard', () => {
   const app = (user?: Me) =>
     ({
       auth: { me: user },
-      config: { lichessHost: 'https://lichess.org' },
       redraw,
     }) as unknown as App;
 

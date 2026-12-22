@@ -4,7 +4,7 @@ import type { Api } from '@lichess-org/chessground/api';
 import type { Config } from '@lichess-org/chessground/config';
 import type { Dests, Key } from '@lichess-org/chessground/types';
 import { App } from '../app';
-import { apiUrl, type Me } from '../auth';
+import { apiUrl } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { turnIndicator } from '../view/turnIndicator';
@@ -47,7 +47,6 @@ const kindLabel = (kind: SolveKind): string =>
 
 export class SolveRunPage {
   readonly app: App;
-  readonly me: Me;
   readonly sessionId: string;
   readonly blindMode: boolean;
   next?: SolveNext;
@@ -99,9 +98,8 @@ export class SolveRunPage {
   finishing = false;
   error?: string;
 
-  constructor(app: App, me: Me, sessionId: string, blindMode = false) {
+  constructor(app: App, sessionId: string, blindMode = false) {
     this.app = app;
-    this.me = me;
     this.sessionId = sessionId;
     this.blindMode = blindMode;
     setSoundEnabled(this.soundOn);

@@ -52,7 +52,6 @@ describe('Review overview', () => {
   const app = () =>
     ({
       auth: { me },
-      config: { lichessHost: 'https://lichess.org' },
       redraw,
     }) as unknown as App;
 
@@ -69,7 +68,7 @@ describe('Review overview', () => {
 
   it('lists review cards with due state and scheduling info', async () => {
     vi.mocked(apiGet).mockResolvedValueOnce(overview);
-    new Review(app(), me);
+    new Review(app());
     await vi.waitFor(() => expect(document.body.textContent).toContain('Review cards'));
 
     expect(document.body.textContent).toContain('Start review (1)');
@@ -85,7 +84,7 @@ describe('Review overview', () => {
 
   it('disables the start button when nothing is due', async () => {
     vi.mocked(apiGet).mockResolvedValueOnce({ ...overview, due: 0, cards: [] });
-    new Review(app(), me);
+    new Review(app());
     await vi.waitFor(() => expect(document.body.textContent).toContain('Nothing due'));
     const button = document.querySelector<HTMLButtonElement>('button.btn-primary')!;
     expect(button.disabled).toBe(true);

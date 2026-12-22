@@ -70,12 +70,11 @@ describe('Stats page', () => {
   const app = () =>
     ({
       auth: { me },
-      config: { lichessHost: 'https://lichess.org' },
       redraw,
     }) as unknown as App;
 
   const render = async (): Promise<StatsPage> => {
-    const page = new StatsPage(app(), me);
+    const page = new StatsPage(app());
     await vi.waitFor(() => expect(document.body.textContent).toContain('Ratings & stats'));
     return page;
   };

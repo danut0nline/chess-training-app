@@ -39,7 +39,6 @@ describe('ReviewRunPage', () => {
   const app = () =>
     ({
       auth: { me, refreshPuzzleRating: vi.fn(async () => {}) },
-      config: { lichessHost: 'https://lichess.org' },
       redraw,
     }) as unknown as App;
 
@@ -50,7 +49,7 @@ describe('ReviewRunPage', () => {
       nextCalls++;
       return (nextCalls === 1 ? first : after) as never;
     });
-    const page = new ReviewRunPage(app(), me);
+    const page = new ReviewRunPage(app());
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
     return page;
   };
@@ -134,7 +133,7 @@ describe('ReviewRunPage', () => {
       nextCalls++;
       return (nextCalls === 1 ? next : pendingNext) as never;
     });
-    const page = new ReviewRunPage(app(), me);
+    const page = new ReviewRunPage(app());
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap piece')).toBeTruthy());
     // The opponent's setup move leaves the user (White) to move.
     expect(page.board?.state.orientation).toBe('white');

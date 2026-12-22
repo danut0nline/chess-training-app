@@ -1,7 +1,7 @@
 import { h } from 'snabbdom';
 import page from 'page';
 import { App } from '../app';
-import { apiUrl, type Me } from '../auth';
+import { apiUrl } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import * as form from '../view/form';
@@ -19,7 +19,6 @@ const PRESELECTED_WEAKNESSES = 5;
 
 export class Woodpecker {
   readonly app: App;
-  readonly me: Me;
   sets?: WoodpeckerSet[];
   library?: LibraryInfo;
   error?: string;
@@ -36,9 +35,8 @@ export class Woodpecker {
   ratingMax = '2000';
   ratingTouched = false;
 
-  constructor(app: App, me: Me) {
+  constructor(app: App) {
     this.app = app;
-    this.me = me;
     this.load();
   }
 

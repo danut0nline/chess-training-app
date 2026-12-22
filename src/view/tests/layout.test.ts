@@ -13,7 +13,6 @@ const me: Me = { id: 'u1', username: 'User' } as Me;
 const app = (user: Me = me) =>
   ({
     auth: { me: user },
-    config: { lichessHost: 'https://lichess.org' },
   }) as unknown as App;
 
 describe('layout navigation', () => {
@@ -114,7 +113,9 @@ describe('layout navigation', () => {
     expect(menu.textContent).toContain('1500');
     expect(menu.textContent).toContain('Lichess rating: 1500');
     expect(menu.textContent).toContain('Local rating: 1620');
-    expect(menu.querySelector('a.dropdown-item[href*="endpoint/rating"]')).toBeNull();
+    expect(menu.querySelector('a.dropdown-item[href*="endpoint/rating"]')?.textContent).toBe(
+      'Local rating: 1620',
+    );
     expect(menu.querySelector('a.dropdown-item[href*="endpoint/stats"]')?.textContent).toBe(
       'Ratings & stats',
     );

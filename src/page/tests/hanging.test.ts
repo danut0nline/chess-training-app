@@ -86,7 +86,6 @@ describe("Don't hang your pieces", () => {
   const app = () =>
     ({
       auth: { me },
-      config: { lichessHost: 'https://lichess.org' },
       redraw,
     }) as unknown as App;
 
@@ -110,7 +109,7 @@ describe("Don't hang your pieces", () => {
   describe('setup page', () => {
     it('renders the mode cards, personal bests and recent runs', async () => {
       vi.mocked(apiGet).mockResolvedValue(overview);
-      new HangingPage(app(), me);
+      new HangingPage(app());
       await vi.waitFor(() => expect(document.body.textContent).toContain('Personal bests'));
 
       expect(document.body.textContent).toContain('Timed');
@@ -124,7 +123,7 @@ describe("Don't hang your pieces", () => {
 
     it('shows empty states when there is nothing yet', async () => {
       vi.mocked(apiGet).mockResolvedValue({ best: [], recent: [] });
-      new HangingPage(app(), me);
+      new HangingPage(app());
       await vi.waitFor(() => expect(document.body.textContent).toContain('No personal bests yet.'));
       expect(document.body.textContent).toContain('No runs yet.');
     });
@@ -135,7 +134,7 @@ describe("Don't hang your pieces", () => {
         run: makeRun({ id: 'r9', mode: 'timed' }),
         exercise: oneMoveExercise,
       });
-      new HangingPage(app(), me);
+      new HangingPage(app());
       await vi.waitFor(() => expect(document.body.textContent).toContain('Personal bests'));
 
       [...document.querySelectorAll<HTMLButtonElement>('button')]
@@ -148,7 +147,7 @@ describe("Don't hang your pieces", () => {
 
     it('shows an error alert when loading fails', async () => {
       vi.mocked(apiGet).mockRejectedValueOnce(new Error('boom'));
-      new HangingPage(app(), me);
+      new HangingPage(app());
       await vi.waitFor(() => expect(document.body.textContent).toContain('boom'));
       expect(document.querySelector('.alert-danger')).toBeTruthy();
     });
@@ -163,7 +162,7 @@ describe("Don't hang your pieces", () => {
         if (path === '/runs') return { best: options.best ?? [], recent: [] } as never;
         return state as never;
       });
-      const runPage = new HangingRunPage(app(), me, 'r1');
+      const runPage = new HangingRunPage(app(), 'r1');
       await vi.waitFor(options.ready ?? (() => expect(document.querySelector('.cg-wrap')).toBeTruthy()));
       return runPage;
     };

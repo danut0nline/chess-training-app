@@ -70,7 +70,6 @@ describe('WoodpeckerSetPage cycles', () => {
   const app = () =>
     ({
       auth: { me },
-      config: { lichessHost: 'https://lichess.org' },
       redraw,
     }) as unknown as App;
 
@@ -87,7 +86,7 @@ describe('WoodpeckerSetPage cycles', () => {
 
   it('lists the last cycle and renders every cycle as its own section', async () => {
     vi.mocked(apiGet).mockResolvedValueOnce({ set, runs: [activeRun, freshRun] } as never);
-    new WoodpeckerSetPage(app(), me, 'set1');
+    new WoodpeckerSetPage(app(), 'set1');
     await vi.waitFor(() => expect(document.body.textContent).toContain('Cycles per run'));
 
     const headers = [...document.querySelectorAll('table thead th')].map(th => th.textContent);

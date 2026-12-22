@@ -53,7 +53,6 @@ describe('SolvePage', () => {
   const app = () =>
     ({
       auth: { me },
-      config: { lichessHost: 'https://lichess.org' },
       redraw,
     }) as unknown as App;
 
@@ -76,7 +75,7 @@ describe('SolvePage', () => {
   });
 
   it('shows the rating band, session options and recent sessions', async () => {
-    new SolvePage(app(), me);
+    new SolvePage(app());
     await vi.waitFor(() => expect(document.body.textContent).toContain('Lichess puzzle rating 1500'));
 
     expect(document.body.textContent).toContain('puzzle band 1400-1600');
@@ -93,7 +92,7 @@ describe('SolvePage', () => {
 
   it('starts a session with the selected options', async () => {
     vi.mocked(apiPost).mockResolvedValueOnce(session);
-    new SolvePage(app(), me);
+    new SolvePage(app());
     await vi.waitFor(() => expect(document.body.textContent).toContain('Lichess puzzle rating 1500'));
 
     const selection = document.querySelector<HTMLSelectElement>('#solve-selection')!;
@@ -117,7 +116,7 @@ describe('SolvePage', () => {
 
   it('starts a normal random session from blind tactics', async () => {
     vi.mocked(apiPost).mockResolvedValueOnce(session);
-    new SolvePage(app(), me, true);
+    new SolvePage(app(), true);
     await vi.waitFor(() => expect(document.body.textContent).toContain('New blind tactics session'));
     expect(document.body.textContent).toContain('frozen');
     expect(document.querySelector('#solve-selection')).toBeNull();
@@ -137,7 +136,7 @@ describe('SolvePage', () => {
       if (path.startsWith('/history')) return [] as never;
       return [] as never;
     });
-    new SolvePage(app(), me);
+    new SolvePage(app());
     await vi.waitFor(() => expect(document.body.textContent).toContain('Lichess authorization is missing'));
 
     expect(document.querySelector('a[href="/api/auth/login"]')).toBeTruthy();

@@ -1,7 +1,6 @@
 import { h } from 'snabbdom';
 import page from 'page';
 import { App } from '../app';
-import type { Me } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
@@ -12,16 +11,14 @@ import type { RoundStat, Run, WoodpeckerSet } from '../../shared/woodpecker';
 
 export class WoodpeckerSetPage {
   readonly app: App;
-  readonly me: Me;
   readonly id: string;
   set?: WoodpeckerSet;
   runs?: Run[];
   error?: string;
   busy = false;
 
-  constructor(app: App, me: Me, id: string) {
+  constructor(app: App, id: string) {
     this.app = app;
-    this.me = me;
     this.id = id;
     this.load();
   }

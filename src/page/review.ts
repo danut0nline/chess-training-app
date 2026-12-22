@@ -1,7 +1,6 @@
 import { h } from 'snabbdom';
 import page from 'page';
 import { App } from '../app';
-import type { Me } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { timeFormat } from '../view/util';
@@ -21,13 +20,11 @@ const intervalLabel = (days: number): string => {
 
 export class Review {
   readonly app: App;
-  readonly me: Me;
   overview?: ReviewOverview;
   error?: string;
 
-  constructor(app: App, me: Me) {
+  constructor(app: App) {
     this.app = app;
-    this.me = me;
     this.load();
   }
 

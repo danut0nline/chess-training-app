@@ -74,7 +74,7 @@ export const saveSoundEnabled = (value: boolean): void => {
 export const soundEnabled = (): boolean => enabled;
 
 export const playBoardSound = (name: BoardSound): void => {
-  if (!enabled) return;
+  if (!soundEnabled()) return;
   try {
     const audio = player(name);
     // Also skips non-audio environments (e.g. jsdom), where play() would warn.

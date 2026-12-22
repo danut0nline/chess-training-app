@@ -1,7 +1,7 @@
 import { h } from 'snabbdom';
 import page from 'page';
 import { App } from '../app';
-import { apiUrl, type Me } from '../auth';
+import { apiUrl } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { errorMessage } from '../util';
@@ -24,7 +24,6 @@ const SETTINGS_ROWS: { key: keyof DailyPlanSettings; label: string; help: string
 
 export class DailyPlanPage {
   readonly app: App;
-  readonly me: Me;
   date = localPlanDate();
   plan?: DailyPlan;
   error?: string;
@@ -34,9 +33,8 @@ export class DailyPlanPage {
   settingsOpen = false;
   savingSettings = false;
 
-  constructor(app: App, me: Me) {
+  constructor(app: App) {
     this.app = app;
-    this.me = me;
     this.load();
   }
 

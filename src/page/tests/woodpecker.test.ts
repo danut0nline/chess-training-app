@@ -24,7 +24,6 @@ describe('Woodpecker set form', () => {
   const app = () =>
     ({
       auth: { me },
-      config: { lichessHost: 'https://lichess.org' },
       redraw,
     }) as unknown as App;
 
@@ -66,7 +65,7 @@ describe('Woodpecker set form', () => {
     });
     vi.mocked(apiPost).mockResolvedValueOnce({ id: 'set1' } as WoodpeckerSet);
 
-    new Woodpecker(app(), me);
+    new Woodpecker(app());
     const dialog = await openModal();
     expect(dialog.open).toBe(true);
     expect(document.querySelector('#create-set-title')?.textContent).toBe('Create a training set');
@@ -114,7 +113,7 @@ describe('Woodpecker set form', () => {
     });
     vi.mocked(apiPost).mockResolvedValueOnce({ id: 'set2' } as WoodpeckerSet);
 
-    new Woodpecker(app(), me);
+    new Woodpecker(app());
     await openModal();
     buttonByText('Focus on weaknesses').click();
 
@@ -158,7 +157,7 @@ describe('Woodpecker set form', () => {
       '/weaknesses': { weaknesses: [], ratingError: 'Reconnect Lichess' },
     });
 
-    new Woodpecker(app(), me);
+    new Woodpecker(app());
     await openModal();
     buttonByText('Focus on weaknesses').click();
 

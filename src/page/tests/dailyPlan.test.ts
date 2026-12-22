@@ -88,7 +88,6 @@ describe('DailyPlanPage', () => {
   const app = () =>
     ({
       auth: { me },
-      config: { lichessHost: 'https://lichess.org' },
       redraw,
     }) as unknown as App;
 
@@ -106,7 +105,7 @@ describe('DailyPlanPage', () => {
 
   it('opens configuration from Setup without exposing the puzzle lists', async () => {
     vi.mocked(apiGet).mockResolvedValueOnce(plan);
-    new DailyPlanPage(app(), me);
+    new DailyPlanPage(app());
     await vi.waitFor(() => expect(document.body.textContent).toContain('Local day 2026-12-19'));
 
     expect(vi.mocked(apiGet).mock.calls[0][0]).toMatch(/^\/overview\?date=\d{4}-\d{2}-\d{2}$/);
@@ -135,7 +134,7 @@ describe('DailyPlanPage', () => {
   it('saves per-type counts and refreshes the current plan', async () => {
     vi.mocked(apiGet).mockResolvedValueOnce(plan);
     vi.mocked(apiPost).mockResolvedValueOnce({ plan, appliedToCurrentPlan: true });
-    new DailyPlanPage(app(), me);
+    new DailyPlanPage(app());
     await vi.waitFor(() => expect(document.body.textContent).toContain('Continue plan (1/17)'));
     [...document.querySelectorAll<HTMLButtonElement>('button')]
       .find(button => button.textContent?.includes('Setup'))!
@@ -176,7 +175,7 @@ describe('DailyPlanPage', () => {
       },
       items: plan.items.slice(0, 2),
     });
-    new DailyPlanPage(app(), me);
+    new DailyPlanPage(app());
     await vi.waitFor(() => expect(document.body.textContent).toContain('Lichess authorization is missing'));
 
     expect(document.body.textContent).toContain('Reconnect Lichess');
@@ -208,7 +207,7 @@ describe('DailyPlanPage', () => {
         completedAt: 10,
       })),
     });
-    new DailyPlanPage(app(), me);
+    new DailyPlanPage(app());
     await vi.waitFor(() => expect(document.body.textContent).toContain('Plan complete'));
     const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
       candidate => candidate.textContent === 'Plan complete',

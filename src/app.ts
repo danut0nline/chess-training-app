@@ -4,17 +4,11 @@ import type { Redraw } from './interfaces';
 import layout from './view/layout';
 import { breadcrumbs } from './view/breadcrumbs';
 
-export interface Config {
-  lichessHost: string;
-}
-
 export class App {
   auth: Auth;
-  config: Config;
   redraw: Redraw;
 
-  constructor(config: Config, redraw: Redraw) {
-    this.config = config;
+  constructor(redraw: Redraw) {
     this.redraw = redraw;
     this.auth = new Auth();
   }

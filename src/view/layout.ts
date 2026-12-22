@@ -109,7 +109,8 @@ const userNav = (me: Me) =>
         h(
           'li',
           h(
-            'span.dropdown-item-text',
+            'a.dropdown-item',
+            { attrs: href('/endpoint/rating') },
             `Local rating: ${me.localRating === undefined ? '—' : me.localRating}`,
           ),
         ),
