@@ -195,16 +195,13 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
   });
 
   app.get('/sets', async c => {
+    const userId = c.get('user').id;
     const res = await db.execute({
       sql: 'SELECT * FROM sets WHERE user_id = ? ORDER BY created_at DESC',
-      args: [c.get('user').id],
+      args: [userId],
     });
     const progressRes = await db.execute({
       sql: `SELECT latest.set_id, sets.puzzle_count, sets.repetitions, attempts.round,
-              (SELECT MAX(history_attempt.started_at)
-               FROM runs AS history
-               JOIN attempts AS history_attempt ON history_attempt.run_id = history.id
-               WHERE history.set_id = latest.set_id AND history.user_id = latest.user_id) AS last_played_at,
               COUNT(attempts.puzzle_id) AS puzzles_completed,
               SUM(CASE WHEN attempts.result = 'solved' THEN 1 ELSE 0 END) AS solved
             FROM runs AS latest
@@ -217,8 +214,22 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
                 ORDER BY newest.started_at DESC, newest.id DESC LIMIT 1
               )
             GROUP BY latest.set_id, attempts.round`,
-      args: [c.get('user').id],
+      args: [userId],
     });
+    // One grouped pass over the user's history instead of a correlated
+    // subquery that rescanned runs/attempts for every set.
+    const historyRes = await db.execute({
+      sql: `SELECT runs.set_id, MAX(attempts.started_at) AS last_played_at
+            FROM runs
+            JOIN attempts ON attempts.run_id = runs.id
+            WHERE runs.user_id = ?
+            GROUP BY runs.set_id`,
+      args: [userId],
+    });
+    const lastPlayed = new Map<string, number>();
+    for (const row of historyRes.rows) {
+      if (row.last_played_at !== null) lastPlayed.set(String(row.set_id), Number(row.last_played_at));
+    }
     const progress = new Map<
       string,
       {
@@ -232,13 +243,14 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     >();
     for (const row of progressRes.rows) {
       const setId = String(row.set_id);
+      const lastPlayedAt = lastPlayed.get(setId);
       const entry = progress.get(setId) ?? {
         puzzlesCompleted: 0,
         solved: 0,
         cyclesCompleted: 0,
         totalPuzzles: Number(row.puzzle_count) * Number(row.repetitions),
         totalCycles: Number(row.repetitions),
-        ...(row.last_played_at === null ? {} : { lastPlayedAt: Number(row.last_played_at) }),
+        ...(lastPlayedAt === undefined ? {} : { lastPlayedAt }),
       };
       const completed = Number(row.puzzles_completed);
       entry.puzzlesCompleted += completed;
