@@ -378,6 +378,38 @@ describe('puzzle solving api', () => {
     expect(await jsonOf<{ error: string }>(finishRes)).toEqual({ error: 'Not found' });
   });
 
+  it('materializes the session items once per /next request', async () => {
+    const { app, db, cookie } = await setup();
+    const res = await startSolveSession(app, cookie, { selection: 'random', mode: 'mixed' });
+    const session = await jsonOf<SolveSessionSummary>(res);
+    for (let i = 0; i < 3; i++) {
+      const next = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
+      await postJson(app, cookie, `/api/solve/sessions/${session.id}/attempts`, {
+        puzzleId: next.puzzle!.id,
+        durationMs: 1000,
+        result: 'solved',
+        movesPlayed: 1,
+        moves: USER_MOVES,
+      });
+    }
+
+    const execute = vi.spyOn(db, 'execute');
+    try {
+      const next = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
+      const itemQueries = execute.mock.calls.filter(call => {
+        const stmt = call[0] as string | { sql: string };
+        const sql = typeof stmt === 'string' ? stmt : stmt.sql;
+        return sql.includes('FROM solve_session_items i');
+      });
+      expect(itemQueries).toHaveLength(1);
+      expect(next.done).toBe(false);
+      expect(next.session.counts).toMatchObject({ total: 4, completed: 3, solved: 3, failed: 0 });
+      expect(next.puzzle?.index).toBe(4);
+    } finally {
+      execute.mockRestore();
+    }
+  });
+
   it('does not let another user see or attempt the session', async () => {
     const { app, db, cookie } = await setup();
     const res = await startSolveSession(app, cookie, { selection: 'random', mode: 'mixed' });

@@ -59,12 +59,6 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     return res.rows[0];
   };
 
-  const pendingItemOf = (row: Row): PendingSolveItem => ({
-    position: Number(row.position),
-    kind: parseKind(row.kind),
-    puzzleId: String(row.puzzle_id),
-  });
-
   const pickBand = async (
     userId: string,
     rating: number,
@@ -117,8 +111,45 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     });
   };
 
-  const summaryOfRow = async (row: Row): Promise<SolveSessionSummary> => {
-    const items = await sessionItems(String(row.id));
+  // Counts come from one aggregate query so summaries never materialize every
+  // item (and its themes) of a session just to count them.
+  const countsForSession = async (sessionId: string): Promise<SolveCounts> => {
+    const res = await db.execute({
+      sql: `SELECT kind, result,
+                   COUNT(*) AS total,
+                   SUM(CASE WHEN completed_at IS NOT NULL THEN 1 ELSE 0 END) AS completed
+            FROM solve_session_items
+            WHERE session_id = ?
+            GROUP BY kind, result`,
+      args: [sessionId],
+    });
+    const counts: SolveCounts = {
+      total: 0,
+      completed: 0,
+      solved: 0,
+      failed: 0,
+      normal: emptySectionCount(),
+      calculation: emptySectionCount(),
+    };
+    for (const row of res.rows) {
+      const total = Number(row.total ?? 0);
+      const completed = Number(row.completed ?? 0);
+      const solved = row.result === 'solved' ? total : 0;
+      const failed = row.result === 'failed' ? total : 0;
+      const section = parseKind(row.kind) === 'calculation' ? counts.calculation : counts.normal;
+      counts.total += total;
+      counts.completed += completed;
+      counts.solved += solved;
+      counts.failed += failed;
+      section.total += total;
+      section.completed += completed;
+      section.solved += solved;
+      section.failed += failed;
+    }
+    return counts;
+  };
+
+  const summaryOfRow = async (row: Row, counts?: SolveCounts): Promise<SolveSessionSummary> => {
     const focusThemes = parseFocusThemes(row.focus_themes);
     return {
       id: String(row.id),
@@ -130,16 +161,15 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
       ...(row.rating_max == null ? {} : { ratingMax: Number(row.rating_max) }),
       createdAt: Number(row.created_at),
       ...(row.finished_at == null ? {} : { finishedAt: Number(row.finished_at) }),
-      counts: countItems(items),
+      counts: counts ?? (await countsForSession(String(row.id))),
     };
   };
 
   const loadSession = async (userId: string, sessionId: string): Promise<SolveSession | undefined> => {
     const row = await getSessionRow(userId, sessionId);
     if (!row) return undefined;
-    const summary = await summaryOfRow(row);
     const items = await sessionItems(sessionId);
-    return { ...summary, items };
+    return { ...(await summaryOfRow(row, countItems(items))), items };
   };
 
   app.get('/overview', async c => {
@@ -284,31 +314,22 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
       return c.json({ done: true, session: summary } satisfies SolveNext);
     }
 
-    const pending = await db.execute({
-      sql: `SELECT position, kind, puzzle_id FROM solve_session_items
-            WHERE session_id = ? AND completed_at IS NULL
-            ORDER BY position LIMIT 1`,
-      args: [sessionId],
-    });
-    const pendingRow = pending.rows[0];
-    let item: PendingSolveItem | undefined = pendingRow ? pendingItemOf(pendingRow) : undefined;
+    // Materialize the items (with their themes) once: they drive the pending
+    // puzzle, the summary counts and the served puzzle payload below.
+    const items = await sessionItems(sessionId);
+    const pending = items.find(entry => !entry.completed);
+    let item: PendingSolveItem | undefined = pending
+      ? { position: pending.position, kind: pending.kind, puzzleId: pending.puzzleId }
+      : undefined;
+    let themes: string[] | undefined = pending?.themes;
 
     if (!item) {
-      const countRes = await db.execute({
-        sql: 'SELECT COUNT(*) AS n, COALESCE(MAX(position), -1) AS max_pos FROM solve_session_items WHERE session_id = ?',
-        args: [sessionId],
-      });
-      const position = Number(countRes.rows[0]?.n ?? 0);
+      const position = items.length;
       const mode = parseSolveMode(row.mode);
       const kind = solveKindForPosition(mode, position);
       const focusThemes = parseFocusThemes(row.focus_themes);
       const rating = row.puzzle_rating == null ? 1500 : Number(row.puzzle_rating);
-
-      const usedRes = await db.execute({
-        sql: 'SELECT puzzle_id FROM solve_session_items WHERE session_id = ?',
-        args: [sessionId],
-      });
-      const excludeIds = usedRes.rows.map(r => String(r.puzzle_id));
+      const excludeIds = items.map(entry => entry.puzzleId);
 
       let picked = await pickBand(userId, rating, 1, {
         excludeIds,
@@ -326,13 +347,16 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
         args: [sessionId, position, kind, puzzleId],
       });
       item = { position, kind, puzzleId };
+      const newThemes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
+      themes = newThemes;
+      // Keep the in-memory view in sync so the counts include the new item.
+      items.push({ position, kind, puzzleId, rating: 0, themes: newThemes, completed: false });
     }
 
-    const summary = await summaryOfRow(row);
+    const summary = await summaryOfRow(row, countItems(items));
     const puzzleId = item.puzzleId;
     const [puzzle] = await puzzlesByIds(db, [puzzleId]);
     if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
-    const themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
     const kind = item.kind;
     const position = item.position;
     const total = Math.max(summary.counts.total, position + 1);
@@ -341,7 +365,7 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
       session: { ...summary, counts: { ...summary.counts, total } },
       puzzle: {
         ...puzzle,
-        themes,
+        themes: themes ?? [],
         kind,
         mode: kind === 'calculation' ? 'completeCalculation' : 'normal',
         position,
@@ -491,6 +515,13 @@ const parseFocusThemes = (value: unknown): string[] => {
     return [];
   }
 };
+
+const emptySectionCount = (): SolveSectionCount => ({
+  total: 0,
+  completed: 0,
+  solved: 0,
+  failed: 0,
+});
 
 const sectionCount = (items: SolveItem[], kind: SolveKind): SolveSectionCount => {
   const matching = items.filter(item => item.kind === kind);
