@@ -80,29 +80,44 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     return Number(res.rows[0]?.n ?? 0);
   };
 
-  const runSummary = async (run: Row, set: Row): Promise<Run> => {
-    const counts = await db.execute({
-      sql: `SELECT round, COUNT(*) AS n,
+  const roundStatOf = (row: Row): RoundStat => {
+    const attempts = Number(row.n);
+    const solved = Number(row.solved);
+    return {
+      round: Number(row.round),
+      attempts,
+      solved,
+      failed: Number(row.failed),
+      accuracy: attempts ? solved / attempts : 0,
+      avgMs: Math.round(Number(row.avg_ms ?? 0)),
+      totalMs: Math.round(Number(row.total_ms ?? 0)),
+    };
+  };
+
+  // One grouped aggregate for every run in the list instead of a query per run.
+  const roundStatsFor = async (runIds: string[]): Promise<Map<string, RoundStat[]>> => {
+    const byRun = new Map<string, RoundStat[]>();
+    if (!runIds.length) return byRun;
+    const res = await db.execute({
+      sql: `SELECT run_id, round, COUNT(*) AS n,
               SUM(CASE WHEN result = 'solved' THEN 1 ELSE 0 END) AS solved,
               SUM(CASE WHEN result = 'failed' THEN 1 ELSE 0 END) AS failed,
               AVG(duration_ms) AS avg_ms,
               SUM(duration_ms) AS total_ms
-            FROM attempts WHERE run_id = ? GROUP BY round ORDER BY round`,
-      args: [String(run.id)],
+            FROM attempts WHERE run_id IN (${runIds.map(() => '?').join(', ')})
+            GROUP BY run_id, round ORDER BY run_id, round`,
+      args: runIds,
     });
-    const roundStats: RoundStat[] = counts.rows.map(row => {
-      const attempts = Number(row.n);
-      const solved = Number(row.solved);
-      return {
-        round: Number(row.round),
-        attempts,
-        solved,
-        failed: Number(row.failed),
-        accuracy: attempts ? solved / attempts : 0,
-        avgMs: Math.round(Number(row.avg_ms ?? 0)),
-        totalMs: Math.round(Number(row.total_ms ?? 0)),
-      };
-    });
+    for (const row of res.rows) {
+      const runId = String(row.run_id);
+      const stats = byRun.get(runId);
+      if (stats) stats.push(roundStatOf(row));
+      else byRun.set(runId, [roundStatOf(row)]);
+    }
+    return byRun;
+  };
+
+  const runSummaryFrom = (run: Row, set: Row, roundStats: RoundStat[], setSize: number): Run => {
     let solved = 0;
     let failed = 0;
     for (const stat of roundStats) {
@@ -110,7 +125,6 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
       failed += stat.failed;
     }
     const rounds = Number(set.repetitions);
-    const setSize = await setSizeOf(String(set.id));
     let round = 1;
     while (round <= rounds && (roundStats.find(s => s.round === round)?.attempts ?? 0) >= setSize) round++;
     if (round > rounds) round = rounds;
@@ -130,6 +144,14 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
       setSize,
       roundStats,
     };
+  };
+
+  const runSummary = async (run: Row, set: Row): Promise<Run> => {
+    const [roundStats, setSize] = await Promise.all([
+      roundStatsFor([String(run.id)]),
+      setSizeOf(String(set.id)),
+    ]);
+    return runSummaryFrom(run, set, roundStats.get(String(run.id)) ?? [], setSize);
   };
 
   const computeReport = async (run: Row, set: Row): Promise<Report> => {
@@ -334,8 +356,14 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
       sql: 'SELECT * FROM runs WHERE set_id = ? AND user_id = ? ORDER BY started_at DESC',
       args: [String(set.id), c.get('user').id],
     });
-    const summaries: Run[] = [];
-    for (const run of runs.rows) summaries.push(await runSummary(run, set));
+    const runIds = runs.rows.map(run => String(run.id));
+    const [roundStats, setSize] = await Promise.all([
+      roundStatsFor(runIds),
+      runIds.length ? setSizeOf(String(set.id)) : Promise.resolve(0),
+    ]);
+    const summaries = runs.rows.map(run =>
+      runSummaryFrom(run, set, roundStats.get(String(run.id)) ?? [], setSize),
+    );
     return c.json({ set: mapSet(set), runs: summaries });
   });
 

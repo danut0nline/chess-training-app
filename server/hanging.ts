@@ -107,20 +107,45 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     return reloadRun(userId, String(run.id));
   };
 
-  const mapRun = async (userId: string, row: Row): Promise<HangingRun> => {
-    const stats = await db.execute({
-      sql: `SELECT e.type,
+  // Per-run solved/wrong counts keyed by exercise type.
+  const typeStatsFor = async (
+    userId: string,
+    runIds: string[],
+  ): Promise<Map<string, Map<string, { solved: number; wrong: number }>>> => {
+    const byRun = new Map<string, Map<string, { solved: number; wrong: number }>>();
+    if (!runIds.length) return byRun;
+    const res = await db.execute({
+      sql: `SELECT e.run_id, e.type,
               SUM(CASE WHEN e.solved_at IS NOT NULL THEN 1 ELSE 0 END) AS solved,
               SUM(e.wrong_attempts) AS wrong
             FROM hanging_exercises e
             JOIN hanging_runs r ON r.id = e.run_id
-            WHERE e.run_id = ? AND r.user_id = ?
-            GROUP BY e.type`,
-      args: [String(row.id), userId],
+            WHERE e.run_id IN (${runIds.map(() => '?').join(', ')}) AND r.user_id = ?
+            GROUP BY e.run_id, e.type`,
+      args: [...runIds, userId],
     });
+    for (const row of res.rows) {
+      const runId = String(row.run_id);
+      let stats = byRun.get(runId);
+      if (!stats) {
+        stats = new Map();
+        byRun.set(runId, stats);
+      }
+      stats.set(String(row.type), {
+        solved: Number(row.solved ?? 0),
+        wrong: Number(row.wrong ?? 0),
+      });
+    }
+    return byRun;
+  };
+
+  const mapRunFrom = (
+    row: Row,
+    stats: Map<string, { solved: number; wrong: number }> | undefined,
+  ): HangingRun => {
     const byType = EXERCISE_TYPES.map(type => {
-      const found = stats.rows.find(stat => String(stat.type) === type);
-      return { type, solved: Number(found?.solved ?? 0), wrong: Number(found?.wrong ?? 0) };
+      const found = stats?.get(type);
+      return { type, solved: found?.solved ?? 0, wrong: found?.wrong ?? 0 };
     });
     return {
       id: String(row.id),
@@ -133,6 +158,9 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
       ...(row.finished_at == null ? {} : { finishedAt: Number(row.finished_at) }),
     };
   };
+
+  const mapRun = async (userId: string, row: Row): Promise<HangingRun> =>
+    mapRunFrom(row, (await typeStatsFor(userId, [String(row.id)])).get(String(row.id)));
 
   // Creates and persists the next exercise of the run's pattern. Returns
   // undefined when no exercise could be generated from the puzzle library.
@@ -251,8 +279,9 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
       sql: 'SELECT * FROM hanging_runs WHERE user_id = ? ORDER BY started_at DESC LIMIT 10',
       args: [userId],
     });
-    const recent: HangingRun[] = [];
-    for (const row of recentRes.rows) recent.push(await mapRun(userId, row));
+    const recentIds = recentRes.rows.map(row => String(row.id));
+    const recentStats = await typeStatsFor(userId, recentIds);
+    const recent: HangingRun[] = recentRes.rows.map(row => mapRunFrom(row, recentStats.get(String(row.id))));
     return c.json({ best, recent } satisfies HangingOverview);
   });
 
