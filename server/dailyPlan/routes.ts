@@ -11,7 +11,7 @@ import { flushPendingSubmissions, submissionSummary } from '../submissions.ts';
 import { isValidPlanDate, type DailyPlanNext } from '../../shared/dailyPlan.ts';
 import type { HangExercise } from '../../shared/hanging.ts';
 import { ensurePlan } from './generation.ts';
-import { loadFor, loadPlan, parseHangType, parseKind, summaryOf } from './serving.ts';
+import { loadFor, loadPlan, loadSummaryFor, parseHangType, parseKind } from './serving.ts';
 import { getPlan, saveSettings } from './store.ts';
 import { validateSettingsUpdate } from './validation.ts';
 import { handleHangingAttempt, handlePlanAttempt, type AttemptDeps } from './attempts.ts';
@@ -102,7 +102,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     const date = c.req.query('date');
     if (!date || !isValidPlanDate(date)) return c.json({ error: 'date must be YYYY-MM-DD' }, 422);
     const userId = c.get('user').id;
-    const plan = await loadFor(db, config, fetchImpl, userId, date);
+    const plan = await loadSummaryFor(db, config, fetchImpl, userId, date);
     const pending = await db.execute({
       sql: `SELECT position, kind, puzzle_id FROM daily_plan_items
             WHERE user_id = ? AND plan_date = ? AND completed_at IS NULL
@@ -110,7 +110,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
       args: [userId, date],
     });
     const row = pending.rows[0];
-    if (!row) return c.json({ done: true, plan: summaryOf(plan) } satisfies DailyPlanNext);
+    if (!row) return c.json({ done: true, plan } satisfies DailyPlanNext);
 
     const puzzleId = String(row.puzzle_id);
     const kind = parseKind(row.kind);
@@ -133,7 +133,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
       };
       return c.json({
         done: false,
-        plan: summaryOf(plan),
+        plan,
         puzzle: {
           id: puzzleId,
           fen: hanging.fen,
@@ -154,7 +154,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     const themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
     return c.json({
       done: false,
-      plan: summaryOf(plan),
+      plan,
       puzzle: {
         ...puzzle,
         themes,
