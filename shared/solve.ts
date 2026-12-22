@@ -1,26 +1,19 @@
 // DTOs shared between the Hono backend and the Snabbdom frontend for the
 // standalone puzzle-solving section.
 
+import type { PuzzleAttemptInput, PuzzleResult, PuzzleRunItem, SectionCount } from './puzzle';
+
 export type SolveSelection = 'random' | 'weakness';
 // Plan-level choice: one mode for the whole session, or half normal and half
 // complete calculation.
 export type SolveMode = 'mixed' | 'normal' | 'completeCalculation';
 export type SolvePuzzleMode = 'normal' | 'completeCalculation';
 export type SolveKind = 'normal' | 'calculation';
-export type SolveResult = 'solved' | 'failed';
+export type SolveResult = PuzzleResult;
 
-export interface SolveSectionCount {
-  total: number;
-  completed: number;
-  solved: number;
-  failed: number;
-}
+export type SolveSectionCount = SectionCount;
 
-export interface SolveCounts {
-  total: number;
-  completed: number;
-  solved: number;
-  failed: number;
+export interface SolveCounts extends SectionCount {
   normal: SolveSectionCount;
   calculation: SolveSectionCount;
 }
@@ -62,12 +55,7 @@ export interface SolveOverview {
   error?: string;
 }
 
-export interface SolveRunPuzzle {
-  id: string;
-  fen: string;
-  moves: string;
-  rating: number;
-  themes: string[];
+export interface SolveRunPuzzle extends PuzzleRunItem {
   kind: SolveKind;
   mode: SolvePuzzleMode;
   position: number;
@@ -85,15 +73,7 @@ export interface SolveNext {
   puzzle?: SolveRunPuzzle;
 }
 
-export interface SolveAttemptInput {
-  puzzleId: string;
-  durationMs: number;
-  result: SolveResult;
-  movesPlayed: number;
-  failedAtMove?: number;
-  /** UCI moves the user actually played (SEC-16). */
-  moves: string[];
-}
+export type SolveAttemptInput = PuzzleAttemptInput;
 
 export interface SolveCreateInput {
   selection: SolveSelection;

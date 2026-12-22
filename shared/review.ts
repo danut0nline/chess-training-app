@@ -1,6 +1,8 @@
 // DTOs shared between the Hono backend and the Snabbdom frontend.
 
-export type ReviewResult = 'solved' | 'failed';
+import type { PuzzleAttemptInput, PuzzleResult, PuzzleRunItem } from './puzzle';
+
+export type ReviewResult = PuzzleResult;
 
 export interface ReviewCard {
   puzzleId: string;
@@ -22,13 +24,7 @@ export interface ReviewOverview {
   cards: ReviewCard[];
 }
 
-export interface ReviewPuzzle {
-  id: string;
-  fen: string;
-  moves: string;
-  rating: number;
-  themes: string[];
-}
+export type ReviewPuzzle = PuzzleRunItem;
 
 export interface ReviewNext {
   done: boolean;
@@ -38,15 +34,7 @@ export interface ReviewNext {
   puzzle?: ReviewPuzzle;
 }
 
-export interface ReviewAttemptInput {
-  puzzleId: string;
-  durationMs: number;
-  result: ReviewResult;
-  movesPlayed: number;
-  failedAtMove?: number;
-  /** UCI moves the user actually played (SEC-16). */
-  moves: string[];
-}
+export type ReviewAttemptInput = PuzzleAttemptInput;
 
 export interface ReviewAttemptResult {
   due: number;

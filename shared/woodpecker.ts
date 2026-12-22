@@ -1,5 +1,7 @@
 // DTOs shared between the Hono backend and the Snabbdom frontend.
 
+import type { PuzzleAttemptInput, PuzzleRunItem } from './puzzle';
+
 export type WoodpeckerMode = 'normal' | 'completeCalculation';
 
 export interface WoodpeckerModeOption {
@@ -77,12 +79,7 @@ export interface Run {
   roundStats: RoundStat[];
 }
 
-export interface RunPuzzle {
-  id: string;
-  fen: string;
-  moves: string;
-  rating: number;
-  themes: string[];
+export interface RunPuzzle extends PuzzleRunItem {
   round: number;
   index: number;
   roundTotal: number;
@@ -94,15 +91,8 @@ export interface NextPuzzle {
   puzzle?: RunPuzzle;
 }
 
-export interface AttemptInput {
-  puzzleId: string;
+export interface AttemptInput extends PuzzleAttemptInput {
   round: number;
-  durationMs: number;
-  result: 'solved' | 'failed';
-  movesPlayed: number;
-  failedAtMove?: number;
-  /** UCI moves the user actually played (SEC-16). */
-  moves: string[];
 }
 
 export interface ThemeStat {

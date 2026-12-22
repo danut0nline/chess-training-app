@@ -1,23 +1,15 @@
 // DTOs shared between the Hono backend and the Snabbdom frontend.
 
 import type { HangExercise, HangExerciseType } from './hanging';
+import type { PuzzleAttemptInput, PuzzleResult, PuzzleRunItem, SectionCount } from './puzzle';
 
 export type DailyPlanKind = 'review' | 'rating' | 'calculation' | 'blind' | 'hanging';
-export type DailyPlanResult = 'solved' | 'failed';
+export type DailyPlanResult = PuzzleResult;
 export type DailyPlanMode = 'normal' | 'completeCalculation';
 
-export interface DailyPlanSectionCount {
-  total: number;
-  completed: number;
-  solved: number;
-  failed: number;
-}
+export type DailyPlanSectionCount = SectionCount;
 
-export interface DailyPlanCounts {
-  total: number;
-  completed: number;
-  solved: number;
-  failed: number;
+export interface DailyPlanCounts extends SectionCount {
   review: DailyPlanSectionCount;
   rating: DailyPlanSectionCount;
   calculation: DailyPlanSectionCount;
@@ -62,12 +54,7 @@ export interface DailyPlan extends DailyPlanSummary {
   items: DailyPlanItem[];
 }
 
-export interface DailyPlanRunPuzzle {
-  id: string;
-  fen: string;
-  moves: string;
-  rating: number;
-  themes: string[];
+export interface DailyPlanRunPuzzle extends PuzzleRunItem {
   kind: DailyPlanKind;
   mode: DailyPlanMode;
   position: number;
@@ -82,15 +69,8 @@ export interface DailyPlanNext {
   puzzle?: DailyPlanRunPuzzle;
 }
 
-export interface DailyPlanAttemptInput {
+export interface DailyPlanAttemptInput extends PuzzleAttemptInput {
   date: string;
-  puzzleId: string;
-  durationMs: number;
-  result: DailyPlanResult;
-  movesPlayed: number;
-  failedAtMove?: number;
-  /** UCI moves the user actually played (SEC-16). */
-  moves: string[];
 }
 
 export const DAILY_PLAN_RANDOM_COUNT = 5;
