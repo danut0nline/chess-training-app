@@ -43,6 +43,7 @@ import type {
   HangRunState,
   HangStartResult,
 } from '../../shared/hanging';
+import { RunTimer, setTimerText } from './runTimer';
 
 type Step = 'first' | 'reply';
 
@@ -80,7 +81,7 @@ export class HangingRunPage {
   boardSettingsOpen = false;
   resizing?: { onMove: (event: Event) => void; onEnd: () => void };
   timerEl?: HTMLElement;
-  timer?: ReturnType<typeof setInterval>;
+  timer?: RunTimer;
   loading = false;
   busy = false;
   finishing = false;
@@ -443,22 +444,34 @@ export class HangingRunPage {
 
   updateTimerText = () => {
     if (!this.timerEl) return;
-    this.timerEl.textContent = this.timerText();
-    this.timerEl.classList.toggle('text-danger', this.remainingMs() < WARNING_MS);
+    setTimerText(this.timerEl, this.timerText());
+    const danger = this.remainingMs() < WARNING_MS;
+    if (this.timerEl.classList.contains('text-danger') !== danger)
+      this.timerEl.classList.toggle('text-danger', danger);
   };
 
   startTimer = () => {
     this.stopTimer();
     this.updateTimerText();
-    this.timer = setInterval(() => {
-      if (!this.run || this.run.status !== 'active') return;
-      this.updateTimerText();
-      if (this.remainingMs() <= 0) void this.finishRun();
-    }, 250);
+    this.timer = new RunTimer({
+      tick: () => {
+        if (!this.run || this.run.status !== 'active') return false;
+        this.updateTimerText();
+        if (this.remainingMs() <= 0) void this.finishRun();
+        return true;
+      },
+      // Wake on the next whole-second boundary so the MM:SS text and the
+      // expiry check never lag behind the wall clock.
+      delay: () => {
+        const remaining = this.remainingMs();
+        return remaining > 0 ? remaining % 1000 || 1000 : 1000;
+      },
+    });
+    this.timer.start();
   };
 
   stopTimer = () => {
-    if (this.timer) clearInterval(this.timer);
+    this.timer?.stop();
     this.timer = undefined;
   };
 
