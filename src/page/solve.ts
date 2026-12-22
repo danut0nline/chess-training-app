@@ -23,6 +23,7 @@ import {
 export class SolvePage {
   readonly app: App;
   readonly me: Me;
+  readonly blindMode: boolean;
   selection: SolveSelection = 'random';
   mode: SolveMode = 'mixed';
   overview?: SolveOverview;
@@ -33,9 +34,10 @@ export class SolvePage {
   error?: string;
   errorNeedsReconnect = false;
 
-  constructor(app: App, me: Me) {
+  constructor(app: App, me: Me, blindMode = false) {
     this.app = app;
     this.me = me;
+    this.blindMode = blindMode;
     this.load();
   }
 
@@ -84,10 +86,10 @@ export class SolvePage {
     this.redraw();
     try {
       const session = await apiPost<SolveSessionSummary>('/sessions', {
-        selection: this.selection,
-        mode: this.mode,
+        selection: this.blindMode ? 'random' : this.selection,
+        mode: this.blindMode ? 'normal' : this.mode,
       });
-      page(`/endpoint/solve/runs/${session.id}`);
+      page(`${this.blindMode ? '/endpoint/blind' : '/endpoint/solve'}/runs/${session.id}`);
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
       this.errorNeedsReconnect = err instanceof SolveApiError && err.needsReconnect;
@@ -111,19 +113,44 @@ export class SolvePage {
     layout(
       this.app,
       h('div', [
-        breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Puzzle solving' }]),
-        h('h1.mt-3', 'Puzzle solving'),
+        breadcrumbs([
+          { label: 'Home', path: '/' },
+          { label: this.blindMode ? 'Blind tactics' : 'Puzzle solving' },
+        ]),
+        h('h1.mt-3', this.blindMode ? 'Blind tactics' : 'Puzzle solving'),
         h(
           'p.lead',
-          'Solve a focused puzzle session picked from your Lichess rating band (±100). Choose random puzzles or weakness training, and normal or complete calculation mode.',
+          this.blindMode
+            ? 'Train your chess visualization: the board stays frozen while you enter moves and follow the live move list. The board reveals the final position when you solve or reveal the line.'
+            : 'Solve a focused puzzle session picked from your Lichess rating band (±100). Choose random puzzles or weakness training, and normal or complete calculation mode.',
         ),
         this.error ? h('div.alert.alert-danger', this.error) : undefined,
         this.renderOverview(),
-        this.renderOptions(),
-        h('h2.mt-5', 'Recent sessions'),
+        this.blindMode ? this.renderBlindStart() : this.renderOptions(),
+        h('h2.mt-5', this.blindMode ? 'Recent puzzle sessions' : 'Recent sessions'),
         this.renderSessions(),
         h('h2.mt-5', 'Lichess puzzle history'),
         this.renderHistory(),
+      ]),
+    );
+
+  renderBlindStart = () =>
+    h(
+      'div.card.mb-4',
+      h('div.card-body', [
+        h('h2.h5.card-title', 'New blind tactics session'),
+        h('p', 'Enter moves in standard algebraic notation (SAN), such as Nf3, or UCI, such as g1f3.'),
+        h(
+          'button.btn.btn-primary.btn-lg',
+          {
+            attrs: {
+              type: 'button',
+              ...(this.busy || this.overview?.puzzleRating === undefined ? { disabled: 'disabled' } : {}),
+            },
+            on: { click: this.start },
+          },
+          this.busy ? 'Starting...' : 'Start blind tactics',
+        ),
       ]),
     );
 
@@ -214,8 +241,10 @@ export class SolvePage {
             h('div', [
               h(
                 'a.fw-semibold',
-                { attrs: href(`/endpoint/solve/runs/${session.id}`) },
-                `${session.selection === 'weakness' ? 'Weakness training' : 'Random'} · ${
+                {
+                  attrs: href(`${this.blindMode ? '/endpoint/blind' : '/endpoint/solve'}/runs/${session.id}`),
+                },
+                `${this.blindMode ? 'Blind tactics view' : session.selection === 'weakness' ? 'Weakness training' : 'Random'} · ${
                   session.mode === 'mixed'
                     ? 'Mixed'
                     : session.mode === 'normal'

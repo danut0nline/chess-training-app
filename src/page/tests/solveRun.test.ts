@@ -93,14 +93,18 @@ describe('SolveRunPage', () => {
       redraw,
     }) as unknown as App;
 
-  const render = async (first: SolveNext, after: SolveNext = first): Promise<SolveRunPage> => {
+  const render = async (
+    first: SolveNext,
+    after: SolveNext = first,
+    blindMode = false,
+  ): Promise<SolveRunPage> => {
     let nextCalls = 0;
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === '/submissions') return undefined as never;
       nextCalls++;
       return (nextCalls === 1 ? first : after) as never;
     });
-    const page = new SolveRunPage(app(), me, 's1');
+    const page = new SolveRunPage(app(), me, 's1', blindMode);
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
     return page;
   };
@@ -141,6 +145,50 @@ describe('SolveRunPage', () => {
     );
     await vi.waitFor(() => expect(document.body.textContent).toContain('Session complete'));
     expect(document.body.textContent).toContain('Solved');
+  });
+
+  it('keeps the board frozen while entering blind moves and reveals the final position when solved', async () => {
+    let resolveAttempt!: (value: SolveSessionSummary) => void;
+    vi.mocked(apiPost).mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveAttempt = resolve;
+      }),
+    );
+    const page = await render(nextNormal, nextNormal, true);
+    const frozenFen = page.blindFrozenFen;
+    expect(page.board?.state.pieces.get('e1')).toBeTruthy();
+    expect(page.board?.state.pieces.get('e8')).toBeUndefined();
+
+    page.blindInput = 'Re8#';
+    page.submitBlindMove(new Event('submit', { cancelable: true }));
+
+    expect(page.blindRevealed).toBe(true);
+    expect(page.board?.state.pieces.get('e1')).toBeUndefined();
+    expect(page.board?.state.pieces.get('e8')).toMatchObject({ color: 'white', role: 'rook' });
+    expect(document.body.textContent).toContain('Moves since the board froze');
+    expect(document.body.textContent).toContain('Re8#');
+    expect(frozenFen).not.toBe(page.session?.solutionFen());
+
+    resolveAttempt(summary);
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
+  });
+
+  it('keeps the blind board frozen after an incorrect legal move', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce(summary);
+    const page = await render(nextNormal, nextNormal, true);
+    page.blindInput = 'Re7';
+    page.submitBlindMove(new Event('submit', { cancelable: true }));
+
+    await vi.waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith(
+        '/sessions/s1/attempts',
+        expect.objectContaining({ result: 'failed', movesPlayed: 0 }),
+      ),
+    );
+    expect(page.blindRevealed).toBe(false);
+    expect(page.board?.state.pieces.get('e1')).toBeTruthy();
+    expect(page.board?.state.pieces.get('e7')).toBeUndefined();
+    expect(document.body.textContent).toContain('Wrong move');
   });
 
   it('records a failed puzzle and offers retry, next and solution', async () => {

@@ -41,6 +41,10 @@ export default function (app: App) {
   page('/endpoint/daily-plan/run', _ => withAuth(me => new DailyPlanRunPage(app, me).redraw()));
   page('/endpoint/solve', _ => withAuth(me => new SolvePage(app, me).redraw()));
   page('/endpoint/solve/runs/:id', ctx => withAuth(me => new SolveRunPage(app, me, ctx.params.id).redraw()));
+  page('/endpoint/blind', _ => withAuth(me => new SolvePage(app, me, true).redraw()));
+  page('/endpoint/blind/runs/:id', ctx =>
+    withAuth(me => new SolveRunPage(app, me, ctx.params.id, true).redraw()),
+  );
   page('/endpoint/woodpecker', _ => withAuth(me => new Woodpecker(app, me).redraw()));
   page('/endpoint/woodpecker/sets/:id', ctx =>
     withAuth(me => new WoodpeckerSetPage(app, me, ctx.params.id).redraw()),

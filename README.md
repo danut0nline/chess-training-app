@@ -74,6 +74,10 @@ The **Puzzle solving** endpoint (`/endpoint/solve`) builds standalone sessions f
 
 Sessions are stored, so you can resume one after a reload. Attempts feed the weakness ranking, failed puzzles join the review queue, and results sync to Lichess like the other trainers. The setup page lists your recent sessions.
 
+## Blind tactics
+
+The **Blind tactics** endpoint (`/endpoint/blind`) uses the same rated puzzle sessions with a frozen board to train visualization. Enter moves in SAN (such as `Nf3`) or UCI (such as `g1f3`); your moves and the opponent replies appear in a live move list. The board reveals the final position after solving or showing the solution. Attempts count toward the same review queue, ratings, and Lichess sync as regular puzzle sessions.
+
 ## Don't hang your pieces drill
 
 The **Don't hang your pieces** endpoint (`/endpoint/hanging`) is a fast-paced drill built from positions in the puzzle library. Exercises cycle through three types:

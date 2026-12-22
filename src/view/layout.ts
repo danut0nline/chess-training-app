@@ -50,6 +50,7 @@ const endpointNav = () =>
         navItem('/endpoint/daily-plan', 'Daily'),
         h('li', h('h6.dropdown-header', 'Calculation')),
         navItem('/endpoint/solve', 'Puzzle solving'),
+        navItem('/endpoint/blind', 'Blind tactics'),
         navItem('/endpoint/review', 'Puzzle review'),
         navItem('/endpoint/hanging', "Don't hang your pieces"),
       ]),
@@ -60,6 +61,7 @@ const endpointNav = () =>
           ![
             '/endpoint/daily-plan',
             '/endpoint/solve',
+            '/endpoint/blind',
             '/endpoint/review',
             '/endpoint/hanging',
             '/endpoint/rating',

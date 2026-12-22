@@ -127,6 +127,13 @@ export class Home {
               'home-icon-green',
             ),
             this.trainingLink(
+              'Blind tactics',
+              'Calculate the line with a frozen board and live move list.',
+              '/endpoint/blind',
+              '◉',
+              'home-icon-violet',
+            ),
+            this.trainingLink(
               'Daily plan',
               'Keep your daily practice in one guided session.',
               '/endpoint/daily-plan',

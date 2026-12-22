@@ -51,11 +51,18 @@ export class SolveRunPage {
   readonly app: App;
   readonly me: Me;
   readonly sessionId: string;
+  readonly blindMode: boolean;
   next?: SolveNext;
   session?: PuzzleSession;
   board?: Api;
   boardEl?: HTMLElement;
   boardWrapEl?: HTMLElement;
+  blindFrozenFen?: string;
+  blindStartTurn?: 'w' | 'b';
+  blindStartMoveNumber = 1;
+  blindInput = '';
+  blindInputEl?: HTMLInputElement;
+  blindRevealed = false;
   promotionOverlayEl?: HTMLElement;
   boardOrientation?: 'white' | 'black';
   loading = false;
@@ -87,10 +94,11 @@ export class SolveRunPage {
   finishing = false;
   error?: string;
 
-  constructor(app: App, me: Me, sessionId: string) {
+  constructor(app: App, me: Me, sessionId: string, blindMode = false) {
     this.app = app;
     this.me = me;
     this.sessionId = sessionId;
+    this.blindMode = blindMode;
     setSoundEnabled(this.soundOn);
     preloadBoardSounds();
     this.load();
@@ -364,6 +372,11 @@ export class SolveRunPage {
     if (!puzzle) return;
     this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
     this.boardOrientation = this.session.orientation();
+    this.blindFrozenFen = this.session.fen();
+    this.blindStartTurn = this.session.turn();
+    this.blindStartMoveNumber = this.session.game.moveNumber();
+    this.blindInput = '';
+    this.blindRevealed = false;
     this.startedAt = Date.now();
     this.paused = false;
     this.pausedAt = 0;
@@ -399,17 +412,22 @@ export class SolveRunPage {
 
   boardConfig = (): Config => {
     const session = this.session!;
+    const frozen = this.blindMode && !this.blindRevealed;
+    const fen = frozen ? this.blindFrozenFen! : this.blindMode ? session.solutionFen() : session.fen();
     return {
-      fen: session.fen(),
+      fen,
       orientation: this.boardOrientation ?? session.orientation(),
-      turnColor: session.turn() === 'w' ? 'white' : 'black',
+      turnColor: fen.split(' ')[1] === 'w' ? 'white' : 'black',
       movable: {
-        color: session.turn() === 'w' ? 'white' : 'black',
+        color: this.blindMode ? undefined : session.turn() === 'w' ? 'white' : 'black',
         free: false,
-        dests: session.dests() as Dests,
+        dests: (this.blindMode ? new Map() : session.dests()) as Dests,
         events: { after: (orig, dest) => this.onMove(orig, dest) },
       },
-      lastMove: session.lastMove ? [session.lastMove.orig as Key, session.lastMove.dest as Key] : undefined,
+      lastMove:
+        !frozen && session.lastMove
+          ? [session.lastMove.orig as Key, session.lastMove.dest as Key]
+          : undefined,
       animation: { enabled: true, duration: 200 },
       highlight: { lastMove: true, check: true },
       draggable: { enabled: true, showGhost: true },
@@ -459,6 +477,10 @@ export class SolveRunPage {
     if (this.phase === 'practice') {
       this.practiceSolved = result === 'solved';
       if (this.practiceSolved) {
+        if (this.blindMode) {
+          this.blindRevealed = true;
+          this.syncBoard();
+        }
         this.feedback = { kind: 'success', text: 'Solved in practice - not counted in the plan.' };
         this.board?.set({ movable: { color: undefined, dests: new Map() } });
         playBoardSound('success');
@@ -492,6 +514,11 @@ export class SolveRunPage {
 
   finishSolved = async () => {
     const solvedMs = this.elapsedMs();
+    if (this.blindMode) {
+      this.blindRevealed = true;
+      this.solutionSan = this.session?.solutionSan() ?? [];
+      this.syncBoard();
+    }
     this.moveDeadlineAt = undefined;
     this.pausedMoveRemainingMs = undefined;
     this.feedback = { kind: 'success', text: `Solved in ${formatDuration(solvedMs)}.` };
@@ -543,6 +570,10 @@ export class SolveRunPage {
     this.pausedMoveRemainingMs = undefined;
     this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
     this.boardOrientation = this.session.orientation();
+    this.blindFrozenFen = this.session.fen();
+    this.blindStartTurn = this.session.turn();
+    this.blindStartMoveNumber = this.session.game.moveNumber();
+    this.blindRevealed = false;
     this.feedback = { kind: 'info', text: 'Retry mode - this will not be counted in the plan.' };
     this.syncBoard();
     this.updateTimerText();
@@ -552,9 +583,39 @@ export class SolveRunPage {
   showSolution = () => {
     this.phase = 'solution';
     this.solutionSan = this.session?.solutionSan() ?? [];
+    if (this.blindMode) this.blindRevealed = true;
     this.feedback = { kind: 'info', text: 'Solution shown.' };
+    if (this.blindMode) this.syncBoard();
     this.board?.set({ movable: { color: undefined, dests: new Map() } });
     this.redraw();
+  };
+
+  submitBlindMove = (event: Event) => {
+    event.preventDefault();
+    const session = this.session;
+    const input = this.blindInput.trim();
+    if (!this.blindMode || !session || !input || this.paused) return;
+    if (this.phase !== 'playing' && this.phase !== 'practice') return;
+
+    const normalized = input.toLowerCase().replace(/0/g, 'o');
+    const move = session.game.moves({ verbose: true }).find(candidate => {
+      const uci = `${candidate.from}${candidate.to}${candidate.promotion ?? ''}`.toLowerCase();
+      const san = candidate.san.toLowerCase().replace(/0/g, 'o');
+      return normalized === uci || normalized === san;
+    });
+    if (!move) {
+      this.feedback = {
+        kind: 'info',
+        text: 'Enter a legal move in SAN (for example Nf3) or UCI (for example g1f3).',
+      };
+      this.redraw();
+      return;
+    }
+
+    this.blindInput = '';
+    if (this.blindInputEl) this.blindInputEl.value = '';
+    this.feedback = undefined;
+    this.applyMove(move.from, move.to, move.promotion);
   };
 
   choosePromotion = (role: string) => {
@@ -609,7 +670,10 @@ export class SolveRunPage {
       h('div', [
         breadcrumbs([
           { label: 'Home', path: '/' },
-          { label: 'Puzzle solving', path: '/endpoint/solve' },
+          {
+            label: this.blindMode ? 'Blind tactics' : 'Puzzle solving',
+            path: this.blindMode ? '/endpoint/blind' : '/endpoint/solve',
+          },
           {
             label: this.next?.done
               ? 'Session summary'
@@ -630,11 +694,12 @@ export class SolveRunPage {
 
   renderHeader = () => {
     const session = this.next?.session;
-    if (!session) return h('h2.h5.mb-2', 'Puzzle solving');
+    const title = this.blindMode ? 'Blind tactics' : 'Puzzle solving';
+    if (!session) return h('h2.h5.mb-2', title);
     const counts = session.counts;
     return h('div', [
       h('h2.h5.mb-2', [
-        'Puzzle solving',
+        title,
         session.selection === 'weakness'
           ? h('span.badge.text-bg-primary.align-middle.ms-2', 'Weakness training')
           : undefined,
@@ -693,6 +758,12 @@ export class SolveRunPage {
     return h('div.d-flex.flex-wrap.gap-4.align-items-start.mt-4', [
       h('div', { attrs: { style: 'max-width: 100%;' } }, [
         this.session ? turnIndicator(this.session.turn() === 'w' ? 'white' : 'black') : undefined,
+        this.blindMode && !this.blindRevealed
+          ? h(
+              'p.text-body-secondary.small.mb-2',
+              'Frozen board — follow the move list as the position changes.',
+            )
+          : undefined,
         h(
           'div.woodpecker-board',
           {
@@ -819,16 +890,92 @@ export class SolveRunPage {
               : this.feedback
                 ? h(`div.alert.alert-${this.feedback.kind}`, this.feedback.text)
                 : h('p.text-body-secondary', this.promptText()),
+            this.blindMode ? this.renderBlindMoveList() : undefined,
             this.solutionSan
               ? h('div.mb-3', [
                   h('strong.me-2', 'Solution:'),
                   ...this.solutionSan.map(san => h('span.badge.text-bg-success.me-1', san)),
                 ])
               : undefined,
-            this.renderActions(),
+            this.blindMode ? this.renderBlindControls() : this.renderActions(),
           ]),
         ),
       ]),
+    ]);
+  };
+
+  renderBlindMoveList = () => {
+    const moves = this.session?.game.history().slice(1) ?? [];
+    const startTurn = this.blindStartTurn ?? 'w';
+    const initialPly = startTurn === 'w' ? 0 : 1;
+    return h('div.card.mb-3', [
+      h('div.card-body', [
+        h('h3.h6.card-title', 'Moves since the board froze'),
+        moves.length
+          ? h(
+              'div.d-flex.flex-wrap.gap-2',
+              moves.map((san, index) => {
+                const ply = initialPly + index;
+                const moveNumber = this.blindStartMoveNumber + Math.floor(ply / 2);
+                const prefix =
+                  ply % 2 === 0
+                    ? `${moveNumber}. `
+                    : index === 0 && startTurn === 'b'
+                      ? `${moveNumber}... `
+                      : '';
+                return h('span.badge.text-bg-secondary', `${prefix}${san}`);
+              }),
+            )
+          : h('p.text-body-secondary.mb-0', 'Your moves and the opponent replies will appear here.'),
+      ]),
+    ]);
+  };
+
+  renderBlindControls = () => {
+    if (this.paused || this.loading) return undefined;
+    const canEnterMove =
+      !this.attemptSent && (this.phase === 'playing' || (this.phase === 'practice' && !this.practiceSolved));
+    return h('div', [
+      canEnterMove
+        ? h(
+            'form.mb-3',
+            {
+              on: {
+                submit: this.submitBlindMove,
+              },
+            },
+            [
+              h('label.form-label', { attrs: { for: 'blind-move' } }, 'Your move (SAN or UCI)'),
+              h('div.input-group', [
+                h('input#blind-move.form-control', {
+                  attrs: {
+                    type: 'text',
+                    autocomplete: 'off',
+                    autocapitalize: 'off',
+                    spellcheck: 'false',
+                    placeholder: 'e.g. Nf3 or g1f3',
+                    'aria-label': 'Your move in SAN or UCI',
+                  },
+                  hook: {
+                    insert: vnode => {
+                      this.blindInputEl = vnode.elm as HTMLInputElement;
+                    },
+                    destroy: () => {
+                      this.blindInputEl = undefined;
+                    },
+                  },
+                  on: {
+                    input: (event: Event) => {
+                      this.blindInput = (event.target as HTMLInputElement).value;
+                    },
+                  },
+                }),
+                h('button.btn.btn-primary', { attrs: { type: 'submit' } }, 'Play move'),
+              ]),
+            ],
+          )
+        : undefined,
+      this.renderActions(),
     ]);
   };
 
@@ -1030,7 +1177,11 @@ export class SolveRunPage {
         : undefined,
       h('h3', 'Lichess sync'),
       this.renderSubmissions(),
-      h('a.btn.btn-outline-secondary', { attrs: href('/endpoint/solve') }, 'Back to puzzle solving'),
+      h(
+        'a.btn.btn-outline-secondary',
+        { attrs: href(this.blindMode ? '/endpoint/blind' : '/endpoint/solve') },
+        this.blindMode ? 'Back to blind tactics' : 'Back to puzzle solving',
+      ),
     ]);
   };
 

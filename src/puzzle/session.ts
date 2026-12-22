@@ -121,4 +121,16 @@ export class PuzzleSession {
     });
     return out;
   };
+
+  solutionFen = (): string => {
+    const game = new Chess(this.initialFen);
+    this.moves.forEach(uci => {
+      try {
+        game.move(parseUci(uci));
+      } catch {
+        // Stop at the first move that does not replay.
+      }
+    });
+    return game.fen();
+  };
 }

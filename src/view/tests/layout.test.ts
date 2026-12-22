@@ -45,7 +45,13 @@ describe('layout navigation', () => {
     const training = header.querySelector('.endpoint-nav .dropdown-menu')!;
     expect(training.textContent).toContain('Daily');
     expect(training.textContent).toContain('Calculation');
-    for (const path of ['/endpoint/daily-plan', '/endpoint/solve', '/endpoint/review', '/endpoint/hanging']) {
+    for (const path of [
+      '/endpoint/daily-plan',
+      '/endpoint/solve',
+      '/endpoint/blind',
+      '/endpoint/review',
+      '/endpoint/hanging',
+    ]) {
       expect(
         [...training.querySelectorAll('a')].some(anchor => anchor.getAttribute('href') === url(path)),
       ).toBe(true);

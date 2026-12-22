@@ -92,6 +92,27 @@ export class Help {
           ),
         ]),
 
+        section('Blind tactics', '/endpoint/blind', [
+          h(
+            'p',
+            'Solve regular rated puzzles without watching the position change. The board remains frozen while a move list shows your moves and the opponent replies.',
+          ),
+          h('ul', [
+            h('li', [
+              h('strong', 'Enter moves: '),
+              'use standard algebraic notation (SAN), such as Nf3, or UCI, such as g1f3.',
+            ]),
+            h('li', [
+              h('strong', 'Reveal: '),
+              'after solving, the board shows the final position so you can compare it with your visualization.',
+            ]),
+            h('li', [
+              h('strong', 'Results: '),
+              'attempts use the same rating-band selection, review queue, and Lichess sync as puzzle solving.',
+            ]),
+          ]),
+        ]),
+
         section('Woodpecker training', '/endpoint/woodpecker', [
           h(
             'p',

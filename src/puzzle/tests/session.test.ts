@@ -22,6 +22,16 @@ describe('PuzzleSession', () => {
     expect(mateIn1().play('e1', 'e8')).toBe('solved');
   });
 
+  it('returns the final solution position without changing the played position', () => {
+    const session = mateIn1();
+    const frozen = session.fen();
+    const finalPosition = session.solutionFen();
+
+    expect(finalPosition).not.toBe(frozen);
+    expect(session.fen()).toBe(frozen);
+    expect(finalPosition).toContain('4R2k');
+  });
+
   it('rejects a wrong move and leaves the position unchanged', () => {
     const session = mateIn1();
     const before = session.fen();

@@ -16,6 +16,11 @@ export const endpoints: Endpoint[] = [
     path: '/endpoint/solve',
   },
   {
+    name: 'Blind tactics',
+    desc: 'Solve puzzles with a frozen board and a live move list',
+    path: '/endpoint/blind',
+  },
+  {
     name: 'Woodpecker training',
     desc: 'Repeat puzzles in cycles and track theme weaknesses',
     path: '/endpoint/woodpecker',
