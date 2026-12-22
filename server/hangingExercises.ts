@@ -243,6 +243,7 @@ export const generateExercise = async (
   db: Db,
   type: HangExerciseType,
   desiredPlies?: number,
+  themes: string[] = [],
 ): Promise<GeneratedExercise | undefined> => {
   const wanted = desiredPlies ?? 3;
   let best: { exercise: GeneratedExercise; distance: number } | undefined;
@@ -250,7 +251,7 @@ export const generateExercise = async (
   // try a few batches before giving up.
   for (let batch = 0; batch < 3; batch++) {
     const ids = await pickPuzzles(db, {
-      themes: [],
+      themes,
       ratingMin: CANDIDATE_RATING_MIN,
       ratingMax: CANDIDATE_RATING_MAX,
       count: CANDIDATE_COUNT,

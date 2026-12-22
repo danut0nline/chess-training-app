@@ -1,5 +1,5 @@
 import { h } from 'snabbdom';
-import { Chess } from 'chess.js';
+import { Chess, type Square } from 'chess.js';
 import { Chessground } from '@lichess-org/chessground';
 import type { Api } from '@lichess-org/chessground/api';
 import type { Config } from '@lichess-org/chessground/config';
@@ -30,10 +30,12 @@ import {
   setSoundEnabled,
 } from '../board/sounds';
 import { PuzzleSession } from '../puzzle/session';
+import { blindPositionFromPgn } from '../puzzle/blindPosition';
 import { apiGet, apiPost } from '../dailyPlan/api';
 import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
 import { COMPLETE_CALCULATION_MOVE_MS } from '../../shared/woodpecker';
 import type { LichessSubmissionSummary } from '../../shared/lichess';
+import type { SolvePuzzleGame } from '../../shared/solve';
 import { HANG_EXERCISE_LABELS } from '../../shared/hanging';
 import type { HangAnswer } from '../../shared/hanging';
 import {
@@ -52,6 +54,19 @@ const PROMOTION_PIECES: [string, string][] = [
   ['n', 'knight'],
 ];
 
+const BLIND_HIDDEN_PLIES_KEY = 'blind-hidden-plies';
+const DEFAULT_BLIND_HIDDEN_PLIES = 4;
+const MAX_BLIND_HIDDEN_PLIES = 100;
+
+const loadBlindHiddenPlies = (): number => {
+  const raw = localStorage.getItem(BLIND_HIDDEN_PLIES_KEY);
+  if (raw === null) return DEFAULT_BLIND_HIDDEN_PLIES;
+  const saved = Number(raw);
+  return Number.isFinite(saved)
+    ? Math.max(0, Math.min(MAX_BLIND_HIDDEN_PLIES, Math.floor(saved)))
+    : DEFAULT_BLIND_HIDDEN_PLIES;
+};
+
 const kindLabel = (kind: DailyPlanKind): string =>
   kind === 'review'
     ? 'Puzzle review'
@@ -59,7 +74,9 @@ const kindLabel = (kind: DailyPlanKind): string =>
       ? 'Rating puzzle'
       : kind === 'calculation'
         ? 'Complete calculation'
-        : 'Hanging pieces';
+        : kind === 'blind'
+          ? 'Blind tactics'
+          : 'Hanging pieces';
 
 const uciOf = (move: { from: string; to: string; promotion?: string }): string =>
   `${move.from}${move.to}${move.promotion ?? ''}`;
@@ -82,6 +99,18 @@ export class DailyPlanRunPage {
   hangingAfterFirstFen?: string;
   hangingMarks: Key[] = [];
   hangingLastMove?: [Key, Key];
+  blindFrozenFen?: string;
+  blindStartTurn?: 'w' | 'b';
+  blindStartMoveNumber = 1;
+  blindInitialMoves: string[] = [];
+  blindSelectedFrom?: string;
+  blindLegalDests: string[] = [];
+  blindRevealed = false;
+  blindHiddenPlies = loadBlindHiddenPlies();
+  blindActiveHiddenPlies = this.blindHiddenPlies;
+  blindGameLoading = false;
+  blindGameError?: string;
+  blindGameRequestId = 0;
   board?: Api;
   boardEl?: HTMLElement;
   boardWrapEl?: HTMLElement;
@@ -267,6 +296,8 @@ export class DailyPlanRunPage {
 
   isHanging = (): boolean => this.next?.puzzle?.kind === 'hanging';
 
+  isBlind = (): boolean => this.next?.puzzle?.kind === 'blind';
+
   timerDisplayText = (): string => {
     if (this.isCompleteCalculation()) {
       if (this.pausedMoveRemainingMs !== undefined)
@@ -285,6 +316,8 @@ export class DailyPlanRunPage {
   };
 
   promptText = (): string => {
+    if (this.isBlind() && (this.phase === 'playing' || (this.phase === 'practice' && !this.practiceSolved)))
+      return 'Click a piece, then click its destination square.';
     const hanging = this.next?.puzzle?.hanging;
     if (hanging) {
       if (hanging.prompt.kind === 'oneMoveBlunder')
@@ -416,6 +449,14 @@ export class DailyPlanRunPage {
       this.hangingLastMove = undefined;
       this.boardOrientation = this.session.orientation();
     }
+    this.blindInitialMoves = [];
+    this.blindSelectedFrom = undefined;
+    this.blindLegalDests = [];
+    this.blindRevealed = false;
+    this.blindGameError = undefined;
+    this.blindGameLoading = this.isBlind();
+    this.blindActiveHiddenPlies = this.blindHiddenPlies;
+    if (this.isBlind()) this.setBlindBoardStart(puzzle.fen);
     this.startedAt = Date.now();
     this.paused = false;
     this.pausedAt = 0;
@@ -430,9 +471,45 @@ export class DailyPlanRunPage {
     this.feedback = undefined;
     this.attemptSent = false;
     this.pendingAttempt = undefined;
-    this.startTimer();
+    if (this.isBlind()) this.updateTimerText();
+    else this.startTimer();
     this.syncBoard();
     if (this.session?.lastMove) playBoardSound(this.session.lastMove.capture ? 'capture' : 'move');
+    if (this.isBlind()) void this.loadBlindGame(puzzle.id, puzzle.fen, puzzle.moves);
+  };
+
+  loadBlindGame = async (puzzleId: string, puzzleFen: string, puzzleMoves: string) => {
+    const requestId = ++this.blindGameRequestId;
+    try {
+      const { pgn } = await apiGet<SolvePuzzleGame>(
+        `/puzzles/${puzzleId}/game?date=${encodeURIComponent(this.planDate)}`,
+      );
+      if (requestId !== this.blindGameRequestId || this.next?.puzzle?.id !== puzzleId) return;
+      const setupMove = puzzleMoves.split(/\s+/)[0];
+      if (!setupMove) throw new Error('The puzzle has no setup move.');
+      const position = blindPositionFromPgn(pgn, puzzleFen, setupMove, this.blindActiveHiddenPlies);
+      this.setBlindBoardStart(position.fen);
+      this.blindInitialMoves = position.history;
+      this.syncBoard();
+    } catch (err) {
+      if (requestId !== this.blindGameRequestId || this.next?.puzzle?.id !== puzzleId) return;
+      this.setBlindBoardStart(puzzleFen);
+      this.blindInitialMoves = this.session?.game.history().slice(0, 1) ?? [];
+      this.blindGameError =
+        err instanceof Error
+          ? `Could not use the full Lichess game: ${err.message}`
+          : 'Could not use the full Lichess game.';
+      this.syncBoard();
+    } finally {
+      if (requestId === this.blindGameRequestId && this.next?.puzzle?.id === puzzleId) {
+        this.blindGameLoading = false;
+        if (this.phase === 'playing' && !this.attemptSent && !this.paused) {
+          this.startedAt = Date.now();
+          this.startTimer();
+        }
+        this.redraw();
+      }
+    }
   };
 
   startTimer = () => {
@@ -447,6 +524,24 @@ export class DailyPlanRunPage {
   stopTimer = () => {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+  };
+
+  setBlindBoardStart = (fen: string) => {
+    const fields = fen.split(' ');
+    this.blindFrozenFen = fen;
+    this.blindStartTurn = fields[1] === 'b' ? 'b' : 'w';
+    this.blindStartMoveNumber = Number(fields[5]) || 1;
+  };
+
+  setBlindHiddenPlies = (event: Event) => {
+    const input = event.target as HTMLInputElement;
+    if (!input.value.trim()) return;
+    const parsed = Number(input.value);
+    if (!Number.isFinite(parsed)) return;
+    this.blindHiddenPlies = Math.max(0, Math.min(MAX_BLIND_HIDDEN_PLIES, Math.floor(parsed)));
+    localStorage.setItem(BLIND_HIDDEN_PLIES_KEY, String(this.blindHiddenPlies));
+    input.value = String(this.blindHiddenPlies);
+    this.redraw();
   };
 
   boardConfig = (): Config => {
@@ -490,17 +585,23 @@ export class DailyPlanRunPage {
       };
     }
     const session = this.session!;
+    const blind = this.isBlind();
+    const frozen = blind && !this.blindRevealed;
+    const fen = frozen ? this.blindFrozenFen! : blind ? session.solutionFen() : session.fen();
     return {
-      fen: session.fen(),
+      fen,
       orientation: this.boardOrientation ?? session.orientation(),
-      turnColor: session.turn() === 'w' ? 'white' : 'black',
+      turnColor: fen.split(' ')[1] === 'w' ? 'white' : 'black',
       movable: {
-        color: session.turn() === 'w' ? 'white' : 'black',
+        color: blind ? undefined : session.turn() === 'w' ? 'white' : 'black',
         free: false,
-        dests: session.dests() as Dests,
+        dests: (blind ? new Map() : session.dests()) as Dests,
         events: { after: (orig, dest) => this.onMove(orig, dest) },
       },
-      lastMove: session.lastMove ? [session.lastMove.orig as Key, session.lastMove.dest as Key] : undefined,
+      lastMove:
+        !frozen && session.lastMove
+          ? [session.lastMove.orig as Key, session.lastMove.dest as Key]
+          : undefined,
       animation: { enabled: true, duration: 200 },
       highlight: { lastMove: true, check: true },
       draggable: { enabled: true, showGhost: true },
@@ -511,6 +612,74 @@ export class DailyPlanRunPage {
     if (!this.session && !this.hangingChess) return;
     if (this.board) this.board.set(this.boardConfig());
     else if (this.boardEl) this.board = Chessground(this.boardEl, this.boardConfig());
+  };
+
+  clickBlindSquare = (square: string) => {
+    const session = this.session;
+    const playing = this.phase === 'playing' && !this.attemptSent;
+    const practice = this.phase === 'practice' && !this.practiceSolved;
+    if (
+      !this.isBlind() ||
+      !session ||
+      this.paused ||
+      this.loading ||
+      this.blindGameLoading ||
+      (!playing && !practice)
+    )
+      return;
+
+    if (this.blindSelectedFrom && this.blindLegalDests.includes(square)) {
+      const from = this.blindSelectedFrom;
+      this.blindSelectedFrom = undefined;
+      this.blindLegalDests = [];
+      if (session.needsPromotion(from, square)) {
+        this.pendingPromotion = { from, to: square };
+        this.redraw();
+        return;
+      }
+      this.applyMove(from, square);
+      return;
+    }
+    if (this.blindSelectedFrom === square) {
+      this.blindSelectedFrom = undefined;
+      this.blindLegalDests = [];
+      this.redraw();
+      return;
+    }
+    const destinations = session.game
+      .moves({ verbose: true })
+      .filter(move => move.from === square)
+      .map(move => move.to);
+    if (destinations.length) {
+      this.blindSelectedFrom = square;
+      this.blindLegalDests = [...new Set(destinations)];
+      this.feedback = undefined;
+    } else {
+      this.blindSelectedFrom = undefined;
+      this.blindLegalDests = [];
+    }
+    this.redraw();
+  };
+
+  flipBlindBoard = () => {
+    if (!this.isBlind() || !this.boardOrientation) return;
+    this.boardOrientation = this.boardOrientation === 'white' ? 'black' : 'white';
+    this.syncBoard();
+    this.redraw();
+  };
+
+  giveUpBlindPuzzle = async () => {
+    if (!this.isBlind() || this.phase !== 'playing' || this.attemptSent || this.pendingAttempt) return;
+    this.phase = 'choice';
+    this.feedback = {
+      kind: 'danger',
+      text: 'You gave up - puzzle failed. It has been added to your review queue.',
+    };
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.redraw();
+    const pending = this.postAttempt('failed');
+    this.pendingAttempt = pending;
+    await pending;
   };
 
   onMove = (orig: Key, dest: Key) => {
@@ -674,6 +843,8 @@ export class DailyPlanRunPage {
       this.syncBoard();
       return;
     }
+    this.blindSelectedFrom = undefined;
+    this.blindLegalDests = [];
     if (result === 'wrong') {
       this.handleWrong();
       return;
@@ -688,6 +859,10 @@ export class DailyPlanRunPage {
     if (this.phase === 'practice') {
       this.practiceSolved = result === 'solved';
       if (this.practiceSolved) {
+        if (this.isBlind()) {
+          this.blindRevealed = true;
+          this.syncBoard();
+        }
         this.feedback = { kind: 'success', text: 'Solved in practice - not counted in the plan.' };
         this.board?.set({ movable: { color: undefined, dests: new Map() } });
         playBoardSound('success');
@@ -701,7 +876,13 @@ export class DailyPlanRunPage {
     this.syncBoard(); // undo the wrong move on the board
     playBoardSound('wrong');
     if (this.phase === 'practice') {
-      this.feedback = { kind: 'info', text: 'Not the solution move - try again (not counted).' };
+      if (this.isBlind()) {
+        this.phase = 'choice';
+        this.feedback = {
+          kind: 'info',
+          text: 'Not the solution move - retry or show the solution.',
+        };
+      } else this.feedback = { kind: 'info', text: 'Not the solution move - try again (not counted).' };
       this.redraw();
       return;
     }
@@ -724,6 +905,11 @@ export class DailyPlanRunPage {
 
   finishSolved = async () => {
     const solvedMs = this.elapsedMs();
+    if (this.isBlind()) {
+      this.blindRevealed = true;
+      this.solutionSan = this.session?.solutionSan() ?? [];
+      this.syncBoard();
+    }
     this.moveDeadlineAt = undefined;
     this.pausedMoveRemainingMs = undefined;
     this.feedback = { kind: 'success', text: `Solved in ${formatDuration(solvedMs)}.` };
@@ -776,6 +962,9 @@ export class DailyPlanRunPage {
     this.pausedMoveRemainingMs = undefined;
     this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
     this.boardOrientation = this.session.orientation();
+    this.blindSelectedFrom = undefined;
+    this.blindLegalDests = [];
+    this.blindRevealed = false;
     this.feedback = { kind: 'info', text: 'Retry mode - this will not be counted in the plan.' };
     this.syncBoard();
     this.updateTimerText();
@@ -785,7 +974,9 @@ export class DailyPlanRunPage {
   showSolution = () => {
     this.phase = 'solution';
     this.solutionSan = this.session?.solutionSan() ?? [];
+    if (this.isBlind()) this.blindRevealed = true;
     this.feedback = { kind: 'info', text: 'Solution shown.' };
+    if (this.isBlind()) this.syncBoard();
     this.board?.set({ movable: { color: undefined, dests: new Map() } });
     this.redraw();
   };
@@ -905,8 +1096,22 @@ export class DailyPlanRunPage {
         this.hangingChess
           ? turnIndicator(this.hangingChess.turn() === 'w' ? 'white' : 'black')
           : this.session
-            ? turnIndicator(this.session.turn() === 'w' ? 'white' : 'black')
+            ? turnIndicator(
+                this.isBlind() && !this.blindRevealed
+                  ? this.blindStartTurn === 'b'
+                    ? 'black'
+                    : 'white'
+                  : this.session.turn() === 'w'
+                    ? 'white'
+                    : 'black',
+              )
             : undefined,
+        this.isBlind() && !this.blindRevealed
+          ? h(
+              'p.text-body-secondary.small.mb-2',
+              'Frozen board — follow the move list as the position changes.',
+            )
+          : undefined,
         h(
           'div.woodpecker-board',
           {
@@ -941,8 +1146,9 @@ export class DailyPlanRunPage {
                 },
               },
             }),
+            this.renderBlindSquareControls(),
             this.renderPromotionOverlay(),
-            this.loading
+            this.loading || this.blindGameLoading
               ? h(
                   'div.d-flex.align-items-center.justify-content-center',
                   {
@@ -955,7 +1161,10 @@ export class DailyPlanRunPage {
                   },
                   h('div.d-flex.flex-column.align-items-center.gap-2.text-white', [
                     h('div.spinner-border', { attrs: { 'aria-hidden': 'true' } }),
-                    h('span.fw-semibold', 'Loading puzzle...'),
+                    h(
+                      'span.fw-semibold',
+                      this.blindGameLoading ? 'Loading full game...' : 'Loading puzzle...',
+                    ),
                   ]),
                 )
               : undefined,
@@ -1039,17 +1248,139 @@ export class DailyPlanRunPage {
               : this.feedback
                 ? h(`div.alert.alert-${this.feedback.kind}`, this.feedback.text)
                 : h('p.text-body-secondary', this.promptText()),
+            this.blindGameError
+              ? h(
+                  'div.alert.alert-warning',
+                  `${this.blindGameError} The puzzle can still be played from its starting position.`,
+                )
+              : undefined,
+            this.isBlind() ? this.renderBlindMoveList() : undefined,
             this.solutionSan
               ? h('div.mb-3', [
                   h('strong.me-2', 'Solution:'),
                   ...this.solutionSan.map(san => h('span.badge.text-bg-success.me-1', san)),
                 ])
               : undefined,
-            this.renderActions(),
+            this.isBlind() ? this.renderBlindControls() : this.renderActions(),
           ]),
         ),
       ]),
     ]);
+  };
+
+  renderBlindMoveList = () => {
+    const moves = [...this.blindInitialMoves, ...(this.session?.game.history().slice(1) ?? [])];
+    const startTurn = this.blindStartTurn ?? 'w';
+    const initialPly = startTurn === 'w' ? 0 : 1;
+    return h('div.card.mb-3', [
+      h('div.card-body', [
+        h('h3.h6.card-title', 'In this position the following moves were played'),
+        moves.length
+          ? h(
+              'div.d-flex.flex-wrap.gap-2',
+              moves.map((san, index) => {
+                const ply = initialPly + index;
+                const moveNumber = this.blindStartMoveNumber + Math.floor(ply / 2);
+                const prefix =
+                  ply % 2 === 0
+                    ? `${moveNumber}. `
+                    : index === 0 && startTurn === 'b'
+                      ? `${moveNumber}... `
+                      : '';
+                return h('span.badge.text-bg-secondary', `${prefix}${san}`);
+              }),
+            )
+          : h('p.text-body-secondary.mb-0', 'No moves have been played since the board froze.'),
+      ]),
+    ]);
+  };
+
+  renderBlindControls = () => {
+    if (this.paused || this.loading || this.blindGameLoading) return undefined;
+    return h('div', [
+      h('div.d-flex.flex-wrap.gap-2', [
+        h(
+          'button.btn.btn-sm.btn-outline-secondary',
+          { attrs: { type: 'button' }, on: { click: this.flipBlindBoard } },
+          'Flip board',
+        ),
+        this.phase === 'playing' && !this.attemptSent
+          ? h(
+              'button.btn.btn-sm.btn-outline-danger',
+              { attrs: { type: 'button' }, on: { click: this.giveUpBlindPuzzle } },
+              'Give up',
+            )
+          : undefined,
+        this.renderActions(),
+      ]),
+      h('div.mt-4', [
+        h(
+          'label.form-label',
+          { attrs: { for: 'blind-hidden-plies' } },
+          'How many plies should be hidden? (Applies to the next blind puzzle)',
+        ),
+        h('input#blind-hidden-plies.form-control', {
+          attrs: {
+            type: 'number',
+            min: '0',
+            max: String(MAX_BLIND_HIDDEN_PLIES),
+            step: '1',
+            value: String(this.blindHiddenPlies),
+            'aria-describedby': 'blind-hidden-plies-help',
+          },
+          on: { change: this.setBlindHiddenPlies },
+        }),
+        h(
+          'div#blind-hidden-plies-help.form-text',
+          `The next blind puzzle will begin ${this.blindHiddenPlies} plies before its tactical position.`,
+        ),
+      ]),
+    ]);
+  };
+
+  renderBlindSquareControls = () => {
+    if (!this.isBlind() || this.blindRevealed || this.paused || this.loading || this.blindGameLoading)
+      return undefined;
+    const orientation = this.boardOrientation ?? 'white';
+    const files = 'abcdefgh';
+    const canMove =
+      (this.phase === 'playing' && !this.attemptSent) || (this.phase === 'practice' && !this.practiceSolved);
+    const possibleFrom = new Set(
+      canMove ? (this.session?.game.moves({ verbose: true }) ?? []).map(move => move.from) : [],
+    );
+    return h(
+      'div.blind-square-controls',
+      { attrs: { role: 'group', 'aria-label': 'Blind puzzle board move controls' } },
+      Array.from({ length: 64 }, (_, index) => {
+        const row = Math.floor(index / 8);
+        const col = index % 8;
+        const file = orientation === 'white' ? col : 7 - col;
+        const rank = orientation === 'white' ? 7 - row : row;
+        const square = `${files[file]}${rank + 1}`;
+        const isSelected = square === this.blindSelectedFrom;
+        const isDestination = this.blindLegalDests.includes(square);
+        return h(
+          'button.blind-square-control',
+          {
+            class: {
+              'blind-square-selected': isSelected,
+              'blind-square-destination': isDestination,
+            },
+            attrs: {
+              type: 'button',
+              'aria-label': isDestination
+                ? `Move to ${square}`
+                : possibleFrom.has(square as Square)
+                  ? `Select piece on ${square}`
+                  : `Square ${square}`,
+              ...(canMove ? {} : { disabled: 'disabled' }),
+            },
+            on: { click: () => this.clickBlindSquare(square) },
+          },
+          isDestination ? h('span.blind-square-dot', { attrs: { 'aria-hidden': 'true' } }) : undefined,
+        );
+      }),
+    );
   };
 
   renderBoardSettingsButton = () =>

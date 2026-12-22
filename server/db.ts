@@ -28,6 +28,12 @@ export async function migrate(db: Db): Promise<void> {
   if (!dailyPlanColumns.rows.some(row => String(row.name) === 'hanging_ready')) {
     await db.execute(`ALTER TABLE daily_plans ADD COLUMN hanging_ready INTEGER NOT NULL DEFAULT 0`);
   }
+  if (!dailyPlanColumns.rows.some(row => String(row.name) === 'blind_ready')) {
+    await db.execute(`ALTER TABLE daily_plans ADD COLUMN blind_ready INTEGER NOT NULL DEFAULT 0`);
+  }
+  if (!dailyPlanColumns.rows.some(row => String(row.name) === 'settings_applied')) {
+    await db.execute(`ALTER TABLE daily_plans ADD COLUMN settings_applied INTEGER NOT NULL DEFAULT 1`);
+  }
   const hangingColumns = await db.execute(`PRAGMA table_info('hanging_exercises')`);
   if (!hangingColumns.rows.some(row => String(row.name) === 'puzzle_rating')) {
     await db.execute(`ALTER TABLE hanging_exercises ADD COLUMN puzzle_rating INTEGER NOT NULL DEFAULT 1500`);

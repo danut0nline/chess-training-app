@@ -49,13 +49,17 @@ export class Help {
               'five random puzzles in Complete calculation mode from the same rating range, avoiding cards already in your review queue.',
             ]),
             h('li', [
+              h('strong', 'Blind tactics: '),
+              'five puzzles with the board frozen before the tactical position; choose how many plies to hide and play moves by clicking squares.',
+            ]),
+            h('li', [
               h('strong', 'Hanging pieces: '),
               'five randomly selected exercises in a randomized order to spot and punish hanging pieces.',
             ]),
           ]),
           h(
             'p.text-body-secondary',
-            'Failed random puzzles are added to the review queue. If your Lichess puzzle rating cannot be fetched, the review section still works and the random sections fill in after reconnecting.',
+            'Failed random and blind puzzles are added to the review queue. If your Lichess puzzle rating cannot be fetched, the review section still works and the random sections fill in after reconnecting.',
           ),
         ]),
 

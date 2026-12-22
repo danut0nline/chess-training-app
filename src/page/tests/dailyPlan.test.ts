@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { App } from '../../app';
 import type { Me } from '../../auth';
 import type { DailyPlan } from '../../../shared/dailyPlan';
-import { apiGet } from '../../dailyPlan/api';
+import { apiGet, apiPost } from '../../dailyPlan/api';
 import { DailyPlanPage } from '../dailyPlan';
 
 vi.mock('../../dailyPlan/api', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
@@ -17,15 +17,18 @@ const plan: DailyPlan = {
   puzzleRating: 1500,
   ratingMin: 1400,
   ratingMax: 1600,
+  settings: { review: 50, rating: 5, calculation: 5, blind: 5, hanging: 5 },
+  settingsAppliedToCurrentPlan: true,
   needsReconnect: false,
   counts: {
-    total: 12,
+    total: 17,
     completed: 1,
     solved: 1,
     failed: 0,
     review: { total: 2, completed: 1, solved: 1, failed: 0 },
     rating: { total: 5, completed: 0, solved: 0, failed: 0 },
     calculation: { total: 5, completed: 0, solved: 0, failed: 0 },
+    blind: { total: 5, completed: 0, solved: 0, failed: 0 },
     hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
   },
   items: [
@@ -63,6 +66,14 @@ const plan: DailyPlan = {
       themes: ['mateIn2'],
       completed: false,
     })),
+    ...Array.from({ length: 5 }, (_, i) => ({
+      position: 12 + i,
+      kind: 'blind' as const,
+      puzzleId: `b${i + 1}`,
+      rating: 1520,
+      themes: ['middlegame'],
+      completed: false,
+    })),
   ],
 };
 
@@ -86,28 +97,62 @@ describe('DailyPlanPage', () => {
     patch = init([attributesModule, eventListenersModule, classModule]);
     vnode = patch(document.getElementById('app')!, h('div'));
     vi.mocked(apiGet).mockReset();
+    vi.mocked(apiPost).mockReset();
   });
 
   afterEach(() => {
     redraw(h('div'));
   });
 
-  it('shows the three sections, rating band and progress', async () => {
+  it('opens configuration from Setup without exposing the puzzle lists', async () => {
     vi.mocked(apiGet).mockResolvedValueOnce(plan);
     new DailyPlanPage(app(), me);
     await vi.waitFor(() => expect(document.body.textContent).toContain('Local day 2026-12-19'));
 
     expect(vi.mocked(apiGet).mock.calls[0][0]).toMatch(/^\/overview\?date=\d{4}-\d{2}-\d{2}$/);
     expect(document.body.textContent).toContain('Lichess rating 1500 · range 1400-1600');
-    expect(document.body.textContent).toContain('Continue plan (1/12)');
+    expect(document.body.textContent).toContain('Continue plan (1/17)');
+    expect(document.body.textContent).not.toContain('Daily plan configuration');
+    const setup = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button =>
+      button.textContent?.includes('Setup'),
+    )!;
+    expect(setup.getAttribute('aria-expanded')).toBe('false');
+    setup.click();
+    expect(setup.getAttribute('aria-expanded')).toBe('true');
+    expect(document.body.textContent).toContain('Daily plan configuration');
     expect(document.body.textContent).toContain('Review due now');
     expect(document.body.textContent).toContain('Rating puzzles');
     expect(document.body.textContent).toContain('Full calculation');
-    expect(document.body.textContent).toContain('p1');
-    expect(document.body.textContent).toContain('Solved');
-    expect(document.body.textContent).toContain('Pending');
-    expect(document.body.textContent).toContain('r1');
-    expect(document.body.textContent).toContain('c1');
+    expect(document.body.textContent).toContain('Blind tactics');
+    expect(document.body.textContent).toContain('Hanging pieces');
+    expect(document.body.textContent).not.toContain('p1');
+    expect(document.body.textContent).not.toContain('r1');
+    expect(document.body.textContent).not.toContain('c1');
+    expect(document.body.textContent).not.toContain('b1');
+    expect(document.querySelector('table')).toBeNull();
+  });
+
+  it('saves per-type counts and refreshes the current plan', async () => {
+    vi.mocked(apiGet).mockResolvedValueOnce(plan);
+    vi.mocked(apiPost).mockResolvedValueOnce({ plan, appliedToCurrentPlan: true });
+    new DailyPlanPage(app(), me);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Continue plan (1/17)'));
+    [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.includes('Setup'))!
+      .click();
+
+    const rating = document.querySelector<HTMLInputElement>('#daily-plan-rating')!;
+    rating.value = '3';
+    rating.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector<HTMLButtonElement>('button.btn-primary.mt-3')!.click();
+
+    await vi.waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith('/settings', {
+        date: plan.date,
+        settings: { ...plan.settings, rating: 3 },
+      }),
+    );
+    expect(document.body.textContent).toContain('Settings saved and applied to today’s plan.');
   });
 
   it('shows the reconnect prompt while keeping due reviews startable', async () => {
@@ -126,6 +171,7 @@ describe('DailyPlanPage', () => {
         review: { total: 2, completed: 0, solved: 0, failed: 0 },
         rating: { total: 0, completed: 0, solved: 0, failed: 0 },
         calculation: { total: 0, completed: 0, solved: 0, failed: 0 },
+        blind: { total: 0, completed: 0, solved: 0, failed: 0 },
         hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
       },
       items: plan.items.slice(0, 2),
@@ -147,11 +193,12 @@ describe('DailyPlanPage', () => {
       ...plan,
       counts: {
         ...plan.counts,
-        completed: 12,
-        solved: 12,
+        completed: 17,
+        solved: 17,
         review: { total: 2, completed: 2, solved: 2, failed: 0 },
         rating: { total: 5, completed: 5, solved: 5, failed: 0 },
         calculation: { total: 5, completed: 5, solved: 5, failed: 0 },
+        blind: { total: 5, completed: 5, solved: 5, failed: 0 },
         hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
       },
       items: plan.items.map(item => ({

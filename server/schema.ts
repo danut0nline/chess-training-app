@@ -140,9 +140,19 @@ export const SCHEMA: string[] = [
     rating_min INTEGER,
     rating_max INTEGER,
     hanging_ready INTEGER NOT NULL DEFAULT 0,
+    blind_ready INTEGER NOT NULL DEFAULT 0,
+    settings_applied INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, plan_date)
+  )`,
+  `CREATE TABLE IF NOT EXISTS daily_plan_settings (
+    user_id TEXT PRIMARY KEY,
+    review_count INTEGER NOT NULL DEFAULT 50,
+    rating_count INTEGER NOT NULL DEFAULT 5,
+    calculation_count INTEGER NOT NULL DEFAULT 5,
+    blind_count INTEGER NOT NULL DEFAULT 5,
+    hanging_count INTEGER NOT NULL DEFAULT 5
   )`,
   `CREATE TABLE IF NOT EXISTS daily_plan_items (
     user_id TEXT NOT NULL,

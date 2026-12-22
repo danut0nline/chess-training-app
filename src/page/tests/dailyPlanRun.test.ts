@@ -14,13 +14,14 @@ vi.mock('../../dailyPlan/api', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
 const me: Me = { id: 'u1', username: 'User' } as Me;
 
 const counts: DailyPlanCounts = {
-  total: 11,
+  total: 16,
   completed: 0,
   solved: 0,
   failed: 0,
   review: { total: 1, completed: 0, solved: 0, failed: 0 },
   rating: { total: 5, completed: 0, solved: 0, failed: 0 },
   calculation: { total: 5, completed: 0, solved: 0, failed: 0 },
+  blind: { total: 5, completed: 0, solved: 0, failed: 0 },
   hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
 };
 
@@ -43,7 +44,7 @@ const basePuzzle = {
   themes: ['mateIn1'],
   position: 0,
   index: 1,
-  total: 11,
+  total: 16,
 };
 
 const nextReview: DailyPlanNext = {
@@ -71,6 +72,12 @@ const nextCalculation: DailyPlanNext = {
   },
 };
 
+const nextBlind: DailyPlanNext = {
+  done: false,
+  plan: { ...summary, counts: { ...counts, completed: 11, solved: 11 } },
+  puzzle: { ...basePuzzle, id: 'b1', kind: 'blind', mode: 'normal', position: 11, index: 12 },
+};
+
 const nextHanging: DailyPlanNext = {
   done: false,
   plan: {
@@ -78,6 +85,7 @@ const nextHanging: DailyPlanNext = {
     counts: {
       ...counts,
       total: 1,
+      blind: { total: 0, completed: 0, solved: 0, failed: 0 },
       hanging: { total: 1, completed: 0, solved: 0, failed: 0 },
     },
   },
@@ -103,13 +111,14 @@ const done: DailyPlanNext = {
   plan: {
     ...summary,
     counts: {
-      total: 11,
-      completed: 11,
-      solved: 11,
+      total: 16,
+      completed: 16,
+      solved: 16,
       failed: 0,
       review: { total: 1, completed: 1, solved: 1, failed: 0 },
       rating: { total: 5, completed: 5, solved: 5, failed: 0 },
       calculation: { total: 5, completed: 5, solved: 5, failed: 0 },
+      blind: { total: 5, completed: 5, solved: 5, failed: 0 },
       hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
     },
   },
@@ -134,6 +143,10 @@ describe('DailyPlanRunPage', () => {
     let nextCalls = 0;
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === '/submissions') return undefined as never;
+      if (path.startsWith('/puzzles/') && path.includes('/game?'))
+        return {
+          pgn: `[SetUp "1"]\n[FEN "${basePuzzle.fen}"]\n\n1... Kh8 2. Re8# *`,
+        } as never;
       nextCalls++;
       return (nextCalls === 1 ? first : after) as never;
     });
@@ -163,20 +176,21 @@ describe('DailyPlanRunPage', () => {
       ...summary,
       counts: {
         ...counts,
-        completed: 11,
-        solved: 11,
+        completed: 16,
+        solved: 16,
         review: { total: 1, completed: 1, solved: 1, failed: 0 },
         rating: { total: 5, completed: 5, solved: 5, failed: 0 },
         calculation: { total: 5, completed: 5, solved: 5, failed: 0 },
+        blind: { total: 5, completed: 5, solved: 5, failed: 0 },
         hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
       },
     };
     vi.mocked(apiPost).mockResolvedValueOnce(after);
 
     const page = await render(nextReview, done);
-    expect(document.body.textContent).toContain('Puzzle 1 / 11');
+    expect(document.body.textContent).toContain('Puzzle 1 / 16');
     expect(document.body.textContent).toContain('Puzzle review');
-    expect(document.body.textContent).toContain('0 of 11 complete');
+    expect(document.body.textContent).toContain('0 of 16 complete');
 
     page.onMove('e1' as Key, 'e8' as Key);
 
@@ -276,6 +290,29 @@ describe('DailyPlanRunPage', () => {
       'Complete calculation: unlimited time before your first move.',
     );
     expect(document.body.textContent).toContain('∞');
+  });
+
+  it('runs daily blind tactics from the game history and records click-to-move attempts', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce(done.plan);
+    const page = await render(nextBlind, done);
+    await vi.waitFor(() => expect(document.querySelector('.blind-square-controls')).toBeTruthy());
+
+    expect(document.body.textContent).toContain('Blind tactics');
+    expect(document.body.textContent).toContain('Kh8');
+    expect(document.body.textContent).toContain('How many plies should be hidden?');
+    expect(vi.mocked(apiGet)).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/puzzles\/b1\/game\?date=\d{4}-\d{2}-\d{2}$/),
+    );
+
+    page.clickBlindSquare('e1');
+    page.clickBlindSquare('e8');
+
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalledWith('/attempts', expect.any(Object)));
+    expect(vi.mocked(apiPost)).toHaveBeenCalledWith(
+      '/attempts',
+      expect.objectContaining({ puzzleId: 'b1', result: 'solved', moves: ['e1e8'] }),
+    );
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Daily plan complete'));
   });
 
   it('submits a hanging-piece answer and advances when it is correct', async () => {

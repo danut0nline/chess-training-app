@@ -60,9 +60,10 @@ The **Daily plan** endpoint (`/endpoint/daily-plan`) builds one guided session p
 
 - every review card that was due when the plan was created,
 - five random normal-mode puzzles in your Lichess puzzle rating range (±100, widened stepwise if the library is sparse),
-- five random puzzles in Complete calculation mode from the same rating range, avoiding cards already in your review queue.
+- five random puzzles in Complete calculation mode from the same rating range, avoiding cards already in your review queue,
+- five blind-tactics puzzles from full Lichess games, with the same configurable hidden-ply setting as standalone Blind tactics.
 
-The plan is stored for the day, so the puzzles and progress stay stable across reloads and resume where you left off. Each item is attempted once; a failed random puzzle is queued for review, and results sync to Lichess like Woodpecker attempts. If your Lichess puzzle rating cannot be fetched, the review section still works and the random sections are filled into the same day's plan after reconnecting.
+The plan is stored for the day, so the puzzles and progress stay stable across reloads and resume where you left off. Each item is attempted once; a failed random or blind puzzle is queued for review, and results sync to Lichess like Woodpecker attempts. If your Lichess puzzle rating cannot be fetched, the review section still works and the random sections are filled into the same day's plan after reconnecting.
 
 ## Puzzle solving
 

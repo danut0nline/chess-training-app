@@ -65,6 +65,7 @@ export async function pickPuzzlesExcludingReviewCards(
     // Optional narrowing used by weakness training.
     themes?: string[];
     excludeIds?: string[];
+    requireGameUrl?: boolean;
   },
 ): Promise<string[]> {
   const themes = opts.themes ?? [];
@@ -72,6 +73,9 @@ export async function pickPuzzlesExcludingReviewCards(
   const themeJoin = themes.length ? 'JOIN puzzle_themes t ON t.puzzle_id = p.id' : '';
   const themeFilter = themes.length ? `AND t.theme IN (${themes.map(() => '?').join(',')})` : '';
   const excludeFilter = excludeIds.length ? `AND p.id NOT IN (${excludeIds.map(() => '?').join(',')})` : '';
+  const gameUrlFilter = opts.requireGameUrl
+    ? `AND (p.game_url LIKE 'https://lichess.org/%' OR p.game_url LIKE 'https://www.lichess.org/%')`
+    : '';
   const groupBy = themes.length ? 'GROUP BY p.id' : '';
   const res = await db.execute({
     sql: `SELECT id FROM (
@@ -80,7 +84,7 @@ export async function pickPuzzlesExcludingReviewCards(
               AND NOT EXISTS (
                 SELECT 1 FROM review_cards rc WHERE rc.user_id = ? AND rc.puzzle_id = p.id
               )
-              ${themeFilter} ${excludeFilter}
+              ${themeFilter} ${excludeFilter} ${gameUrlFilter}
             ${groupBy}
             LIMIT ${CANDIDATE_CAP}
           ) ORDER BY random() LIMIT ?`,

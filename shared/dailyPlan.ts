@@ -2,7 +2,7 @@
 
 import type { HangExercise, HangExerciseType } from './hanging';
 
-export type DailyPlanKind = 'review' | 'rating' | 'calculation' | 'hanging';
+export type DailyPlanKind = 'review' | 'rating' | 'calculation' | 'blind' | 'hanging';
 export type DailyPlanResult = 'solved' | 'failed';
 export type DailyPlanMode = 'normal' | 'completeCalculation';
 
@@ -21,7 +21,16 @@ export interface DailyPlanCounts {
   review: DailyPlanSectionCount;
   rating: DailyPlanSectionCount;
   calculation: DailyPlanSectionCount;
+  blind: DailyPlanSectionCount;
   hanging: DailyPlanSectionCount;
+}
+
+export interface DailyPlanSettings {
+  review: number;
+  rating: number;
+  calculation: number;
+  blind: number;
+  hanging: number;
 }
 
 export interface DailyPlanSummary {
@@ -48,6 +57,8 @@ export interface DailyPlanItem {
 }
 
 export interface DailyPlan extends DailyPlanSummary {
+  settings: DailyPlanSettings;
+  settingsAppliedToCurrentPlan: boolean;
   items: DailyPlanItem[];
 }
 
@@ -83,6 +94,14 @@ export interface DailyPlanAttemptInput {
 }
 
 export const DAILY_PLAN_RANDOM_COUNT = 5;
+export const DEFAULT_DAILY_PLAN_SETTINGS: DailyPlanSettings = {
+  review: 50,
+  rating: DAILY_PLAN_RANDOM_COUNT,
+  calculation: DAILY_PLAN_RANDOM_COUNT,
+  blind: DAILY_PLAN_RANDOM_COUNT,
+  hanging: DAILY_PLAN_RANDOM_COUNT,
+};
+export const DAILY_PLAN_SETTING_MAX = 50;
 export const DAILY_PLAN_BAND = 100;
 
 export const localPlanDate = (date = new Date()): string => {

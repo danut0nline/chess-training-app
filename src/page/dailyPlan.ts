@@ -4,15 +4,22 @@ import { App } from '../app';
 import { apiUrl, type Me } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
-import { apiGet } from '../dailyPlan/api';
-import { formatPercent, themeLabel } from '../woodpecker/util';
-import { HANG_EXERCISE_LABELS } from '../../shared/hanging';
+import { apiGet, apiPost } from '../dailyPlan/api';
+import { formatPercent } from '../woodpecker/util';
 import {
-  DAILY_PLAN_RANDOM_COUNT,
+  DAILY_PLAN_SETTING_MAX,
   localPlanDate,
   type DailyPlan,
-  type DailyPlanItem,
+  type DailyPlanSettings,
 } from '../../shared/dailyPlan';
+
+const SETTINGS_ROWS: { key: keyof DailyPlanSettings; label: string; help: string }[] = [
+  { key: 'review', label: 'Review due now', help: 'Due review puzzles to include.' },
+  { key: 'rating', label: 'Rating puzzles', help: 'Normal puzzles in your Lichess rating range.' },
+  { key: 'calculation', label: 'Full calculation', help: 'Puzzles with the complete-calculation timer.' },
+  { key: 'blind', label: 'Blind tactics', help: 'Game-backed puzzles with hidden moves.' },
+  { key: 'hanging', label: 'Hanging pieces', help: 'Exercises to spot and punish hanging pieces.' },
+];
 
 export class DailyPlanPage {
   readonly app: App;
@@ -20,6 +27,11 @@ export class DailyPlanPage {
   date = localPlanDate();
   plan?: DailyPlan;
   error?: string;
+  settingsError?: string;
+  settingsNotice?: string;
+  settings?: DailyPlanSettings;
+  settingsOpen = false;
+  savingSettings = false;
 
   constructor(app: App, me: Me) {
     this.app = app;
@@ -34,6 +46,7 @@ export class DailyPlanPage {
     this.date = localPlanDate();
     try {
       this.plan = await apiGet<DailyPlan>(`/overview?date=${encodeURIComponent(this.date)}`);
+      this.settings = this.plan.settings;
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
     }
@@ -41,6 +54,46 @@ export class DailyPlanPage {
   };
 
   start = () => page('/endpoint/daily-plan/run');
+
+  toggleSettings = () => {
+    this.settingsOpen = !this.settingsOpen;
+    this.redraw();
+  };
+
+  updateSetting = (key: keyof DailyPlanSettings, event: Event) => {
+    if (!this.settings) return;
+    const input = event.target as HTMLInputElement;
+    const value = Number(input.value);
+    this.settings = {
+      ...this.settings,
+      [key]: Number.isFinite(value) ? Math.min(DAILY_PLAN_SETTING_MAX, Math.max(0, Math.floor(value))) : 0,
+    };
+    this.settingsError = undefined;
+    this.settingsNotice = undefined;
+  };
+
+  saveSettings = async () => {
+    if (!this.plan || !this.settings) return;
+    this.savingSettings = true;
+    this.settingsError = undefined;
+    this.settingsNotice = undefined;
+    this.redraw();
+    try {
+      const result = await apiPost<{ plan: DailyPlan; appliedToCurrentPlan: boolean }>('/settings', {
+        date: this.plan.date,
+        settings: this.settings,
+      });
+      this.plan = result.plan;
+      this.settings = result.plan.settings;
+      this.settingsNotice = result.appliedToCurrentPlan
+        ? 'Settings saved and applied to today’s plan.'
+        : 'Settings saved for future plans. Today’s plan has already started and remains unchanged.';
+    } catch (err) {
+      this.settingsError = err instanceof Error ? err.message : String(err);
+    }
+    this.savingSettings = false;
+    this.redraw();
+  };
 
   render = () =>
     layout(
@@ -50,7 +103,7 @@ export class DailyPlanPage {
         h('h1.mt-3', 'Daily plan'),
         h(
           'p.lead',
-          'Work through today’s review puzzles, five random rating puzzles, five complete-calculation puzzles, and five randomized hanging-piece exercises.',
+          'Set your daily training mix. Random puzzles are always selected from your ranked weakness themes.',
         ),
         this.error ? h('div.alert.alert-danger', this.error) : undefined,
         this.plan
@@ -116,57 +169,74 @@ export class DailyPlanPage {
               { attrs: { type: 'button' }, on: { click: this.load } },
               'Refresh',
             ),
+            h(
+              'button.btn.btn-outline-secondary',
+              {
+                attrs: {
+                  type: 'button',
+                  'aria-expanded': this.settingsOpen ? 'true' : 'false',
+                  'aria-controls': 'daily-plan-settings',
+                },
+                on: { click: this.toggleSettings },
+              },
+              [h('span.me-1', { attrs: { 'aria-hidden': 'true' } }, '⚙'), 'Setup'],
+            ),
           ]),
         ]),
       ]),
-      h('div.row.mb-4', [
-        sectionCard(
-          'Review due now',
-          `${counts.review.completed} / ${counts.review.total}`,
-          'Every review card that was due when this plan was created.',
-        ),
-        sectionCard(
-          'Rating puzzles',
-          `${counts.rating.completed} / ${counts.rating.total}`,
-          `Five random normal puzzles around your Lichess puzzle rating.`,
-        ),
-        sectionCard(
-          'Full calculation',
-          `${counts.calculation.completed} / ${counts.calculation.total}`,
-          'Five random puzzles in Complete calculation mode: unlimited time before move 1, then 3 seconds per move.',
-        ),
-        sectionCard(
-          'Hanging pieces',
-          `${counts.hanging.completed} / ${counts.hanging.total}`,
-          'Five randomized exercises to spot and punish hanging pieces.',
-        ),
-      ]),
-      this.renderSection(
-        'Review due now',
-        plan.items.filter(item => item.kind === 'review'),
-        'No review puzzles were due when this plan was created.',
-      ),
-      this.renderSection(
-        'Rating puzzles',
-        plan.items.filter(item => item.kind === 'rating'),
-        `${
-          plan.randomError ?? 'Random sections are not available yet.'
-        } The planned count is ${DAILY_PLAN_RANDOM_COUNT}.`,
-      ),
-      this.renderSection(
-        'Full calculation',
-        plan.items.filter(item => item.kind === 'calculation'),
-        `${
-          plan.randomError ?? 'Random sections are not available yet.'
-        } The planned count is ${DAILY_PLAN_RANDOM_COUNT}.`,
-      ),
-      this.renderSection(
-        'Hanging pieces',
-        plan.items.filter(item => item.kind === 'hanging'),
-        'Five hanging-piece exercises are planned for the daily run.',
-      ),
+      this.settingsOpen ? this.renderSettings(plan) : undefined,
     ]);
   };
+
+  renderSettings = (plan: DailyPlan) =>
+    h(
+      'div#daily-plan-settings.card.mb-4',
+      { attrs: { role: 'region', 'aria-label': 'Daily plan configuration' } },
+      h('div.card-body', [
+        h('h2.h4', 'Daily plan configuration'),
+        h(
+          'p.text-body-secondary',
+          'Choose how many tasks of each type to include (0–50). Random rating, calculation, and blind-tactics puzzles always come from your ranked weakness themes.',
+        ),
+        this.settingsNotice ? h('div.alert.alert-success.py-2', this.settingsNotice) : undefined,
+        !plan.settingsAppliedToCurrentPlan && !this.settingsNotice
+          ? h(
+              'div.alert.alert-info.py-2',
+              'These settings are saved for future plans. Today’s plan has already started and remains unchanged.',
+            )
+          : undefined,
+        this.settingsError ? h('div.alert.alert-danger.py-2', this.settingsError) : undefined,
+        h(
+          'div.row.g-3',
+          SETTINGS_ROWS.map(({ key, label, help }) =>
+            h('div.col-md-6.col-lg-4', [
+              h('label.form-label.fw-semibold', { attrs: { for: `daily-plan-${key}` } }, label),
+              h('input.form-control', {
+                attrs: {
+                  id: `daily-plan-${key}`,
+                  type: 'number',
+                  min: '0',
+                  max: String(DAILY_PLAN_SETTING_MAX),
+                  step: '1',
+                  value: String(this.settings?.[key] ?? plan.settings[key]),
+                  'aria-label': label,
+                },
+                on: { input: event => this.updateSetting(key, event) },
+              }),
+              h('div.form-text', help),
+            ]),
+          ),
+        ),
+        h(
+          'button.btn.btn-primary.mt-3',
+          {
+            attrs: this.savingSettings ? { type: 'button', disabled: 'disabled' } : { type: 'button' },
+            on: { click: this.saveSettings },
+          },
+          this.savingSettings ? 'Saving…' : 'Save configuration',
+        ),
+      ]),
+    );
 
   renderStatus = (plan: DailyPlan) => {
     if (!plan.randomError) return undefined;
@@ -177,75 +247,4 @@ export class DailyPlanPage {
         : undefined,
     ]);
   };
-
-  renderSection = (title: string, items: DailyPlanItem[], emptyText: string) =>
-    h('div.mb-4', [
-      h('h2.h5', title),
-      items.length ? this.renderItems(items) : h('p.text-body-secondary', emptyText),
-    ]);
-
-  renderItems = (items: DailyPlanItem[]) =>
-    h('table.table.table-sm.table-striped.align-middle', [
-      h(
-        'thead',
-        h(
-          'tr',
-          ['#', 'Puzzle', 'Rating', 'Themes', 'Status'].map(label => h('th', label)),
-        ),
-      ),
-      h(
-        'tbody',
-        items.map(item =>
-          h('tr', [
-            h('td', String(item.position + 1)),
-            h(
-              'td',
-              item.kind === 'hanging'
-                ? item.hangingType
-                  ? HANG_EXERCISE_LABELS[item.hangingType]
-                  : 'Hanging-piece exercise'
-                : h(
-                    'a',
-                    {
-                      attrs: {
-                        href: `https://lichess.org/training/${item.puzzleId}`,
-                        target: '_blank',
-                        rel: 'noopener noreferrer',
-                      },
-                    },
-                    item.puzzleId,
-                  ),
-            ),
-            h('td', item.kind === 'hanging' ? '—' : String(item.rating)),
-            h(
-              'td',
-              item.themes.length
-                ? item.themes.map(theme => h('span.badge.text-bg-secondary.me-1', themeLabel(theme)))
-                : '-',
-            ),
-            h('td', this.renderItemStatus(item)),
-          ]),
-        ),
-      ),
-    ]);
-
-  renderItemStatus = (item: DailyPlanItem) => {
-    if (!item.completed) return h('span.badge.text-bg-secondary', 'Pending');
-    if (item.result === 'solved') return h('span.badge.text-bg-success', 'Solved');
-    if (item.result === 'failed') return h('span.badge.text-bg-danger', 'Failed');
-    return h('span.badge.text-bg-success', 'Done');
-  };
 }
-
-const sectionCard = (title: string, value: string, description: string) =>
-  h(
-    'div.col-md-3.mb-2',
-    h(
-      'div.card.h-100.text-center',
-      h('div.card-body', [
-        h('div.display-6', value),
-        h('div.fw-semibold', title),
-        h('div.text-body-secondary.small.mt-1', description),
-      ]),
-    ),
-  );

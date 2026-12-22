@@ -72,6 +72,13 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
 
   // Daily-plan reads may lazily generate several chess exercises for a date.
   app.use('/api/daily-plan/*', rateLimit({ windowMs: 60_000, max: 60 }));
+  app.use(
+    '/api/daily-plan/*',
+    bodyLimit({
+      maxSize: 16 * 1024,
+      onError: c => c.json({ error: 'Request body too large' }, 413),
+    }),
+  );
   // Blind puzzle runs fetch the matching full Lichess game on demand.
   app.use('/api/solve/*', rateLimit({ windowMs: 60_000, max: 120 }));
 
