@@ -79,7 +79,7 @@ const ensureHangingExercises = async (
   userId: string,
   planDate: string,
   count: number,
-  themes: string[],
+  themes: () => Promise<string[]>,
 ): Promise<EnsureOutcome> => {
   const claimed = await db.execute({
     sql: `UPDATE daily_plans SET hanging_ready = -1
@@ -89,7 +89,10 @@ const ensureHangingExercises = async (
   if (!claimed.rowsAffected) return { changed: false };
 
   try {
-    if (count > 0 && !themes.length) {
+    // Ranking is expensive, so it only runs after the claim proves this
+    // section actually needs generating.
+    const themeList = count > 0 ? await themes() : [];
+    if (count > 0 && !themeList.length) {
       await db.execute({
         sql: `UPDATE daily_plans SET hanging_ready = 0 WHERE user_id = ? AND plan_date = ? AND hanging_ready = -1`,
         args: [userId, planDate],
@@ -111,7 +114,7 @@ const ensureHangingExercises = async (
     for (const type of typeOrder) {
       let exercise: (typeof generated)[number]['exercise'] | undefined;
       for (let attempt = 0; attempt < 3; attempt++) {
-        const candidate = await generateExercise(db, type, undefined, themes);
+        const candidate = await generateExercise(db, type, undefined, themeList);
         if (!candidate) break;
         if (!usedFens.has(candidate.fen)) {
           exercise = candidate;
@@ -208,7 +211,7 @@ const ensureBlindPuzzles = async (
   db: Db,
   userId: string,
   planDate: string,
-  themes: string[],
+  themes: () => Promise<string[]>,
 ): Promise<EnsureOutcome> => {
   const plan = await getPlan(db, userId, planDate);
   if (!plan) return { changed: false };
@@ -235,7 +238,10 @@ const ensureBlindPuzzles = async (
     });
     const excludeIds = existing.rows.map(row => String(row.puzzle_id));
     const center = Math.min(MAX_RATING, Math.max(0, Number(plan.puzzle_rating)));
-    if (!themes.length) {
+    // Ranking is expensive, so it only runs after the claim proves this
+    // section actually needs generating.
+    const themeList = await themes();
+    if (!themeList.length) {
       await db.execute({
         sql: `UPDATE daily_plans SET blind_ready = 0 WHERE user_id = ? AND plan_date = ? AND blind_ready = -1`,
         args: [userId, planDate],
@@ -245,7 +251,7 @@ const ensureBlindPuzzles = async (
         changed: false,
       };
     }
-    const picked = await pickBand(db, userId, center, settings.blind, themes, {
+    const picked = await pickBand(db, userId, center, settings.blind, themeList, {
       excludeIds,
       requireGameUrl: true,
     });
@@ -307,10 +313,18 @@ export const ensurePlan = async (
   const result = await (async (): Promise<PlanError> => {
     const now = Date.now();
     const settings = await getSettings(db, userId);
-    const themes =
-      settings.rating + settings.calculation + settings.blind + settings.hanging > 0
-        ? await weakThemesFor(db, userId)
-        : [];
+    // Memoized lazily: most requests find the plan already generated, so the
+    // expensive weakness ranking only runs when a section actually needs it.
+    let cachedThemes: string[] | undefined;
+    const themes = async (): Promise<string[]> => {
+      if (cachedThemes === undefined) {
+        cachedThemes =
+          settings.rating + settings.calculation + settings.blind + settings.hanging > 0
+            ? await weakThemesFor(db, userId)
+            : [];
+      }
+      return cachedThemes;
+    };
     const existing = await getPlan(db, userId, planDate);
     if (!existing) {
       const due = await db.execute({
@@ -357,7 +371,7 @@ export const ensurePlan = async (
       return { needsReconnect: false, ...(hanging.error ? { randomError: hanging.error } : {}) };
     }
 
-    if (!themes.length) {
+    if (!(await themes()).length) {
       const hanging = await ensureHangingExercises(db, userId, planDate, settings.hanging, themes);
       changed = hanging.changed || changed;
       return {
@@ -403,7 +417,7 @@ export const ensurePlan = async (
       ratingMax: Math.min(MAX_RATING, rating + DAILY_PLAN_BAND),
     };
     if (regularTotal) {
-      picked = await pickBand(db, userId, rating, regularTotal, themes);
+      picked = await pickBand(db, userId, rating, regularTotal, await themes());
       if (picked.ids.length < regularTotal) {
         const hanging = await ensureHangingExercises(db, userId, planDate, settings.hanging, themes);
         changed = hanging.changed || changed;

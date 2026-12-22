@@ -6,6 +6,7 @@ import { createDb, migrate } from '../db.ts';
 import { createSession } from '../sessions.ts';
 import type { DailyPlan, DailyPlanNext, DailyPlanSummary } from '../../shared/dailyPlan.ts';
 import type { HangAnswer, HangExerciseType } from '../../shared/hanging.ts';
+import { rankUserWeaknesses } from '../weaknesses.ts';
 
 vi.mock('../hangingExercises.ts', () => {
   let generated = 0;
@@ -29,6 +30,11 @@ vi.mock('../hangingExercises.ts', () => {
       puzzleDeviation: 0,
     })),
   };
+});
+
+vi.mock('../weaknesses.ts', async importOriginal => {
+  const actual = await importOriginal<typeof import('../weaknesses.ts')>();
+  return { ...actual, rankUserWeaknesses: vi.fn(actual.rankUserWeaknesses) };
 });
 
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
@@ -323,6 +329,16 @@ describe('daily plan api', () => {
       authed(cookie),
     );
     expect(unrelated.status).toBe(404);
+  });
+
+  it('skips weakness ranking when the plan is already complete', async () => {
+    const { app, cookie } = await setup();
+    await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    const ranked = vi.mocked(rankUserWeaknesses);
+    ranked.mockClear();
+
+    await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    expect(ranked).not.toHaveBeenCalled();
   });
 
   it('widens the rating band stepwise until all random sections have enough puzzles', async () => {
