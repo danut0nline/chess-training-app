@@ -434,11 +434,20 @@ describe('daily plan api', () => {
       moves: USER_MOVES,
     });
 
+    // /next has to apply the same review sync even though it only builds the summary.
+    const next = await getJson<DailyPlanNext>(app, cookie, `/api/daily-plan/next?date=${DATE}`);
+    expect(['rating', 'calculation', 'blind', 'hanging']).toContain(next.puzzle?.kind);
+    expect(next.plan.counts.review.completed).toBe(1);
+
     const refreshed = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
     expect(refreshed.counts.review.completed).toBe(1);
     expect(refreshed.items[0]).toMatchObject({ puzzleId: 'p1', completed: true, result: 'solved' });
-    const next = await getJson<DailyPlanNext>(app, cookie, `/api/daily-plan/next?date=${DATE}`);
-    expect(['rating', 'calculation', 'blind', 'hanging']).toContain(next.puzzle?.kind);
+    expect(next.plan).toMatchObject({
+      date: refreshed.date,
+      createdAt: refreshed.createdAt,
+      needsReconnect: refreshed.needsReconnect,
+      counts: refreshed.counts,
+    });
   });
 
   it('validates daily hanging answers, records completion once, and keeps answers server-side', async () => {

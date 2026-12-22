@@ -10,6 +10,7 @@ import type {
   DailyPlanItem,
   DailyPlanKind,
   DailyPlanResult,
+  DailyPlanSectionCount,
   DailyPlanSummary,
 } from '../../shared/dailyPlan.ts';
 import type { HangExerciseType } from '../../shared/hanging.ts';
@@ -55,6 +56,104 @@ const countItems = (items: DailyPlanItem[]): DailyPlanCounts => ({
   hanging: sectionCount(items, 'hanging'),
 });
 
+const emptySection = (): DailyPlanSectionCount => ({ total: 0, completed: 0, solved: 0, failed: 0 });
+
+// Same shape as countItems, but aggregates in SQL so /next never has to
+// materialize every item (or join their themes) just to report counts.
+const countPlanItems = async (db: Db, userId: string, planDate: string): Promise<DailyPlanCounts> => {
+  const res = await db.execute({
+    sql: `SELECT kind,
+                 COUNT(*) AS total,
+                 SUM(completed_at IS NOT NULL) AS completed,
+                 SUM(result = 'solved') AS solved,
+                 SUM(result = 'failed') AS failed
+          FROM daily_plan_items
+          WHERE user_id = ? AND plan_date = ?
+          GROUP BY kind`,
+    args: [userId, planDate],
+  });
+  const counts: DailyPlanCounts = {
+    total: 0,
+    completed: 0,
+    solved: 0,
+    failed: 0,
+    review: emptySection(),
+    rating: emptySection(),
+    calculation: emptySection(),
+    blind: emptySection(),
+    hanging: emptySection(),
+  };
+  for (const row of res.rows) {
+    const kind = parseKind(row.kind);
+    const section: DailyPlanSectionCount = {
+      total: Number(row.total),
+      completed: Number(row.completed),
+      solved: Number(row.solved),
+      failed: Number(row.failed),
+    };
+    counts.total += section.total;
+    counts.completed += section.completed;
+    counts.solved += section.solved;
+    counts.failed += section.failed;
+    const existing = counts[kind];
+    counts[kind] = {
+      total: existing.total + section.total,
+      completed: existing.completed + section.completed,
+      solved: existing.solved + section.solved,
+      failed: existing.failed + section.failed,
+    };
+  }
+  return counts;
+};
+
+// Reflect review answers made on the regular review page after the plan
+// snapshot was taken. The probe means the write only happens when a review
+// card actually changed state since the plan was created.
+const syncReviewCompletions = async (
+  db: Db,
+  userId: string,
+  planDate: string,
+  createdAt: number,
+): Promise<void> => {
+  const changed = await db.execute({
+    sql: `SELECT 1 FROM daily_plan_items i
+          JOIN review_cards rc ON rc.user_id = i.user_id AND rc.puzzle_id = i.puzzle_id
+          WHERE i.user_id = ? AND i.plan_date = ? AND i.kind = 'review' AND i.completed_at IS NULL
+            AND rc.last_reviewed_at IS NOT NULL AND rc.last_reviewed_at >= ?
+          LIMIT 1`,
+    args: [userId, planDate, createdAt],
+  });
+  if (!changed.rows[0]) return;
+  await db.execute({
+    sql: `UPDATE daily_plan_items
+          SET completed_at = rc.last_reviewed_at,
+              result = rc.last_result
+          FROM review_cards rc
+          WHERE daily_plan_items.user_id = ? AND daily_plan_items.plan_date = ?
+            AND daily_plan_items.kind = 'review' AND daily_plan_items.completed_at IS NULL
+            AND rc.user_id = daily_plan_items.user_id
+            AND rc.puzzle_id = daily_plan_items.puzzle_id
+            AND rc.last_reviewed_at IS NOT NULL AND rc.last_reviewed_at >= ?`,
+    args: [userId, planDate, createdAt],
+  });
+};
+
+const summaryFromRow = (
+  plan: Record<string, unknown>,
+  planDate: string,
+  counts: DailyPlanCounts,
+  error: PlanError,
+): DailyPlanSummary => ({
+  date: planDate,
+  createdAt: Number(plan.created_at),
+  ...(plan.puzzle_rating == null ? {} : { puzzleRating: Number(plan.puzzle_rating) }),
+  ...(plan.rating_min == null ? {} : { ratingMin: Number(plan.rating_min) }),
+  ...(plan.rating_max == null ? {} : { ratingMax: Number(plan.rating_max) }),
+  ...(error.randomError === undefined ? {} : { randomError: error.randomError }),
+  needsReconnect: error.needsReconnect,
+  counts,
+});
+
 export const summaryOf = (plan: DailyPlan): DailyPlanSummary => ({
   date: plan.date,
   createdAt: plan.createdAt,
@@ -79,24 +178,7 @@ export const loadPlan = async (
   // If a review card was answered on the regular review page after the plan
   // snapshot was taken, reflect that completion here instead of asking for a
   // second review the same day.
-  await db.execute({
-    sql: `UPDATE daily_plan_items
-          SET completed_at = (
-                SELECT rc.last_reviewed_at FROM review_cards rc
-                WHERE rc.user_id = daily_plan_items.user_id AND rc.puzzle_id = daily_plan_items.puzzle_id
-              ),
-              result = (
-                SELECT rc.last_result FROM review_cards rc
-                WHERE rc.user_id = daily_plan_items.user_id AND rc.puzzle_id = daily_plan_items.puzzle_id
-              )
-          WHERE user_id = ? AND plan_date = ? AND kind = 'review' AND completed_at IS NULL
-            AND EXISTS (
-              SELECT 1 FROM review_cards rc
-              WHERE rc.user_id = daily_plan_items.user_id AND rc.puzzle_id = daily_plan_items.puzzle_id
-                AND rc.last_reviewed_at IS NOT NULL AND rc.last_reviewed_at >= ?
-            )`,
-    args: [userId, planDate, createdAt],
-  });
+  await syncReviewCompletions(db, userId, planDate, createdAt);
 
   const res = await db.execute({
     sql: `SELECT i.position, i.kind, i.puzzle_id, i.completed_at, i.result,
@@ -124,18 +206,10 @@ export const loadPlan = async (
       ...(row.completed_at == null ? {} : { completedAt: Number(row.completed_at) }),
     };
   });
-  const counts = countItems(items);
   return {
-    date: planDate,
-    createdAt,
+    ...summaryFromRow(plan, planDate, countItems(items), error),
     settings: await getSettings(db, userId),
     settingsAppliedToCurrentPlan: Number(plan.settings_applied ?? 1) !== 0,
-    ...(plan.puzzle_rating == null ? {} : { puzzleRating: Number(plan.puzzle_rating) }),
-    ...(plan.rating_min == null ? {} : { ratingMin: Number(plan.rating_min) }),
-    ...(plan.rating_max == null ? {} : { ratingMax: Number(plan.rating_max) }),
-    ...(error.randomError === undefined ? {} : { randomError: error.randomError }),
-    needsReconnect: error.needsReconnect,
-    counts,
     items,
   };
 };
@@ -149,4 +223,20 @@ export const loadFor = async (
 ): Promise<DailyPlan> => {
   const error = await ensurePlan(db, config, fetchImpl, userId, planDate);
   return loadPlan(db, userId, planDate, error);
+};
+
+// Summary-only counterpart to loadFor, for /next which only needs the counts
+// and metadata rather than every item and its themes.
+export const loadSummaryFor = async (
+  db: Db,
+  config: Config,
+  fetchImpl: typeof fetch,
+  userId: string,
+  planDate: string,
+): Promise<DailyPlanSummary> => {
+  const error = await ensurePlan(db, config, fetchImpl, userId, planDate);
+  const plan = await getPlan(db, userId, planDate);
+  if (!plan) throw new Error('Daily plan missing');
+  await syncReviewCompletions(db, userId, planDate, Number(plan.created_at));
+  return summaryFromRow(plan, planDate, await countPlanItems(db, userId, planDate), error);
 };
