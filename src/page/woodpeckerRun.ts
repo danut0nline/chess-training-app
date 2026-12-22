@@ -33,6 +33,7 @@ import type { LichessSubmissionSummary } from '../../shared/lichess';
 import { COMPLETE_CALCULATION_MOVE_MS } from '../../shared/woodpecker';
 import type { NextPuzzle, Report, Run, WoodpeckerSet } from '../../shared/woodpecker';
 import { RUN_TIMER_COUNTDOWN_MS, RUN_TIMER_TICK_MS, RunTimer, setTimerText } from './runTimer';
+import { syncAttemptExtras } from './attemptSync';
 
 type Phase = 'playing' | 'choice' | 'practice' | 'solution';
 
@@ -188,13 +189,13 @@ export class WoodpeckerRunPage {
     this.redraw();
   };
 
-  loadSubmissions = async () => {
+  loadSubmissions = async (redraw = true) => {
     try {
       const summary = await apiGet<LichessSubmissionSummary>(`/runs/${this.runId}/submissions`);
       if (!this.isActive) return;
       if (summary) {
         this.submissions = summary;
-        this.redraw();
+        if (redraw) this.redraw();
       }
     } catch {
       // Submission status is supplementary; never break the trainer over it.
@@ -342,8 +343,9 @@ export class WoodpeckerRunPage {
   };
 
   load = async () => {
+    const showLoading = !this.loading;
     this.loading = true;
-    this.redraw();
+    if (showLoading) this.redraw();
     try {
       const next = await apiGet<NextPuzzle>(`/runs/${this.runId}/next`);
       if (!this.isActive) return;
@@ -520,7 +522,7 @@ export class WoodpeckerRunPage {
     playBoardSound('success');
     this.stopTimer();
     this.updateTimerText();
-    const pending = this.postAttempt('solved');
+    const pending = this.postAttempt('solved', false);
     this.pendingAttempt = pending;
     const recorded = await pending;
     if (!this.isActive) return;
@@ -528,7 +530,7 @@ export class WoodpeckerRunPage {
     if (recorded) await this.nextPuzzle();
   };
 
-  postAttempt = async (result: 'solved' | 'failed'): Promise<boolean> => {
+  postAttempt = async (result: 'solved' | 'failed', redraw = true): Promise<boolean> => {
     const puzzle = this.next?.puzzle;
     if (this.attemptSent || !puzzle || !this.session) return false;
     this.attemptSent = true;
@@ -553,9 +555,8 @@ export class WoodpeckerRunPage {
       if (!this.isActive) return false;
       this.feedback = { kind: 'danger', text: errorMessage(err) };
     }
-    if (recorded) void this.loadSubmissions();
-    if (recorded) void this.app.auth.refreshPuzzleRating().then(this.redraw);
-    this.redraw();
+    if (recorded) await syncAttemptExtras(this.app.auth, this.loadSubmissions);
+    if (redraw || !recorded) this.redraw();
     return recorded;
   };
 

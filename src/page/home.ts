@@ -11,6 +11,7 @@ import { formatPercent, themeLabel } from '../woodpecker/util';
 import { fetchStatsDashboard } from '../stats/api';
 import type { StatsDashboard } from '../../shared/lichess';
 import { renderThemeRadar } from '../view/themeRadar';
+import { coalesceRedraw } from '../util';
 
 export class Home {
   readonly app: App;
@@ -61,6 +62,9 @@ export class Home {
   };
 
   redraw = () => this.app.redraw(this.render());
+  redrawSoon = coalesceRedraw(() => {
+    if (this.isActive) this.redraw();
+  });
 
   loadReviewOverview = async () => {
     try {
@@ -68,7 +72,7 @@ export class Home {
     } catch {
       this.reviewUnavailable = true;
     }
-    if (this.isActive) this.redraw();
+    this.redrawSoon();
   };
 
   loadWoodpeckerSets = async () => {
@@ -77,7 +81,7 @@ export class Home {
     } catch {
       this.woodpeckerSetsUnavailable = true;
     }
-    if (this.isActive) this.redraw();
+    this.redrawSoon();
   };
 
   loadStats = async () => {
@@ -86,7 +90,7 @@ export class Home {
     } catch {
       // The progress graph is optional on the home page.
     }
-    if (this.isActive) this.redraw();
+    this.redrawSoon();
   };
 
   renderDashboard = (me: Me) =>

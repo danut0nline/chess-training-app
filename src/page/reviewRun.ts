@@ -31,6 +31,7 @@ import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
 import type { LichessSubmissionSummary } from '../../shared/lichess';
 import type { ReviewAttemptResult, ReviewNext } from '../../shared/review';
 import { RUN_TIMER_TICK_MS, RunTimer, setTimerText } from './runTimer';
+import { syncAttemptExtras } from './attemptSync';
 
 type Phase = 'playing' | 'choice' | 'practice' | 'solution';
 
@@ -184,13 +185,13 @@ export class ReviewRunPage {
     this.redraw();
   };
 
-  loadSubmissions = async () => {
+  loadSubmissions = async (redraw = true) => {
     try {
       const summary = await apiGet<LichessSubmissionSummary>('/submissions');
       if (!this.isActive) return;
       if (summary) {
         this.submissions = summary;
-        this.redraw();
+        if (redraw) this.redraw();
       }
     } catch {
       // Submission status is supplementary; never break the trainer over it.
@@ -262,8 +263,9 @@ export class ReviewRunPage {
   };
 
   load = async () => {
+    const showLoading = !this.loading;
     this.loading = true;
-    this.redraw();
+    if (showLoading) this.redraw();
     try {
       const next = await apiGet<ReviewNext>('/next');
       if (!this.isActive) return;
@@ -422,7 +424,7 @@ export class ReviewRunPage {
     playBoardSound('success');
     this.stopTimer();
     this.updateTimerText();
-    const pending = this.postAttempt('solved');
+    const pending = this.postAttempt('solved', false);
     this.pendingAttempt = pending;
     const recorded = await pending;
     if (!this.isActive) return;
@@ -430,7 +432,7 @@ export class ReviewRunPage {
     if (recorded) await this.nextPuzzle();
   };
 
-  postAttempt = async (result: 'solved' | 'failed'): Promise<boolean> => {
+  postAttempt = async (result: 'solved' | 'failed', redraw = true): Promise<boolean> => {
     const puzzle = this.next?.puzzle;
     if (this.attemptSent || !puzzle || !this.session) return false;
     this.attemptSent = true;
@@ -460,9 +462,8 @@ export class ReviewRunPage {
       if (!this.isActive) return false;
       this.feedback = { kind: 'danger', text: errorMessage(err) };
     }
-    if (recorded) void this.loadSubmissions();
-    if (recorded) void this.app.auth.refreshPuzzleRating().then(this.redraw);
-    this.redraw();
+    if (recorded) await syncAttemptExtras(this.app.auth, this.loadSubmissions);
+    if (redraw || !recorded) this.redraw();
     return recorded;
   };
 

@@ -89,6 +89,22 @@ describe('layout navigation', () => {
     ]);
   });
 
+  it('keeps the chrome while patching only the page content', () => {
+    const application = app();
+    redraw(layout(application, h('div#content', 'one')));
+    const header = document.querySelector('header.navbar');
+    const footer = document.querySelector('footer');
+    expect(header).toBeTruthy();
+    expect(footer).toBeTruthy();
+    expect(document.querySelector('body body')).toBeNull();
+
+    redraw(layout(application, h('div#content', 'two')));
+
+    expect(document.querySelector('header.navbar')).toBe(header);
+    expect(document.querySelector('footer')).toBe(footer);
+    expect(document.querySelector('#content')?.textContent).toBe('two');
+  });
+
   it('keeps the navbar menu compact on small screens', () => {
     redraw(layout(app(), h('div#content', 'content')));
 

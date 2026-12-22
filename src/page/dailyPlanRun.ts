@@ -50,6 +50,7 @@ import {
   type DailyPlanSummary,
 } from '../../shared/dailyPlan';
 import { RUN_TIMER_COUNTDOWN_MS, RUN_TIMER_TICK_MS, RunTimer, setTimerText } from './runTimer';
+import { syncAttemptExtras } from './attemptSync';
 
 type Phase = 'playing' | 'choice' | 'practice' | 'solution';
 
@@ -233,13 +234,13 @@ export class DailyPlanRunPage {
     this.redraw();
   };
 
-  loadSubmissions = async () => {
+  loadSubmissions = async (redraw = true) => {
     try {
       const summary = await apiGet<LichessSubmissionSummary>('/submissions');
       if (!this.isActive) return;
       if (summary) {
         this.submissions = summary;
-        this.redraw();
+        if (redraw) this.redraw();
       }
     } catch {
       // Submission status is supplementary; never break the trainer over it.
@@ -399,8 +400,9 @@ export class DailyPlanRunPage {
   };
 
   load = async () => {
+    const showLoading = !this.loading;
     this.loading = true;
-    this.redraw();
+    if (showLoading) this.redraw();
     try {
       const next = await apiGet<DailyPlanNext>(`/next?date=${encodeURIComponent(this.planDate)}`);
       if (!this.isActive) return;
@@ -921,7 +923,7 @@ export class DailyPlanRunPage {
     playBoardSound('success');
     this.stopTimer();
     this.updateTimerText();
-    const pending = this.postAttempt('solved');
+    const pending = this.postAttempt('solved', false);
     this.pendingAttempt = pending;
     const recorded = await pending;
     if (!this.isActive) return;
@@ -929,7 +931,7 @@ export class DailyPlanRunPage {
     if (recorded) await this.nextPuzzle();
   };
 
-  postAttempt = async (result: 'solved' | 'failed'): Promise<boolean> => {
+  postAttempt = async (result: 'solved' | 'failed', redraw = true): Promise<boolean> => {
     const puzzle = this.next?.puzzle;
     if (this.attemptSent || !puzzle || !this.session) return false;
     this.attemptSent = true;
@@ -954,9 +956,8 @@ export class DailyPlanRunPage {
       if (!this.isActive) return false;
       this.feedback = { kind: 'danger', text: errorMessage(err) };
     }
-    if (recorded) void this.loadSubmissions();
-    if (recorded) void this.app.auth.refreshPuzzleRating().then(this.redraw);
-    this.redraw();
+    if (recorded) await syncAttemptExtras(this.app.auth, this.loadSubmissions);
+    if (redraw || !recorded) this.redraw();
     return recorded;
   };
 

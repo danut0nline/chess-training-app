@@ -16,6 +16,7 @@ import type { WoodpeckerSet } from '../../shared/woodpecker';
 import { fetchAppRatingOverview } from '../rating/api';
 import type { AppRatingOverview, RatingModule } from '../../shared/rating';
 import { renderThemeRadar } from '../view/themeRadar';
+import { coalesceRedraw } from '../util';
 
 interface ThemeRow {
   key: string;
@@ -56,6 +57,9 @@ export class StatsPage {
   }
 
   redraw = () => this.app.redraw(this.render());
+  redrawSoon = coalesceRedraw(() => {
+    if (this.isActive) this.redraw();
+  });
 
   createImprovementSets = async (improvement: ThemeRow[]) => {
     if (this.creatingSet || !improvement.length) return;
@@ -102,7 +106,7 @@ export class StatsPage {
       }
     }
     this.busy = false;
-    if (this.isActive) this.redraw();
+    this.redrawSoon();
   };
 
   loadAppRating = async () => {
@@ -111,7 +115,7 @@ export class StatsPage {
     } catch (err) {
       this.appRatingError = errorMessage(err);
     }
-    if (this.isActive) this.redraw();
+    this.redrawSoon();
   };
 
   changeDays = (days: number) => {
