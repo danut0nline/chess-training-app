@@ -22,13 +22,7 @@ import {
   savePieceSet,
 } from '../board/themes';
 import { BOARD_SIZE_STEP, clampBoardSize, loadBoardSize, saveBoardSize } from '../board/size';
-import {
-  loadSoundEnabled,
-  playBoardSound,
-  preloadBoardSounds,
-  saveSoundEnabled,
-  setSoundEnabled,
-} from '../board/sounds';
+import { loadSoundEnabled, playBoardSound, saveSoundEnabled, setSoundEnabled } from '../board/sounds';
 import { PuzzleSession } from '../puzzle/session';
 import { apiGet, apiPost } from '../woodpecker/api';
 import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
@@ -91,7 +85,6 @@ export class WoodpeckerRunPage {
     this.me = me;
     this.runId = runId;
     setSoundEnabled(this.soundOn);
-    preloadBoardSounds();
     this.load();
     this.loadSubmissions();
   }
