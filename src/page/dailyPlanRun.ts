@@ -1,5 +1,5 @@
 import { h } from 'snabbdom';
-import { Chess, type Square } from 'chess.js';
+import { Chess } from 'chess.js';
 import { Chessground } from '@lichess-org/chessground';
 import type { Api } from '@lichess-org/chessground/api';
 import type { Config } from '@lichess-org/chessground/config';
@@ -12,6 +12,7 @@ import { turnIndicator } from '../view/turnIndicator';
 import { href } from '../view/util';
 import { statCard } from '../view/components';
 import { errorMessage } from '../util';
+import { BlindSquareControls } from '../view/blindSquareControls';
 import {
   BOARD_THEMES,
   PIECE_SETS,
@@ -81,6 +82,7 @@ export class DailyPlanRunPage {
   blindInitialMoves: string[] = [];
   blindSelectedFrom?: string;
   blindLegalDests: string[] = [];
+  blindSquareControls = new BlindSquareControls();
   blindRevealed = false;
   blindHiddenPlies = loadBlindHiddenPlies();
   blindActiveHiddenPlies = this.blindHiddenPlies;
@@ -628,8 +630,8 @@ export class DailyPlanRunPage {
       this.redraw();
       return;
     }
-    const destinations = session.game
-      .moves({ verbose: true })
+    const destinations = session
+      .legalMoves()
       .filter(move => move.from === square)
       .map(move => move.to);
     if (destinations.length) {
@@ -1323,46 +1325,17 @@ export class DailyPlanRunPage {
   renderBlindSquareControls = () => {
     if (!this.isBlind() || this.blindRevealed || this.paused || this.loading || this.blindGameLoading)
       return undefined;
-    const orientation = this.boardOrientation ?? 'white';
-    const files = 'abcdefgh';
     const canMove =
       (this.phase === 'playing' && !this.attemptSent) || (this.phase === 'practice' && !this.practiceSolved);
-    const possibleFrom = new Set(
-      canMove ? (this.session?.game.moves({ verbose: true }) ?? []).map(move => move.from) : [],
-    );
-    return h(
-      'div.blind-square-controls',
-      { attrs: { role: 'group', 'aria-label': 'Blind puzzle board move controls' } },
-      Array.from({ length: 64 }, (_, index) => {
-        const row = Math.floor(index / 8);
-        const col = index % 8;
-        const file = orientation === 'white' ? col : 7 - col;
-        const rank = orientation === 'white' ? 7 - row : row;
-        const square = `${files[file]}${rank + 1}`;
-        const isSelected = square === this.blindSelectedFrom;
-        const isDestination = this.blindLegalDests.includes(square);
-        return h(
-          'button.blind-square-control',
-          {
-            class: {
-              'blind-square-selected': isSelected,
-              'blind-square-destination': isDestination,
-            },
-            attrs: {
-              type: 'button',
-              'aria-label': isDestination
-                ? `Move to ${square}`
-                : possibleFrom.has(square as Square)
-                  ? `Select piece on ${square}`
-                  : `Square ${square}`,
-              ...(canMove ? {} : { disabled: 'disabled' }),
-            },
-            on: { click: () => this.clickBlindSquare(square) },
-          },
-          isDestination ? h('span.blind-square-dot', { attrs: { 'aria-hidden': 'true' } }) : undefined,
-        );
-      }),
-    );
+    const possibleFrom = new Set(canMove ? (this.session?.legalMoves() ?? []).map(move => move.from) : []);
+    return this.blindSquareControls.render({
+      orientation: this.boardOrientation ?? 'white',
+      canMove,
+      possibleFrom,
+      selected: this.blindSelectedFrom,
+      destinations: this.blindLegalDests,
+      onClick: this.clickBlindSquare,
+    });
   };
 
   renderBoardSettingsButton = () =>

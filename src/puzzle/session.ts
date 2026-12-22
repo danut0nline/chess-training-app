@@ -28,6 +28,8 @@ export class PuzzleSession {
   private readonly moves: string[];
   private readonly initialFen: string;
   private next = 0;
+  private legalMovesCache?: { moveIndex: number; moves: Move[] };
+  private solutionCache?: { fens: string[]; sanByIndex: (string | undefined)[] };
   userMovesPlayed = 0;
   lastMove?: { orig: string; dest: string; capture: boolean };
   lastUserMove?: { orig: string; dest: string; capture: boolean };
@@ -62,12 +64,25 @@ export class PuzzleSession {
 
   dests = (): Map<string, string[]> => {
     const map = new Map<string, string[]>();
-    for (const move of this.game.moves({ verbose: true }) as Move[]) {
+    for (const move of this.legalMoves()) {
       const dests = map.get(move.from) ?? [];
       if (!dests.includes(move.to)) dests.push(move.to);
       map.set(move.from, dests);
     }
     return map;
+  };
+
+  // The legal moves only change when a move is applied (or undone), which
+  // always leaves the session at a different move index, so the index is a
+  // safe cache key. Recomputing the verbose list on every render is costly.
+  legalMoves = (): Move[] => {
+    if (this.legalMovesCache?.moveIndex !== this.next) {
+      this.legalMovesCache = {
+        moveIndex: this.next,
+        moves: this.game.moves({ verbose: true }) as Move[],
+      };
+    }
+    return this.legalMovesCache.moves;
   };
 
   play = (from: string, to: string, promotion?: string): MoveResult => {
@@ -107,30 +122,33 @@ export class PuzzleSession {
     return played;
   };
 
-  // SAN of the user's moves in the solution, for the "show solution" option.
-  solutionSan = (): string[] => {
+  // Replays the solution once per session (the move list never changes) and
+  // records the FEN after every ply plus the SAN of the user's moves.
+  private replaySolution = (): { fens: string[]; sanByIndex: (string | undefined)[] } => {
+    if (this.solutionCache) return this.solutionCache;
     const game = new Chess(this.initialFen);
-    const out: string[] = [];
+    const fens = [game.fen()];
+    const sanByIndex: (string | undefined)[] = [];
     this.moves.forEach((uci, i) => {
       try {
         const move = game.move(parseUci(uci));
-        if (i % 2 === 1) out.push(move.san);
+        if (i % 2 === 1) sanByIndex[i] = move.san;
       } catch {
-        // stop at the first move that does not replay
+        // Keep replaying from the last valid position.
       }
+      fens.push(game.fen());
     });
-    return out;
+    this.solutionCache = { fens, sanByIndex };
+    return this.solutionCache;
   };
 
-  solutionFen = (): string => {
-    const game = new Chess(this.initialFen);
-    this.moves.forEach(uci => {
-      try {
-        game.move(parseUci(uci));
-      } catch {
-        // Stop at the first move that does not replay.
-      }
-    });
-    return game.fen();
+  // SAN of the user's moves in the solution, for the "show solution" option.
+  solutionSan = (): string[] =>
+    this.replaySolution().sanByIndex.filter((san): san is string => san !== undefined);
+
+  // FEN of the solution, optionally at a given move index (0 is the start).
+  solutionFen = (moveIndex = this.moves.length): string => {
+    const { fens } = this.replaySolution();
+    return fens[Math.max(0, Math.min(moveIndex, fens.length - 1))];
   };
 }
