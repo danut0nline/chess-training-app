@@ -38,6 +38,21 @@ export async function getLichessToken(db: Db, config: Config, userId: string): P
   }
 }
 
+const fetchWithToken = async (
+  config: Config,
+  token: string,
+  fetchImpl: FetchLike,
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> => {
+  const headers = new Headers(init.headers);
+  headers.set('Authorization', `Bearer ${token}`);
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json');
+  const res = await fetchImpl(`${config.lichessHost}${path}`, { ...init, headers });
+  if (res.status === 401 || res.status === 403) throw new ReconnectError();
+  return res;
+};
+
 export async function lichessApiFetch(
   db: Db,
   config: Config,
@@ -47,12 +62,7 @@ export async function lichessApiFetch(
   init: RequestInit = {},
 ): Promise<Response> {
   const token = await getLichessToken(db, config, userId);
-  const headers = new Headers(init.headers);
-  headers.set('Authorization', `Bearer ${token}`);
-  if (!headers.has('Accept')) headers.set('Accept', 'application/json');
-  const res = await fetchImpl(`${config.lichessHost}${path}`, { ...init, headers });
-  if (res.status === 401 || res.status === 403) throw new ReconnectError();
-  return res;
+  return fetchWithToken(config, token, fetchImpl, path, init);
 }
 
 export async function fetchPuzzleDashboard(
@@ -119,13 +129,28 @@ export const parsePuzzleActivity = (text: string): LichessPuzzleActivity[] => {
   return out;
 };
 
+// The puzzle rating moves slowly and the navbar asks for it on every page
+// load, so a successful read is cached per user for a short time. The token is
+// still validated first, so reconnect errors surface exactly as before, and
+// failures are never cached. A submitted result invalidates the entry.
+const PUZZLE_RATING_TTL_MS = 5 * 60 * 1000;
+
 export async function fetchPuzzleRating(
   db: Db,
   config: Config,
   userId: string,
   fetchImpl: FetchLike,
 ): Promise<number | undefined> {
-  const res = await lichessApiFetch(db, config, userId, fetchImpl, '/api/account');
+  const token = await getLichessToken(db, config, userId);
+  const cached = await db.execute({
+    sql: 'SELECT rating, fetched_at FROM lichess_puzzle_rating WHERE user_id = ?',
+    args: [userId],
+  });
+  const cachedRow = cached.rows[0];
+  if (cachedRow && Date.now() - Number(cachedRow.fetched_at) < PUZZLE_RATING_TTL_MS)
+    return Number(cachedRow.rating);
+
+  const res = await fetchWithToken(config, token, fetchImpl, '/api/account');
   if (!res.ok) throw new Error(`Lichess account request failed (${res.status})`);
   let raw: unknown;
   try {
@@ -137,7 +162,26 @@ export async function fetchPuzzleRating(
   const perfs = asRecord(body?.perfs);
   const puzzle = asRecord(perfs?.puzzle);
   const rating = asFiniteNumber(puzzle?.rating);
-  return rating !== undefined && rating > 0 ? Math.round(rating) : undefined;
+  const value = rating !== undefined && rating > 0 ? Math.round(rating) : undefined;
+  // An account without a puzzle rating is not cached: the rating can appear at
+  // any time and callers rely on seeing it as soon as it exists.
+  if (value !== undefined) {
+    await db.execute({
+      sql: `INSERT INTO lichess_puzzle_rating (user_id, rating, fetched_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+              rating = excluded.rating,
+              fetched_at = excluded.fetched_at`,
+      args: [userId, value, Date.now()],
+    });
+  }
+  return value;
+}
+
+// Drops the cached puzzle rating so the next read goes to Lichess. Called after
+// a result is accepted, keeping the rating shown after a puzzle fresh.
+export async function invalidatePuzzleRating(db: Db, userId: string): Promise<void> {
+  await db.execute({ sql: 'DELETE FROM lichess_puzzle_rating WHERE user_id = ?', args: [userId] });
 }
 
 export interface LichessSolution {

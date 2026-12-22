@@ -444,6 +444,9 @@ describe('woodpecker', () => {
     expect(data.ratingMax).toBe(1650);
 
     // Without a Lichess puzzle rating the list still loads and the band is omitted.
+    // Drop the cached rating first so this simulates an expired cache entry and
+    // the next request asks Lichess again.
+    await db.execute('DELETE FROM lichess_puzzle_rating');
     fetchMock.mockResolvedValueOnce(Response.json({ id: 'alice', username: 'Alice' }));
     const noRating = await jsonOf<WeaknessList>(
       await app.request('http://localhost/api/woodpecker/weaknesses', authed(cookie)),

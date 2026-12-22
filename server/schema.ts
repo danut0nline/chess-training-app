@@ -108,6 +108,11 @@ export const SCHEMA: string[] = [
     fetched_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, days)
   )`,
+  `CREATE TABLE IF NOT EXISTS lichess_puzzle_rating (
+    user_id TEXT PRIMARY KEY,
+    rating INTEGER NOT NULL,
+    fetched_at INTEGER NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS review_cards (
     user_id TEXT NOT NULL,
     puzzle_id TEXT NOT NULL,
