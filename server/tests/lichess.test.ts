@@ -60,8 +60,11 @@ const setup = async () => {
     dashboardStatus: 200,
     batchUnauthorizedOnce: false,
     rejectPuzzleIds: new Set<string>(),
+    accountRating: undefined as number | undefined,
+    accountStatus: 200,
     batchCalls: [] as Call[],
     dashboardCalls: [] as Call[],
+    accountCalls: [] as Call[],
     tokenCalls: [] as Call[],
   };
 
@@ -91,7 +94,16 @@ const setup = async () => {
         expires_in: 3600,
       });
     }
-    if (url.endsWith('/api/account')) return Response.json({ id: 'alice', username: 'Alice' });
+    if (url.endsWith('/api/account')) {
+      state.accountCalls.push(record(url, init));
+      if (state.accountStatus >= 400)
+        return Response.json({ error: 'account failed' }, { status: state.accountStatus });
+      return Response.json({
+        id: 'alice',
+        username: 'Alice',
+        ...(state.accountRating === undefined ? {} : { perfs: { puzzle: { rating: state.accountRating } } }),
+      });
+    }
     if (url.includes('/api/puzzle/batch/')) {
       const call = record(url, init);
       state.batchCalls.push(call);
@@ -448,6 +460,45 @@ describe('Lichess result sync', () => {
     expect(body.code).toBe('reconnect');
     expect(body.error).toContain('Reconnect Lichess');
     expect(state.dashboardCalls).toHaveLength(0);
+  });
+});
+
+describe('Lichess puzzle rating cache', () => {
+  it('serves the cached rating until a submission invalidates it', async () => {
+    const { app, state } = await setup();
+    const cookie = await login(app);
+    state.accountRating = 1512;
+    const baseline = state.accountCalls.length; // the OAuth login lookup
+
+    const first = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
+    expect(await jsonOf<{ rating?: number }>(first)).toEqual({ rating: 1512 });
+    expect(state.accountCalls).toHaveLength(baseline + 1);
+
+    const second = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
+    expect(await jsonOf<{ rating?: number }>(second)).toEqual({ rating: 1512 });
+    expect(state.accountCalls).toHaveLength(baseline + 1); // cache hit, no second fetch
+
+    const { run } = await createRun(app, cookie, 1, 1);
+    const next = await nextPuzzle(app, cookie, run.id);
+    const attempt = await postAttempt(app, cookie, run.id, next.puzzle!, 'solved');
+    expect(attempt.status).toBe(200);
+
+    const third = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
+    expect(await jsonOf<{ rating?: number }>(third)).toEqual({ rating: 1512 });
+    expect(state.accountCalls).toHaveLength(baseline + 2); // invalidated by the submission
+  });
+
+  it('does not cache reconnect failures', async () => {
+    const { app, state } = await setup();
+    const cookie = await login(app);
+    state.accountStatus = 401;
+    const baseline = state.accountCalls.length;
+
+    for (let i = 0; i < 2; i++) {
+      const res = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
+      expect(await jsonOf<{ rating?: number }>(res)).toEqual({});
+    }
+    expect(state.accountCalls).toHaveLength(baseline + 2);
   });
 });
 
