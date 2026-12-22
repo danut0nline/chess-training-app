@@ -7,6 +7,7 @@ import {
   type DailyPlanSettings,
 } from '../../shared/dailyPlan.ts';
 import type { HangingAnswer } from '../../shared/hanging.ts';
+import { toInt } from '../internal.ts';
 import { parsePlayedMoves } from '../puzzleValidation.ts';
 
 const MAX_ATTEMPT_MS = 60 * 60 * 1000;
@@ -22,12 +23,6 @@ export interface DailyHangingAttemptInput {
   exerciseId: string;
   answer: HangingAnswer;
 }
-
-const toInt = (value: unknown, min: number): number | undefined => {
-  const n =
-    typeof value === 'number' ? Math.floor(value) : typeof value === 'string' ? parseInt(value, 10) : NaN;
-  return Number.isFinite(n) && n >= min ? n : undefined;
-};
 
 export const validateSettingsUpdate = (body: unknown): DailyPlanSettingsUpdate | { error: string } => {
   if (typeof body !== 'object' || body === null) return { error: 'Expected an object' };
@@ -115,19 +110,4 @@ export const validateHangingAttempt = (body: unknown): DailyHangingAttemptInput 
     };
   }
   return { error: 'answer must be moves or squares' };
-};
-
-export const hangAnswersMatch = (expected: HangingAnswer, actual: HangingAnswer): boolean => {
-  if (expected.kind !== actual.kind) return false;
-  if (expected.kind === 'moves' && actual.kind === 'moves')
-    return (
-      expected.moves.length === actual.moves.length &&
-      expected.moves.every((move, i) => move === actual.moves[i])
-    );
-  if (expected.kind === 'squares' && actual.kind === 'squares') {
-    const left = [...expected.squares].sort();
-    const right = [...actual.squares].sort();
-    return left.length === right.length && left.every((square, i) => square === right[i]);
-  }
-  return false;
 };

@@ -4,10 +4,10 @@ import type { Row } from '@libsql/client';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { requireUser, requireFetchHeader, type Env } from './middleware.ts';
+import { readJsonBody, toInt, topWeakThemes } from './internal.ts';
 import { fetchPuzzleActivity, fetchPuzzleRating, ReconnectError } from './lichess.ts';
 import { pickPuzzlesExcludingReviewCards, puzzlesByIds, themesForPuzzles } from './puzzles.ts';
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
-import { rankUserWeaknesses } from './weaknesses.ts';
 import { queueFailedPuzzleStatement, type SqlStatement } from './review.ts';
 import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
 import { ratingEventStatement } from './rating.ts';
@@ -33,8 +33,6 @@ import {
 
 const MAX_ATTEMPT_MS = 60 * 60 * 1000;
 const MAX_RATING = 4000;
-// How many of the weakest themes a weakness-training session targets.
-const WEAKNESS_THEME_LIMIT = 5;
 
 interface PickedBand {
   ids: string[];
@@ -93,9 +91,6 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
       if (ids.length >= count || (ratingMin === 0 && ratingMax === MAX_RATING)) return picked;
     }
   };
-
-  const weakThemes = async (userId: string): Promise<string[]> =>
-    (await rankUserWeaknesses(db, userId)).slice(0, WEAKNESS_THEME_LIMIT).map(weakness => weakness.theme);
 
   const sessionItems = async (sessionId: string): Promise<SolveItem[]> => {
     const res = await db.execute({
@@ -182,13 +177,9 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
   });
 
   app.post('/sessions', async c => {
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: 'Invalid JSON body' }, 400);
-    }
-    const parsed = validateCreate(body);
+    const json = await readJsonBody(c);
+    if ('response' in json) return json.response;
+    const parsed = validateCreate(json.body);
     if ('error' in parsed) return c.json({ error: parsed.error }, 422);
 
     const userId = c.get('user').id;
@@ -209,7 +200,7 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
         409,
       );
 
-    const focusThemes = parsed.selection === 'weakness' ? await weakThemes(userId) : [];
+    const focusThemes = parsed.selection === 'weakness' ? await topWeakThemes(db, userId) : [];
     const ratingMin = Math.max(0, rating - SOLVE_BAND);
     const ratingMax = Math.min(MAX_RATING, rating + SOLVE_BAND);
 
@@ -364,13 +355,9 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     const row = await getSessionRow(c.get('user').id, c.req.param('id'));
     if (!row) return c.json({ error: 'Not found' }, 404);
 
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: 'Invalid JSON body' }, 400);
-    }
-    const parsed = validateAttempt(body);
+    const json = await readJsonBody(c);
+    if ('response' in json) return json.response;
+    const parsed = validateAttempt(json.body);
     if ('error' in parsed) return c.json({ error: parsed.error }, 422);
 
     const userId = c.get('user').id;
@@ -557,10 +544,4 @@ const validateAttempt = (body: unknown): SolveAttemptInput | { error: string } =
     ...(failedAtMove === undefined ? {} : { failedAtMove }),
     moves,
   };
-};
-
-const toInt = (value: unknown, min: number): number | undefined => {
-  const n =
-    typeof value === 'number' ? Math.floor(value) : typeof value === 'string' ? parseInt(value, 10) : NaN;
-  return Number.isFinite(n) && n >= min ? n : undefined;
 };

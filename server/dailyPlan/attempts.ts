@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { Config } from '../config.ts';
 import type { Db } from '../db.ts';
 import type { Env } from '../middleware.ts';
+import { answersMatch, readJsonBody } from '../internal.ts';
 import { puzzlesByIds } from '../puzzles.ts';
 import { validatePlayedMoves } from '../puzzleValidation.ts';
 import { prepareReviewAttempt, queueFailedPuzzleStatement, type SqlStatement } from '../review.ts';
@@ -14,7 +15,7 @@ import { ratingEventStatement } from '../rating.ts';
 import type { DailyPlan } from '../../shared/dailyPlan.ts';
 import type { HangingAnswer } from '../../shared/hanging.ts';
 import { parseKind, summaryOf } from './serving.ts';
-import { hangAnswersMatch, validateAttempt, validateHangingAttempt } from './validation.ts';
+import { validateAttempt, validateHangingAttempt } from './validation.ts';
 import type { PlanError } from './types.ts';
 
 export interface AttemptDeps {
@@ -27,13 +28,9 @@ export interface AttemptDeps {
 
 export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Promise<Response> => {
   const { db, config, fetch: fetchImpl, ensurePlan, loadPlan } = deps;
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return c.json({ error: 'Invalid JSON body' }, 400);
-  }
-  const parsed = validateAttempt(body);
+  const json = await readJsonBody(c);
+  if ('response' in json) return json.response;
+  const parsed = validateAttempt(json.body);
   if ('error' in parsed) return c.json({ error: parsed.error }, 422);
 
   const userId = c.get('user').id;
@@ -157,13 +154,9 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
 
 export const handleHangingAttempt = async (c: Context<Env>, deps: AttemptDeps): Promise<Response> => {
   const { db, loadPlan } = deps;
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return c.json({ error: 'Invalid JSON body' }, 400);
-  }
-  const parsed = validateHangingAttempt(body);
+  const json = await readJsonBody(c);
+  if ('response' in json) return json.response;
+  const parsed = validateHangingAttempt(json.body);
   if ('error' in parsed) return c.json({ error: parsed.error }, 422);
   const userId = c.get('user').id;
   const itemRes = await db.execute({
@@ -182,7 +175,7 @@ export const handleHangingAttempt = async (c: Context<Env>, deps: AttemptDeps): 
   const exercise = exerciseRes.rows[0];
   if (!exercise) return c.json({ error: 'Daily hanging exercise not found' }, 404);
   const expected = JSON.parse(String(exercise.answer)) as HangingAnswer;
-  if (!hangAnswersMatch(expected, parsed.answer)) return c.json({ correct: false });
+  if (!answersMatch(expected, parsed.answer)) return c.json({ correct: false });
 
   const now = Date.now();
   const updated = await db.batch(

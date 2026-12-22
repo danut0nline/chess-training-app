@@ -4,6 +4,7 @@
 import { Chess, type Move, type PieceSymbol, type Square } from 'chess.js';
 import type { HangingAnswer, HangingColor, HangingExerciseType, HangingPrompt } from '../shared/hanging.ts';
 import type { Db } from './db.ts';
+import { shuffle } from './internal.ts';
 import { pickPuzzles, puzzlesByIds } from './puzzles.ts';
 
 export interface GeneratedExercise {
@@ -36,15 +37,6 @@ const parseUci = (uci: string): { from: Square; to: Square; promotion?: string }
     to: match[2] as Square,
     ...(match[3] ? { promotion: match[3] } : {}),
   };
-};
-
-const shuffle = <T>(items: T[]): T[] => {
-  const out = items.slice();
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
 };
 
 /**

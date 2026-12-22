@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { Row } from '@libsql/client';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
+import { answersMatch, parseHangType, readJsonBody } from './internal.ts';
 import { generateExercise } from './hangingExercises.ts';
 import { ratingEventStatement } from './rating.ts';
 import { HANG_PATTERN, HANG_POINTS, HANG_TIME_LIMIT_MS } from '../shared/hanging.ts';
@@ -30,15 +31,12 @@ type ParsedAnswer = { kind: 'moves'; moves: string[] } | { kind: 'squares'; squa
 const parseMode = (value: unknown): HangingMode | undefined =>
   value === 'timed' || value === 'untimed' ? value : undefined;
 
-const parseExerciseType = (value: unknown): HangingExerciseType =>
-  value === 'variationBlunder' || value === 'loosePieces' ? value : 'oneMoveBlunder';
-
 const turnColor = (fen: string): 'white' | 'black' => (fen.split(' ')[1] === 'b' ? 'black' : 'white');
 
 const exerciseDto = (row: Row): HangingExercise => ({
   id: String(row.id),
   position: Number(row.position),
-  type: parseExerciseType(row.type),
+  type: parseHangType(row.type),
   fen: String(row.fen),
   orientation: turnColor(String(row.fen)),
   prompt: JSON.parse(String(row.payload)) as HangingPrompt,
@@ -70,20 +68,6 @@ const parseAnswer = (value: unknown): ParsedAnswer | { error: string } => {
     return { kind: 'squares', squares: squares as string[] };
   }
   return { error: 'answer must be moves or squares' };
-};
-
-const answersMatch = (stored: HangingAnswer, submitted: ParsedAnswer): boolean => {
-  if (stored.kind === 'moves' && submitted.kind === 'moves')
-    return (
-      stored.moves.length === submitted.moves.length &&
-      stored.moves.every((move, index) => move === submitted.moves[index])
-    );
-  if (stored.kind === 'squares' && submitted.kind === 'squares') {
-    const expected = [...stored.squares].sort();
-    const actual = [...submitted.squares].sort();
-    return expected.length === actual.length && expected.every((square, index) => square === actual[index]);
-  }
-  return false;
 };
 
 export function hangingRoutes(deps: { db: Db }): Hono<Env> {
@@ -216,14 +200,12 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
   };
 
   app.post('/runs', async c => {
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: 'Invalid JSON body' }, 400);
-    }
+    const json = await readJsonBody(c);
+    if ('response' in json) return json.response;
     const mode = parseMode(
-      typeof body === 'object' && body !== null ? (body as Record<string, unknown>).mode : undefined,
+      typeof json.body === 'object' && json.body !== null
+        ? (json.body as Record<string, unknown>).mode
+        : undefined,
     );
     if (!mode) return c.json({ error: "mode must be 'timed' or 'untimed'" }, 422);
 
@@ -294,12 +276,9 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     const runRow = await autoFinish(userId, found);
     if (String(runRow.status) !== 'active') return c.json({ error: 'Run is finished' }, 409);
 
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: 'Invalid JSON body' }, 400);
-    }
+    const json = await readJsonBody(c);
+    if ('response' in json) return json.response;
+    const body = json.body;
     if (typeof body !== 'object' || body === null) return c.json({ error: 'Expected an object' }, 422);
     const input = body as Record<string, unknown>;
     const exerciseId = typeof input.exerciseId === 'string' ? input.exerciseId : '';
@@ -343,7 +322,7 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
       });
     }
 
-    const type = parseExerciseType(exercise.type);
+    const type = parseHangType(exercise.type);
     // Mark the exercise solved first and score only when that update won the
     // race. A concurrent duplicate submission updates 0 rows, so one exercise
     // can never add points twice.
