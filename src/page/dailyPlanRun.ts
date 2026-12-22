@@ -1274,7 +1274,7 @@ export class DailyPlanRunPage {
     const initialPly = startTurn === 'w' ? 0 : 1;
     return h('div.card.mb-3', [
       h('div.card-body', [
-        h('h3.h6.card-title', 'In this position the following moves were played'),
+        h('h3.h5.card-title', 'In this position the following moves were played'),
         moves.length
           ? h(
               'div.d-flex.flex-wrap.gap-2',
@@ -1287,7 +1287,7 @@ export class DailyPlanRunPage {
                     : index === 0 && startTurn === 'b'
                       ? `${moveNumber}... `
                       : '';
-                return h('span.badge.text-bg-secondary', `${prefix}${san}`);
+                return h('span.badge.text-bg-secondary.fs-5', `${prefix}${san}`);
               }),
             )
           : h('p.text-body-secondary.mb-0', 'No moves have been played since the board froze.'),
