@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Chess } from 'chess.js';
 import { PuzzleSession, parseUci } from '../session';
 
 describe('parseUci', () => {
@@ -11,6 +12,8 @@ describe('parseUci', () => {
 describe('PuzzleSession', () => {
   // Black to move: opponent plays Kh8, then the user mates with Re8#.
   const mateIn1 = () => new PuzzleSession('6k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1', 'g8h8 e1e8');
+
+  afterEach(() => vi.restoreAllMocks());
 
   it('applies the opponent setup move and flips orientation to the user', () => {
     const session = mateIn1();
@@ -75,5 +78,30 @@ describe('PuzzleSession', () => {
     expect(session.lastMove).toEqual({ orig: 'd4', dest: 'd1', capture: true });
     expect(session.play('e1', 'd1')).toBe('solved');
     expect(session.lastUserMove).toEqual({ orig: 'e1', dest: 'd1', capture: true });
+  });
+
+  it('memoizes the legal move list until the position changes', () => {
+    const session = mateIn1();
+    const moves = vi.spyOn(session.game, 'moves');
+
+    const first = session.legalMoves();
+    expect(session.legalMoves()).toBe(first);
+    expect(moves).toHaveBeenCalledTimes(1);
+
+    expect(session.play('e1', 'e8')).toBe('solved');
+    session.legalMoves();
+    expect(moves).toHaveBeenCalledTimes(2);
+  });
+
+  it('replays the solution once and returns the FEN at a given move index', () => {
+    const session = mateIn1();
+    const moves = vi.spyOn(Chess.prototype, 'move');
+
+    expect(session.solutionFen(0)).toContain('4R1K1');
+    expect(session.solutionSan()).toEqual(['Re8#']);
+    expect(session.solutionFen(1)).not.toBe(session.solutionFen(0));
+    expect(session.solutionFen()).toContain('4R2k');
+    // Two plies: the replay is cached across all four calls above.
+    expect(moves).toHaveBeenCalledTimes(2);
   });
 });
