@@ -45,6 +45,45 @@ const woodpeckerSets = [
       performance: 0.75,
       cyclesCompleted: 1,
       totalCycles: 4,
+      lastPlayedAt: 3000,
+    },
+  },
+  {
+    id: 'set-2',
+    name: 'Recently played',
+    themes: [],
+    ratingMin: 1000,
+    ratingMax: 2000,
+    puzzleCount: 10,
+    repetitions: 2,
+    mode: 'normal',
+    createdAt: 2,
+    progress: {
+      puzzlesCompleted: 5,
+      totalPuzzles: 20,
+      performance: 0.8,
+      cyclesCompleted: 0,
+      totalCycles: 2,
+      lastPlayedAt: 5000,
+    },
+  },
+  {
+    id: 'set-3',
+    name: 'Older activity',
+    themes: [],
+    ratingMin: 1000,
+    ratingMax: 2000,
+    puzzleCount: 10,
+    repetitions: 2,
+    mode: 'normal',
+    createdAt: 3,
+    progress: {
+      puzzlesCompleted: 4,
+      totalPuzzles: 20,
+      performance: 0.5,
+      cyclesCompleted: 0,
+      totalCycles: 2,
+      lastPlayedAt: 1000,
     },
   },
 ];
@@ -117,11 +156,15 @@ describe('Home dashboard', () => {
     expect(document.querySelector<HTMLAnchorElement>('.home-primary-action')?.getAttribute('href')).toBe(
       '/endpoint/daily-plan',
     );
-    expect(document.querySelector<HTMLAnchorElement>('.home-set-link')?.getAttribute('href')).toBe(
+    const setLinks = [...document.querySelectorAll<HTMLAnchorElement>('.home-set-link')];
+    expect(setLinks).toHaveLength(2);
+    expect(setLinks.map(link => link.getAttribute('href'))).toEqual([
+      '/endpoint/woodpecker/sets/set-2',
       '/endpoint/woodpecker/sets/set-1',
-    );
+    ]);
     expect(document.body.textContent).toContain('Forks and pins');
     expect(document.body.textContent).toContain('Fork, Pin');
+    expect(document.body.textContent).not.toContain('Older activity');
     expect(document.body.textContent).toContain('Puzzles completed: 12 / 80');
     expect(document.body.textContent).toContain('Performance: 75%');
     expect(document.body.textContent).toContain('Cycles completed: 1 / 4');

@@ -41,6 +41,7 @@ export interface WoodpeckerSetProgress {
   performance?: number;
   cyclesCompleted: number;
   totalCycles: number;
+  lastPlayedAt?: number;
 }
 
 export interface WoodpeckerSetListItem extends WoodpeckerSet {

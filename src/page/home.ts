@@ -193,8 +193,14 @@ export class Home {
       ]),
     ]);
 
-  renderWoodpeckerSets = () =>
-    h('section.home-panel.home-woodpecker-panel', [
+  renderWoodpeckerSets = () => {
+    const sets = [...(this.woodpeckerSets ?? [])]
+      .sort(
+        (a, b) =>
+          (b.progress.lastPlayedAt ?? 0) - (a.progress.lastPlayedAt ?? 0) || b.createdAt - a.createdAt,
+      )
+      .slice(0, 2);
+    return h('section.home-panel.home-woodpecker-panel', [
       h('div.home-section-heading', [
         h('div', [h('div.home-panel-kicker', 'WOODPECKER TRAINING'), h('h2', 'Your training sets')]),
         h('a.home-text-link', { attrs: href('/endpoint/woodpecker') }, 'Manage sets →'),
@@ -206,7 +212,7 @@ export class Home {
         : this.woodpeckerSets.length
           ? h(
               'div.home-set-list',
-              this.woodpeckerSets.map(set =>
+              sets.map(set =>
                 h('a.home-set-link', { attrs: href(`/endpoint/woodpecker/sets/${set.id}`) }, [
                   h('span.home-set-copy', [
                     h('strong', set.name),
@@ -245,6 +251,7 @@ export class Home {
               '.',
             ]),
     ]);
+  };
 
   renderMiniRadar = () => {
     if (!this.stats) return undefined;

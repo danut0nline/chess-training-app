@@ -201,6 +201,10 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     });
     const progressRes = await db.execute({
       sql: `SELECT latest.set_id, sets.puzzle_count, sets.repetitions, attempts.round,
+              (SELECT MAX(history_attempt.started_at)
+               FROM runs AS history
+               JOIN attempts AS history_attempt ON history_attempt.run_id = history.id
+               WHERE history.set_id = latest.set_id AND history.user_id = latest.user_id) AS last_played_at,
               COUNT(attempts.puzzle_id) AS puzzles_completed,
               SUM(CASE WHEN attempts.result = 'solved' THEN 1 ELSE 0 END) AS solved
             FROM runs AS latest
@@ -223,6 +227,7 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
         cyclesCompleted: number;
         totalPuzzles: number;
         totalCycles: number;
+        lastPlayedAt?: number;
       }
     >();
     for (const row of progressRes.rows) {
@@ -233,6 +238,7 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
         cyclesCompleted: 0,
         totalPuzzles: Number(row.puzzle_count) * Number(row.repetitions),
         totalCycles: Number(row.repetitions),
+        ...(row.last_played_at === null ? {} : { lastPlayedAt: Number(row.last_played_at) }),
       };
       const completed = Number(row.puzzles_completed);
       entry.puzzlesCompleted += completed;

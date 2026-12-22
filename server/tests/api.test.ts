@@ -263,13 +263,14 @@ describe('woodpecker', () => {
     const sets = await jsonOf<WoodpeckerSetListItem[]>(
       await app.request('http://localhost/api/woodpecker/sets', authed(cookie)),
     );
-    expect(sets[0].progress).toEqual({
+    expect(sets[0].progress).toMatchObject({
       puzzlesCompleted: 6,
       totalPuzzles: 6,
       performance: 0.5,
       cyclesCompleted: 2,
       totalCycles: 2,
     });
+    expect(sets[0].progress.lastPlayedAt).toBeTypeOf('number');
   });
 
   it('only shows the current user data', async () => {
