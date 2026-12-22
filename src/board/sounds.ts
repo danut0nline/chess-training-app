@@ -26,21 +26,6 @@ export const loadSoundEnabled = (): boolean => {
   return true;
 };
 
-export const saveSoundEnabled = (value: boolean): void => {
-  enabled = value;
-  try {
-    localStorage.setItem(SOUND_STORAGE_KEY, String(value));
-  } catch {
-    // Ignore storage errors; the choice still applies for this page.
-  }
-};
-
-export const setSoundEnabled = (value: boolean): void => {
-  enabled = value;
-};
-
-export const soundEnabled = (): boolean => enabled;
-
 const player = (name: BoardSound): HTMLAudioElement | undefined => {
   if (typeof Audio === 'undefined') return undefined;
   let audio = players.get(name);
@@ -53,9 +38,40 @@ const player = (name: BoardSound): HTMLAudioElement | undefined => {
 };
 
 // Preload so the first move does not lag behind the piece animation.
-export const preloadBoardSounds = (): void => {
+const preloadPlayers = (): void => {
   for (const name of Object.keys(SOUND_FILES) as BoardSound[]) player(name);
 };
+
+const releasePlayers = (): void => {
+  for (const audio of players.values()) {
+    try {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    } catch {
+      // Audio is best-effort.
+    }
+  }
+  players.clear();
+};
+
+export const setSoundEnabled = (value: boolean): void => {
+  enabled = value;
+  // Only hold audio elements (and their network preloads) while sound is on.
+  if (value) preloadPlayers();
+  else releasePlayers();
+};
+
+export const saveSoundEnabled = (value: boolean): void => {
+  setSoundEnabled(value);
+  try {
+    localStorage.setItem(SOUND_STORAGE_KEY, String(value));
+  } catch {
+    // Ignore storage errors; the choice still applies for this page.
+  }
+};
+
+export const soundEnabled = (): boolean => enabled;
 
 export const playBoardSound = (name: BoardSound): void => {
   if (!enabled) return;

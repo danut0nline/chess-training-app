@@ -23,13 +23,7 @@ import {
   savePieceSet,
 } from '../board/themes';
 import { BOARD_SIZE_STEP, clampBoardSize, loadBoardSize, saveBoardSize } from '../board/size';
-import {
-  loadSoundEnabled,
-  playBoardSound,
-  preloadBoardSounds,
-  saveSoundEnabled,
-  setSoundEnabled,
-} from '../board/sounds';
+import { loadSoundEnabled, playBoardSound, saveSoundEnabled, setSoundEnabled } from '../board/sounds';
 import { apiGet, apiPost } from '../hanging/api';
 import { HANG_EXERCISE_LABELS, HANG_TIME_LIMIT_MS } from '../../shared/hanging';
 import type {
@@ -101,7 +95,6 @@ export class HangingRunPage {
     this.me = me;
     this.runId = runId;
     setSoundEnabled(this.soundOn);
-    preloadBoardSounds();
     this.keyHandler = (event: KeyboardEvent) => this.onKeyDown(event);
     document.addEventListener('keydown', this.keyHandler);
     void this.load();
