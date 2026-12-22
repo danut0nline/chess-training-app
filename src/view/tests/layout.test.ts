@@ -67,6 +67,14 @@ describe('layout navigation', () => {
       ),
     ).toBe(false);
     expect([...document.querySelectorAll('footer a')].some(a => a.textContent === 'Help')).toBe(true);
+    expect(
+      [...document.querySelectorAll('footer a')].some(
+        a => a.textContent === 'lichess.org' && a.getAttribute('href') === 'https://lichess.org',
+      ),
+    ).toBe(true);
+    expect(document.querySelector('footer')?.textContent).not.toContain('Configuration');
+    expect(document.querySelector('footer ul')?.classList.contains('d-flex')).toBe(true);
+    expect(document.querySelector('footer ul')?.classList.contains('flex-wrap')).toBe(true);
     expect(endpoints.some(endpoint => endpoint.path === '/endpoint/help')).toBe(true);
     expect(
       homeEndpoints.some(endpoint => ['/endpoint/rating', '/endpoint/stats'].includes(endpoint.path)),

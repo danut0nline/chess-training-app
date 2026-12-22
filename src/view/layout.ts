@@ -6,7 +6,7 @@ import { endpoints } from '../endpoints';
 import { href } from './util';
 
 export default function (app: App, body: MaybeVNodes, footer?: MaybeVNodes): VNode {
-  return h('body', [renderNavBar(app), h('div.container', body), renderFooter(app, footer)]);
+  return h('body', [renderNavBar(app), h('div.container', body), renderFooter(footer)]);
 }
 
 const renderNavBar = (app: App) =>
@@ -143,25 +143,24 @@ const anonNav = () =>
     ),
   );
 
-const renderFooter = (app: App, extra?: MaybeVNodes) =>
+const renderFooter = (extra?: MaybeVNodes) =>
   h(
     'footer.bd-footer.py-4.py-md-5.mt-5.bg-body-tertiary',
     h('div.container.py-4.py-md-5.px-4.px-md-3.text-body-secondary', [
       h('div.row', [
         h('div.col.mb-3', [
           h('h5', 'Links'),
-          h('ul.list-unstyled', [
+          h('ul.list-unstyled.d-flex.flex-wrap.gap-3', [
             linkLi('https://lichess.org/api', 'Lichess API documentation'),
             linkLi('https://database.lichess.org', 'Lichess database'),
             linkLi('https://github.com/lichess-org/api-ui', 'Lichess provided sample source code'),
             linkLi('https://github.com/danut0nline/lichess-api-ui', 'Source code of this website'),
-            linkLi('https://lichess.org', 'The best chess server'),
+            linkLi('https://lichess.org', 'lichess.org'),
             h('li.mb-2', h('a', { attrs: href('/endpoint/help') }, 'Help')),
           ]),
         ]),
-        h('div.col.mb-3', [h('h5', 'Configuration'), h('code', JSON.stringify(app.config, null, 2))]),
       ]),
       extra ? h('div.mt-3', extra) : undefined,
     ]),
   );
-const linkLi = (href: string, text: string) => h('li.mb-2', h('a', { attrs: { href } }, text));
+const linkLi = (href: string, text: string) => h('li', h('a', { attrs: { href } }, text));
