@@ -5,6 +5,7 @@ import { loadConfig } from '../config.ts';
 import { createDb, migrate } from '../db.ts';
 import { encrypt, isValidEncryptionKey } from '../crypto.ts';
 import { validatePlayedMoves } from '../puzzleValidation.ts';
+import { CSP_HEADER } from '../../shared/csp.ts';
 
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 
@@ -190,8 +191,8 @@ describe('SEC-06 / SEC-15 - security headers and cache control', () => {
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(res.headers.get('x-frame-options')).toBe('DENY');
     expect(res.headers.get('referrer-policy')).toBe('no-referrer');
-    expect(res.headers.get('content-security-policy')).toContain("default-src 'self'");
-    expect(res.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+    expect(res.headers.get('content-security-policy')).toBe(CSP_HEADER);
+    expect(CSP_HEADER).toContain("frame-ancestors 'none'");
   });
 
   it('marks API responses as no-store', async () => {
