@@ -378,7 +378,40 @@ describe('hanging api', { timeout: 30_000 }, () => {
     expect(answer.status).toBe(409);
   });
 
-  it('does not expose another user run', async () => {
+  it('does not create an exercise on GET when none is pending', async () => {
+    const { app, db, cookie } = await setup([{ fen: T1_FEN, moves: '' }]);
+    const start = await jsonOf<HangingStartResult>(
+      await postJson(app, cookie, '/api/hanging/runs', { mode: 'untimed' }),
+    );
+    await db.execute({ sql: 'DELETE FROM hanging_exercises WHERE run_id = ?', args: [start.run.id] });
+
+    const state = await getJson<HangingRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
+    expect(state.run.id).toBe(start.run.id);
+    expect(state.exercise).toBeUndefined();
+    const count = await db.execute({
+      sql: 'SELECT COUNT(*) AS n FROM hanging_exercises WHERE run_id = ?',
+      args: [start.run.id],
+    });
+    expect(Number(count.rows[0]?.n ?? 0)).toBe(0);
+  });
+
+  it('re-serves the pending exercise on repeated GETs without inserting more', async () => {
+    const { app, db, cookie } = await setup([{ fen: T1_FEN, moves: '' }]);
+    const start = await jsonOf<HangingStartResult>(
+      await postJson(app, cookie, '/api/hanging/runs', { mode: 'untimed' }),
+    );
+    const first = await getJson<HangingRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
+    const second = await getJson<HangingRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
+    expect(first.exercise?.id).toBe(start.exercise.id);
+    expect(second.exercise?.id).toBe(start.exercise.id);
+    const count = await db.execute({
+      sql: 'SELECT COUNT(*) AS n FROM hanging_exercises WHERE run_id = ?',
+      args: [start.run.id],
+    });
+    expect(Number(count.rows[0]?.n ?? 0)).toBe(1);
+  });
+
+  it('does not expose or modify another user run', async () => {
     const { app, db, cookie } = await setup([{ fen: T1_FEN, moves: '' }]);
     const start = await jsonOf<HangingStartResult>(
       await postJson(app, cookie, '/api/hanging/runs', { mode: 'untimed' }),
@@ -396,6 +429,18 @@ describe('hanging api', { timeout: 30_000 }, () => {
       answer: { kind: 'moves', moves: ['a1a2', 'a1a2'] },
     });
     expect(answered.status).toBe(404);
+    const finished = await postJson(app, bobCookie, `/api/hanging/runs/${start.run.id}/finish`, {});
+    expect(finished.status).toBe(404);
+
+    const owned = await db.execute({
+      sql: 'SELECT COUNT(*) AS n FROM hanging_exercises WHERE run_id = ?',
+      args: [start.run.id],
+    });
+    expect(Number(owned.rows[0]?.n ?? 0)).toBe(1);
+    const aliceRun = await getJson<HangingRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
+    expect(aliceRun.run.status).toBe('active');
+    expect(aliceRun.exercise?.id).toBe(start.exercise.id);
+
     const unknown = await app.request('http://localhost/api/hanging/runs/nope', authed(cookie));
     expect(unknown.status).toBe(404);
   });
