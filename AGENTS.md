@@ -52,5 +52,5 @@ Focused test runs (always run from the repository root):
   - OAuth PKCE runs **server-side**; tokens are AES-GCM encrypted in the `users` table (`TOKEN_ENCRYPTION_KEY`) and never sent to the browser. The browser gets an HttpOnly session cookie (`liu_session`).
   - Mutating API requests must carry `X-Requested-With: fetch` (CSRF guard). `apiFetch` in `src/auth.ts` sets it.
   - Every user-owned query must be scoped by the session user id; never trust a client-supplied user id.
-- **CSP `connect-src` (`index.html`)**: `index.html` enforces a `<meta http-equiv="Content-Security-Policy" content="connect-src ...">` policy. Any new fetch origin must be added there or browser requests will fail.
+- **Content-Security-Policy (`shared/csp.ts`)**: the policy is defined once in `shared/csp.ts` (`CSP_HEADER` for HTTP headers, `CSP_META` for the `index.html` meta tag, which cannot express `frame-ancestors`). `server/app.ts` imports it, and `server/tests/csp.test.ts` fails if the copies in `index.html` or `vercel.json` drift. Any new fetch origin must be added there or browser requests will fail.
 - **Puzzle import (`scripts/import-puzzles.ts`, `server/puzzleImport.ts`)**: the official dump starts with a zstd skippable frame that Node's decompressor ignores, hence `server/zstd.ts`.

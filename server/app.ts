@@ -12,21 +12,13 @@ import { woodpeckerRoutes } from './woodpecker.ts';
 import { reviewRoutes } from './review.ts';
 import { hangingRoutes } from './hanging.ts';
 import { ratingRoutes } from './rating.ts';
+import { CSP_HEADER } from '../shared/csp.ts';
 
 export interface AppDeps {
   db: Db;
   config: Config;
   fetch?: typeof fetch;
 }
-
-// SEC-05: a real Content Security Policy. `'unsafe-inline'` for styles is
-// required because Snabbdom renders inline `style` attributes. `frame-ancestors`
-// can only be expressed as an HTTP header, never via a meta tag.
-const CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-  "img-src 'self' data: https://lichess1.org; media-src https://lichess1.org; " +
-  "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; " +
-  "frame-ancestors 'none'";
 
 export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> {
   const fetch = fetchImpl ?? globalThis.fetch;
@@ -35,7 +27,8 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
   // SEC-05/SEC-06/SEC-15: security response headers on every response.
   app.use('*', async (c, next) => {
     await next();
-    c.header('Content-Security-Policy', CSP);
+    // SEC-05: the policy lives in `shared/csp.ts` so every delivery path agrees.
+    c.header('Content-Security-Policy', CSP_HEADER);
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('X-Frame-Options', 'DENY');
     c.header('Referrer-Policy', 'no-referrer');
