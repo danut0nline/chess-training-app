@@ -11,6 +11,9 @@ import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { turnIndicator } from '../view/turnIndicator';
 import { href, timeFormat } from '../view/util';
+import { statCard, table } from '../view/components';
+import { errorMessage } from '../util';
+import { sameSet, uciOf } from '../puzzle/ui';
 import {
   BOARD_THEMES,
   PIECE_SETS,
@@ -44,15 +47,6 @@ type Step = 'first' | 'reply';
 const WARNING_MS = 15_000;
 
 const colorLabel = (color: HangingColor): string => (color === 'white' ? 'White' : 'Black');
-
-const uciOf = (move: { from: string; to: string; promotion?: string }): string =>
-  `${move.from}${move.to}${move.promotion ?? ''}`;
-
-const sameSet = (a: string[], b: string[]): boolean => {
-  const left = [...a].sort();
-  const right = [...b].sort();
-  return left.length === right.length && left.every((value, index) => value === right[index]);
-};
 
 // The shown variation is a SAN line like "1. e4 e5 2. Nf3". The board keeps the
 // starting position on purpose: the line has to be visualized, and only the
@@ -129,7 +123,7 @@ export class HangingRunPage {
         if (state.run.mode === 'timed') this.startTimer();
       }
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
     }
     this.loading = false;
     this.redraw();
@@ -350,7 +344,7 @@ export class HangingRunPage {
         this.handleIncorrect();
       }
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
     }
     this.busy = false;
     this.redraw();
@@ -394,7 +388,7 @@ export class HangingRunPage {
       await this.loadBests();
       void this.app.auth.refreshLocalRating?.();
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
     }
     this.finishing = false;
     this.redraw();
@@ -410,7 +404,7 @@ export class HangingRunPage {
       const result = await apiPost<HangingStartResult>('/runs', { mode: run.mode });
       page(`/endpoint/hanging/run/${result.run.id}`);
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
       this.busy = false;
       this.redraw();
     }
@@ -904,6 +898,7 @@ export class HangingRunPage {
                     String(entry.solved),
                     timeFormat(new Date(entry.finishedAt)),
                   ]),
+                  true,
                 )
               : h('p.text-body-secondary.mb-0', 'No personal bests yet.')
             : h('p.text-body-secondary.mb-0', 'Loading...'),
@@ -919,15 +914,16 @@ export class HangingRunPage {
     return h('div.mt-4', [
       h('h1.h3', 'Run complete'),
       h('div.row.mb-4', [
-        statCard('Score', String(run.score)),
-        statCard('Solved', String(run.solved)),
-        statCard('Mode', run.mode === 'timed' ? 'Timed' : 'Untimed'),
+        statCard('Score', String(run.score), 'col-md-4'),
+        statCard('Solved', String(run.solved), 'col-md-4'),
+        statCard('Mode', run.mode === 'timed' ? 'Timed' : 'Untimed', 'col-md-4'),
       ]),
       this.isNewBest() ? h('div.alert.alert-success', 'New personal best!') : undefined,
       h('h2.h5', 'By exercise type'),
       table(
         ['Exercise', 'Solved', 'Wrong'],
         run.byType.map(stat => [HANG_EXERCISE_LABELS[stat.type], String(stat.solved), String(stat.wrong)]),
+        true,
       ),
       h('div.d-flex.flex-wrap.gap-2', [
         h(
@@ -943,32 +939,3 @@ export class HangingRunPage {
     ]);
   };
 }
-
-const statCard = (label: string, value: string) =>
-  h(
-    'div.col-md-4.mb-2',
-    h(
-      'div.card.text-center',
-      h('div.card-body', [h('div.display-6', value), h('div.text-body-secondary', label)]),
-    ),
-  );
-
-const table = (headers: string[], rows: (string | ReturnType<typeof h>)[][]) =>
-  h('table.table.table-sm.table-striped.align-middle.mb-4', [
-    h(
-      'thead',
-      h(
-        'tr',
-        headers.map(header => h('th', header)),
-      ),
-    ),
-    h(
-      'tbody',
-      rows.map(row =>
-        h(
-          'tr',
-          row.map(cell => h('td', cell)),
-        ),
-      ),
-    ),
-  ]);

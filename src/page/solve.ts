@@ -5,6 +5,7 @@ import { apiUrl, type Me } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
+import { errorMessage } from '../util';
 import { apiDelete, apiGet, apiPost } from '../solve/api';
 import { ApiError } from '../api/client';
 import { themeLabel } from '../woodpecker/util';
@@ -53,7 +54,7 @@ export class SolvePage {
       this.overview = overview;
       this.sessions = sessions;
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
     }
     this.redraw();
     void this.loadHistory();
@@ -64,7 +65,7 @@ export class SolvePage {
       this.history = await apiGet<LichessPuzzleActivity[]>('/history?max=30');
       this.historyError = undefined;
     } catch (err) {
-      this.historyError = err instanceof Error ? err.message : String(err);
+      this.historyError = errorMessage(err);
     }
     this.redraw();
   };
@@ -92,7 +93,7 @@ export class SolvePage {
       });
       page(`${this.blindMode ? '/endpoint/blind' : '/endpoint/solve'}/runs/${session.id}`);
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
       this.errorNeedsReconnect = err instanceof ApiError && err.needsReconnect;
       this.busy = false;
       this.redraw();
@@ -105,7 +106,7 @@ export class SolvePage {
       await apiDelete(`/sessions/${session.id}`);
       await this.load();
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
       this.redraw();
     }
   };

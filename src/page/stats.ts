@@ -5,6 +5,8 @@ import { apiUrl, type Me } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { timeFormat } from '../view/util';
+import { statCard } from '../view/components';
+import { errorMessage } from '../util';
 import { apiPost } from '../woodpecker/api';
 import { formatPercent, themeLabel } from '../woodpecker/util';
 import { fetchStatsDashboard, StatsApiError } from '../stats/api';
@@ -78,7 +80,7 @@ export class StatsPage {
       }
       page('/endpoint/woodpecker');
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
       this.creatingSet = false;
       this.redraw();
     }
@@ -98,7 +100,7 @@ export class StatsPage {
         this.needsReconnect = true;
         this.reconnectMessage = err.message;
       } else {
-        this.error = err instanceof Error ? err.message : String(err);
+        this.error = errorMessage(err);
       }
     }
     this.busy = false;
@@ -109,7 +111,7 @@ export class StatsPage {
     try {
       this.appRating = await fetchAppRatingOverview();
     } catch (err) {
-      this.appRatingError = err instanceof Error ? err.message : String(err);
+      this.appRatingError = errorMessage(err);
     }
     if (this.isActive) this.redraw();
   };
@@ -176,10 +178,14 @@ export class StatsPage {
           'A separate Glicko-2 rating, updated from accepted results across all training modules.',
         ),
         h('div.row.mb-3', [
-          statCard('App rating', String(data.rating)),
-          statCard('Rating deviation', `±${data.ratingDeviation}`),
-          statCard('Rated puzzles', data.games.toLocaleString()),
-          statCard('Solved', `${data.wins.toLocaleString()} / ${data.games.toLocaleString()}`),
+          statCard('App rating', String(data.rating), 'col-6 col-md-3'),
+          statCard('Rating deviation', `±${data.ratingDeviation}`, 'col-6 col-md-3'),
+          statCard('Rated puzzles', data.games.toLocaleString(), 'col-6 col-md-3'),
+          statCard(
+            'Solved',
+            `${data.wins.toLocaleString()} / ${data.games.toLocaleString()}`,
+            'col-6 col-md-3',
+          ),
         ]),
         data.games === 0
           ? h('div.alert.alert-info', 'Your rating starts at 1500 and will update as you solve puzzles.')
@@ -325,13 +331,13 @@ export class StatsPage {
       g.nb === 0 ? h('div.alert.alert-info', 'No puzzles played in this period.') : undefined,
       this.renderThemePerformance(data),
       h('div.row.mb-3', [
-        statCard('Performance', String(g.performance)),
-        statCard('Puzzles played', g.nb.toLocaleString()),
-        statCard('First-try wins', g.firstWins.toLocaleString()),
-        statCard('Failed', failed(g).toLocaleString()),
-        statCard('Accuracy', formatPercent(accuracy(g))),
-        statCard('Avg puzzle rating', String(g.puzzleRatingAvg)),
-        statCard('Replay wins', g.replayWins.toLocaleString()),
+        statCard('Performance', String(g.performance), 'col-6 col-md-3'),
+        statCard('Puzzles played', g.nb.toLocaleString(), 'col-6 col-md-3'),
+        statCard('First-try wins', g.firstWins.toLocaleString(), 'col-6 col-md-3'),
+        statCard('Failed', failed(g).toLocaleString(), 'col-6 col-md-3'),
+        statCard('Accuracy', formatPercent(accuracy(g)), 'col-6 col-md-3'),
+        statCard('Avg puzzle rating', String(g.puzzleRatingAvg), 'col-6 col-md-3'),
+        statCard('Replay wins', g.replayWins.toLocaleString(), 'col-6 col-md-3'),
       ]),
       renderAccuracyChart(themes),
       h('h2', 'Strengths'),
@@ -407,15 +413,6 @@ export class StatsPage {
     ]);
   };
 }
-
-const statCard = (label: string, value: string) =>
-  h(
-    'div.col-6.col-md-3.mb-2',
-    h(
-      'div.card.text-center',
-      h('div.card-body', [h('div.display-6', value), h('div.text-body-secondary', label)]),
-    ),
-  );
 
 const renderThemeList = (items: ThemeRow[], badgeClass: string, empty: string) =>
   items.length

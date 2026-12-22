@@ -10,6 +10,8 @@ import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { turnIndicator } from '../view/turnIndicator';
 import { href } from '../view/util';
+import { statCard } from '../view/components';
+import { errorMessage } from '../util';
 import {
   BOARD_THEMES,
   PIECE_SETS,
@@ -25,6 +27,14 @@ import { BOARD_SIZE_STEP, clampBoardSize, loadBoardSize, saveBoardSize } from '.
 import { loadSoundEnabled, playBoardSound, saveSoundEnabled, setSoundEnabled } from '../board/sounds';
 import { PuzzleSession } from '../puzzle/session';
 import { blindPositionFromPgn } from '../puzzle/blindPosition';
+import {
+  BLIND_HIDDEN_PLIES_KEY,
+  MAX_BLIND_HIDDEN_PLIES,
+  PROMOTION_PIECES,
+  loadBlindHiddenPlies,
+  sameSet,
+  uciOf,
+} from '../puzzle/ui';
 import { apiGet, apiPost } from '../dailyPlan/api';
 import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
 import { COMPLETE_CALCULATION_MOVE_MS } from '../../shared/woodpecker';
@@ -42,26 +52,6 @@ import { RUN_TIMER_COUNTDOWN_MS, RUN_TIMER_TICK_MS, RunTimer, setTimerText } fro
 
 type Phase = 'playing' | 'choice' | 'practice' | 'solution';
 
-const PROMOTION_PIECES: [string, string][] = [
-  ['q', 'queen'],
-  ['r', 'rook'],
-  ['b', 'bishop'],
-  ['n', 'knight'],
-];
-
-const BLIND_HIDDEN_PLIES_KEY = 'blind-hidden-plies';
-const DEFAULT_BLIND_HIDDEN_PLIES = 4;
-const MAX_BLIND_HIDDEN_PLIES = 100;
-
-const loadBlindHiddenPlies = (): number => {
-  const raw = localStorage.getItem(BLIND_HIDDEN_PLIES_KEY);
-  if (raw === null) return DEFAULT_BLIND_HIDDEN_PLIES;
-  const saved = Number(raw);
-  return Number.isFinite(saved)
-    ? Math.max(0, Math.min(MAX_BLIND_HIDDEN_PLIES, Math.floor(saved)))
-    : DEFAULT_BLIND_HIDDEN_PLIES;
-};
-
 const kindLabel = (kind: DailyPlanKind): string =>
   kind === 'review'
     ? 'Puzzle review'
@@ -72,15 +62,6 @@ const kindLabel = (kind: DailyPlanKind): string =>
         : kind === 'blind'
           ? 'Blind tactics'
           : 'Hanging pieces';
-
-const uciOf = (move: { from: string; to: string; promotion?: string }): string =>
-  `${move.from}${move.to}${move.promotion ?? ''}`;
-
-const sameSet = (a: string[], b: string[]): boolean => {
-  const left = [...a].sort();
-  const right = [...b].sort();
-  return left.length === right.length && left.every((value, index) => value === right[index]);
-};
 
 export class DailyPlanRunPage {
   readonly app: App;
@@ -269,7 +250,7 @@ export class DailyPlanRunPage {
       const summary = await apiPost<LichessSubmissionSummary>('/submissions/retry');
       if (summary) this.submissions = summary;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorMessage(err);
       this.submissions = {
         sent: this.submissions?.sent ?? 0,
         pending: this.submissions?.pending ?? 0,
@@ -419,7 +400,7 @@ export class DailyPlanRunPage {
       if (this.next.done) this.stopTimer();
       else this.beginPuzzle();
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
     }
     this.loading = false;
     this.redraw();
@@ -827,7 +808,7 @@ export class DailyPlanRunPage {
       this.redraw();
     } catch (err) {
       this.attemptSent = false;
-      this.feedback = { kind: 'danger', text: err instanceof Error ? err.message : String(err) };
+      this.feedback = { kind: 'danger', text: errorMessage(err) };
       if (exercise.type === 'oneMoveBlunder') {
         this.hangingChess = new Chess(this.hangingAfterFirstFen ?? exercise.fen);
         this.hangingLastMove = undefined;
@@ -946,7 +927,7 @@ export class DailyPlanRunPage {
       if (this.next) this.next.plan = plan;
       recorded = true;
     } catch (err) {
-      this.feedback = { kind: 'danger', text: err instanceof Error ? err.message : String(err) };
+      this.feedback = { kind: 'danger', text: errorMessage(err) };
     }
     if (recorded) void this.loadSubmissions();
     if (recorded) void this.app.auth.refreshPuzzleRating().then(this.redraw);
@@ -1603,12 +1584,3 @@ export class DailyPlanRunPage {
     );
   };
 }
-
-const statCard = (label: string, value: string) =>
-  h(
-    'div.col-md-3.mb-2',
-    h(
-      'div.card.text-center',
-      h('div.card-body', [h('div.display-6', value), h('div.text-body-secondary', label)]),
-    ),
-  );

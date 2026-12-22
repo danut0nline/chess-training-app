@@ -9,6 +9,8 @@ import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { turnIndicator } from '../view/turnIndicator';
 import { href } from '../view/util';
+import { statCard } from '../view/components';
+import { errorMessage } from '../util';
 import {
   BOARD_THEMES,
   PIECE_SETS,
@@ -23,6 +25,7 @@ import {
 import { BOARD_SIZE_STEP, clampBoardSize, loadBoardSize, saveBoardSize } from '../board/size';
 import { loadSoundEnabled, playBoardSound, saveSoundEnabled, setSoundEnabled } from '../board/sounds';
 import { PuzzleSession } from '../puzzle/session';
+import { PROMOTION_PIECES } from '../puzzle/ui';
 import { apiGet, apiPost } from '../review/api';
 import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
 import type { LichessSubmissionSummary } from '../../shared/lichess';
@@ -30,13 +33,6 @@ import type { ReviewAttemptResult, ReviewNext } from '../../shared/review';
 import { RUN_TIMER_TICK_MS, RunTimer, setTimerText } from './runTimer';
 
 type Phase = 'playing' | 'choice' | 'practice' | 'solution';
-
-const PROMOTION_PIECES: [string, string][] = [
-  ['q', 'queen'],
-  ['r', 'rook'],
-  ['b', 'bishop'],
-  ['n', 'knight'],
-];
 
 export class ReviewRunPage {
   readonly app: App;
@@ -207,7 +203,7 @@ export class ReviewRunPage {
       const summary = await apiPost<LichessSubmissionSummary>('/submissions/retry');
       if (summary) this.submissions = summary;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorMessage(err);
       this.submissions = {
         sent: this.submissions?.sent ?? 0,
         pending: this.submissions?.pending ?? 0,
@@ -270,7 +266,7 @@ export class ReviewRunPage {
       if (this.next.done) this.stopTimer();
       else this.beginPuzzle();
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
     }
     this.loading = false;
     this.redraw();
@@ -443,7 +439,7 @@ export class ReviewRunPage {
       else this.failed++;
       recorded = true;
     } catch (err) {
-      this.feedback = { kind: 'danger', text: err instanceof Error ? err.message : String(err) };
+      this.feedback = { kind: 'danger', text: errorMessage(err) };
     }
     if (recorded) void this.loadSubmissions();
     if (recorded) void this.app.auth.refreshPuzzleRating().then(this.redraw);
@@ -938,12 +934,3 @@ export class ReviewRunPage {
     );
   };
 }
-
-const statCard = (label: string, value: string) =>
-  h(
-    'div.col-md-3.mb-2',
-    h(
-      'div.card.text-center',
-      h('div.card-body', [h('div.display-6', value), h('div.text-body-secondary', label)]),
-    ),
-  );
