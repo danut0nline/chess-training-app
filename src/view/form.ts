@@ -9,7 +9,7 @@ export interface Input {
 }
 
 export const makeInput = (opts: Partial<Input>): Input => ({
-  tpe: 'string',
+  tpe: 'text',
   placeholder: '',
   required: false,
   ...opts,
@@ -45,4 +45,5 @@ export const form = (onSubmit: (form: FormData) => void, content: MaybeVNodes) =
     content,
   );
 
-export const submit = (label: string) => h('button.btn.btn-primary.btn-lg.mt-3', { type: 'submit' }, label);
+export const submit = (label: string) =>
+  h('button.btn.btn-primary.btn-lg.mt-3', { attrs: { type: 'submit' } }, label);
