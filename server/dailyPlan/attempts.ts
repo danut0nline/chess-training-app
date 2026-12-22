@@ -1,0 +1,214 @@
+// Recording attempts against plan items: solution validation, review
+// scheduling, Lichess submission queueing and hanging-answer checking.
+
+import type { Context } from 'hono';
+import { randomUUID } from 'node:crypto';
+import type { Config } from '../config.ts';
+import type { Db } from '../db.ts';
+import type { Env } from '../middleware.ts';
+import { puzzlesByIds } from '../puzzles.ts';
+import { validatePlayedMoves } from '../puzzleValidation.ts';
+import { prepareReviewAttempt, queueFailedPuzzleStatement, type SqlStatement } from '../review.ts';
+import { flushPendingSubmissions } from '../submissions.ts';
+import { ratingEventStatement } from '../rating.ts';
+import type { DailyPlan } from '../../shared/dailyPlan.ts';
+import type { HangAnswer } from '../../shared/hanging.ts';
+import { parseKind, summaryOf } from './serving.ts';
+import { hangAnswersMatch, validateAttempt, validateHangingAttempt } from './validation.ts';
+import type { PlanError } from './types.ts';
+
+export interface AttemptDeps {
+  db: Db;
+  config: Config;
+  fetch: typeof fetch;
+  ensurePlan: (userId: string, planDate: string) => Promise<PlanError>;
+  loadPlan: (userId: string, planDate: string, error?: PlanError) => Promise<DailyPlan>;
+}
+
+export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Promise<Response> => {
+  const { db, config, fetch: fetchImpl, ensurePlan, loadPlan } = deps;
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+  const parsed = validateAttempt(body);
+  if ('error' in parsed) return c.json({ error: parsed.error }, 422);
+
+  const userId = c.get('user').id;
+  const planError = await ensurePlan(userId, parsed.date);
+  const itemRes = await db.execute({
+    sql: `SELECT kind, completed_at FROM daily_plan_items
+          WHERE user_id = ? AND plan_date = ? AND puzzle_id = ?`,
+    args: [userId, parsed.date, parsed.puzzleId],
+  });
+  const item = itemRes.rows[0];
+  if (!item) return c.json({ error: 'Plan item not found' }, 404);
+  if (item.completed_at != null) return c.json({ error: 'Plan item already completed' }, 409);
+
+  // SEC-16: verify the played moves match the puzzle solution.
+  const [puzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
+  if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+  const moveError = validatePlayedMoves(puzzle.moves, parsed.result, parsed.moves, parsed.failedAtMove);
+  if (moveError) return c.json({ error: moveError }, 422);
+
+  const kind = parseKind(item.kind);
+  const now = Date.now();
+  let statements: SqlStatement[];
+  if (kind === 'review') {
+    const cardRes = await db.execute({
+      sql: 'SELECT * FROM review_cards WHERE user_id = ? AND puzzle_id = ?',
+      args: [userId, parsed.puzzleId],
+    });
+    const card = cardRes.rows[0];
+    if (!card) return c.json({ error: 'Review card not found' }, 404);
+    if (Number(card.due_at) > now) return c.json({ error: 'Review card is no longer due' }, 409);
+    const prepared = prepareReviewAttempt(
+      userId,
+      card,
+      {
+        puzzleId: parsed.puzzleId,
+        durationMs: parsed.durationMs,
+        result: parsed.result,
+        movesPlayed: parsed.movesPlayed,
+        moves: parsed.moves,
+        ...(parsed.failedAtMove === undefined ? {} : { failedAtMove: parsed.failedAtMove }),
+      },
+      now,
+    );
+    statements = [
+      ...prepared.statements,
+      ratingEventStatement(
+        prepared.attemptId,
+        userId,
+        'dailyPlan',
+        puzzle.rating,
+        puzzle.ratingDeviation,
+        parsed.result === 'solved',
+        now,
+      ),
+      {
+        sql: `UPDATE daily_plan_items SET completed_at = ?, result = ?
+              WHERE user_id = ? AND plan_date = ? AND puzzle_id = ? AND completed_at IS NULL`,
+        args: [now, parsed.result, userId, parsed.date, parsed.puzzleId],
+      },
+      {
+        sql: 'UPDATE daily_plans SET updated_at = ? WHERE user_id = ? AND plan_date = ?',
+        args: [now, userId, parsed.date],
+      },
+    ];
+  } else {
+    const attemptId = randomUUID();
+    statements = [
+      {
+        sql: `INSERT INTO daily_plan_attempts (id, user_id, plan_date, puzzle_id, kind, started_at, duration_ms, result, moves_played, failed_at_move)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          attemptId,
+          userId,
+          parsed.date,
+          parsed.puzzleId,
+          kind,
+          now - parsed.durationMs,
+          parsed.durationMs,
+          parsed.result,
+          parsed.movesPlayed,
+          parsed.failedAtMove ?? null,
+        ],
+      },
+      ...(parsed.result === 'failed' ? [queueFailedPuzzleStatement(userId, parsed.puzzleId, now)] : []),
+      {
+        sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
+              VALUES (?, ?, '', ?, 'pending', ?)`,
+        args: [attemptId, userId, parsed.puzzleId, now],
+      },
+      ratingEventStatement(
+        attemptId,
+        userId,
+        'dailyPlan',
+        puzzle.rating,
+        puzzle.ratingDeviation,
+        parsed.result === 'solved',
+        now,
+      ),
+      {
+        sql: `UPDATE daily_plan_items SET completed_at = ?, result = ?
+              WHERE user_id = ? AND plan_date = ? AND puzzle_id = ? AND completed_at IS NULL`,
+        args: [now, parsed.result, userId, parsed.date, parsed.puzzleId],
+      },
+      {
+        sql: 'UPDATE daily_plans SET updated_at = ? WHERE user_id = ? AND plan_date = ?',
+        args: [now, userId, parsed.date],
+      },
+    ];
+  }
+  await db.batch(statements, 'write');
+
+  try {
+    await flushPendingSubmissions(db, config, fetchImpl, userId);
+  } catch (err) {
+    console.warn('Failed to sync daily plan result to Lichess', err);
+  }
+
+  const plan = await loadPlan(userId, parsed.date, planError);
+  return c.json(summaryOf(plan));
+};
+
+export const handleHangingAttempt = async (c: Context<Env>, deps: AttemptDeps): Promise<Response> => {
+  const { db, loadPlan } = deps;
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+  const parsed = validateHangingAttempt(body);
+  if ('error' in parsed) return c.json({ error: parsed.error }, 422);
+  const userId = c.get('user').id;
+  const itemRes = await db.execute({
+    sql: `SELECT completed_at FROM daily_plan_items
+          WHERE user_id = ? AND plan_date = ? AND puzzle_id = ? AND kind = 'hanging'`,
+    args: [userId, parsed.date, parsed.exerciseId],
+  });
+  const item = itemRes.rows[0];
+  if (!item) return c.json({ error: 'Daily hanging exercise not found' }, 404);
+  if (item.completed_at != null) return c.json({ error: 'Daily hanging exercise already completed' }, 409);
+  const exerciseRes = await db.execute({
+    sql: `SELECT * FROM daily_plan_hanging_exercises
+          WHERE id = ? AND user_id = ? AND plan_date = ?`,
+    args: [parsed.exerciseId, userId, parsed.date],
+  });
+  const exercise = exerciseRes.rows[0];
+  if (!exercise) return c.json({ error: 'Daily hanging exercise not found' }, 404);
+  const expected = JSON.parse(String(exercise.answer)) as HangAnswer;
+  if (!hangAnswersMatch(expected, parsed.answer)) return c.json({ correct: false });
+
+  const now = Date.now();
+  const updated = await db.batch(
+    [
+      {
+        sql: `UPDATE daily_plan_items SET completed_at = ?, result = 'solved'
+              WHERE user_id = ? AND plan_date = ? AND puzzle_id = ? AND kind = 'hanging' AND completed_at IS NULL`,
+        args: [now, userId, parsed.date, parsed.exerciseId],
+      },
+      {
+        sql: `UPDATE daily_plan_hanging_exercises SET completed_at = ?
+              WHERE id = ? AND user_id = ? AND plan_date = ?`,
+        args: [now, parsed.exerciseId, userId, parsed.date],
+      },
+      ratingEventStatement(
+        parsed.exerciseId,
+        userId,
+        'dailyPlan',
+        Number(exercise.puzzle_rating),
+        Number(exercise.puzzle_deviation),
+        true,
+        now,
+      ),
+    ],
+    'write',
+  );
+  if (!updated[0]?.rowsAffected) return c.json({ error: 'Daily hanging exercise already completed' }, 409);
+  return c.json({ correct: true, plan: summaryOf(await loadPlan(userId, parsed.date)) });
+};
