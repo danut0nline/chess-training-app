@@ -26,6 +26,7 @@ import type {
   Run,
   WeaknessList,
   WoodpeckerMode,
+  WoodpeckerSetListItem,
   WoodpeckerSet,
 } from '../shared/woodpecker.ts';
 
@@ -198,7 +199,67 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
       sql: 'SELECT * FROM sets WHERE user_id = ? ORDER BY created_at DESC',
       args: [c.get('user').id],
     });
-    return c.json(res.rows.map(mapSet));
+    const progressRes = await db.execute({
+      sql: `SELECT latest.set_id, sets.puzzle_count, sets.repetitions, attempts.round,
+              COUNT(attempts.puzzle_id) AS puzzles_completed,
+              SUM(CASE WHEN attempts.result = 'solved' THEN 1 ELSE 0 END) AS solved
+            FROM runs AS latest
+            JOIN sets ON sets.id = latest.set_id AND sets.user_id = latest.user_id
+            LEFT JOIN attempts ON attempts.run_id = latest.id
+            WHERE latest.user_id = ?
+              AND latest.id = (
+                SELECT newest.id FROM runs AS newest
+                WHERE newest.set_id = latest.set_id AND newest.user_id = latest.user_id
+                ORDER BY newest.started_at DESC, newest.id DESC LIMIT 1
+              )
+            GROUP BY latest.set_id, attempts.round`,
+      args: [c.get('user').id],
+    });
+    const progress = new Map<
+      string,
+      {
+        puzzlesCompleted: number;
+        solved: number;
+        cyclesCompleted: number;
+        totalPuzzles: number;
+        totalCycles: number;
+      }
+    >();
+    for (const row of progressRes.rows) {
+      const setId = String(row.set_id);
+      const entry = progress.get(setId) ?? {
+        puzzlesCompleted: 0,
+        solved: 0,
+        cyclesCompleted: 0,
+        totalPuzzles: Number(row.puzzle_count) * Number(row.repetitions),
+        totalCycles: Number(row.repetitions),
+      };
+      const completed = Number(row.puzzles_completed);
+      entry.puzzlesCompleted += completed;
+      entry.solved += Number(row.solved ?? 0);
+      if (row.round !== null && completed >= Number(row.puzzle_count)) entry.cyclesCompleted++;
+      progress.set(setId, entry);
+    }
+    const sets: WoodpeckerSetListItem[] = res.rows.map(row => {
+      const set = mapSet(row);
+      const stats = progress.get(set.id) ?? {
+        puzzlesCompleted: 0,
+        solved: 0,
+        cyclesCompleted: 0,
+        totalPuzzles: set.puzzleCount * set.repetitions,
+        totalCycles: set.repetitions,
+      };
+      const { solved, ...summary } = stats;
+      const attempts = stats.puzzlesCompleted;
+      return {
+        ...set,
+        progress: {
+          ...summary,
+          ...(attempts ? { performance: solved / attempts } : {}),
+        },
+      };
+    });
+    return c.json(sets);
   });
 
   app.post('/sets', async c => {

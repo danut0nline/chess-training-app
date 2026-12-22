@@ -6,8 +6,8 @@ import { apiGet as reviewApiGet } from '../review/api';
 import type { ReviewOverview } from '../../shared/review';
 import { href } from '../view/util';
 import { apiGet as woodpeckerApiGet } from '../woodpecker/api';
-import type { WoodpeckerSet } from '../../shared/woodpecker';
-import { themeLabel } from '../woodpecker/util';
+import type { WoodpeckerSetListItem } from '../../shared/woodpecker';
+import { formatPercent, themeLabel } from '../woodpecker/util';
 import { fetchStatsDashboard } from '../stats/api';
 import type { StatsDashboard } from '../../shared/lichess';
 import { renderThemeRadar } from '../view/themeRadar';
@@ -16,7 +16,7 @@ export class Home {
   readonly app: App;
   reviewOverview?: ReviewOverview;
   reviewUnavailable = false;
-  woodpeckerSets?: WoodpeckerSet[];
+  woodpeckerSets?: WoodpeckerSetListItem[];
   woodpeckerSetsUnavailable = false;
   stats?: StatsDashboard;
   isActive = true;
@@ -73,7 +73,7 @@ export class Home {
 
   loadWoodpeckerSets = async () => {
     try {
-      this.woodpeckerSets = await woodpeckerApiGet<WoodpeckerSet[]>('/sets');
+      this.woodpeckerSets = await woodpeckerApiGet<WoodpeckerSetListItem[]>('/sets');
     } catch {
       this.woodpeckerSetsUnavailable = true;
     }
@@ -216,6 +216,24 @@ export class Home {
                         set.themes.length ? set.themes.map(themeLabel).join(', ') : 'All themes'
                       }`,
                     ),
+                    h('span.home-set-progress', [
+                      h(
+                        'span',
+                        `Puzzles completed: ${set.progress.puzzlesCompleted} / ${set.progress.totalPuzzles}`,
+                      ),
+                      h(
+                        'span',
+                        `Performance: ${
+                          set.progress.performance === undefined
+                            ? '—'
+                            : formatPercent(set.progress.performance)
+                        }`,
+                      ),
+                      h(
+                        'span',
+                        `Cycles completed: ${set.progress.cyclesCompleted} / ${set.progress.totalCycles}`,
+                      ),
+                    ]),
                   ]),
                   h('span.home-training-arrow', { attrs: { 'aria-hidden': 'true' } }, '→'),
                 ]),

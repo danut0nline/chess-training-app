@@ -39,6 +39,13 @@ const woodpeckerSets = [
     repetitions: 4,
     mode: 'normal',
     createdAt: 1,
+    progress: {
+      puzzlesCompleted: 12,
+      totalPuzzles: 80,
+      performance: 0.75,
+      cyclesCompleted: 1,
+      totalCycles: 4,
+    },
   },
 ];
 
@@ -115,6 +122,9 @@ describe('Home dashboard', () => {
     );
     expect(document.body.textContent).toContain('Forks and pins');
     expect(document.body.textContent).toContain('Fork, Pin');
+    expect(document.body.textContent).toContain('Puzzles completed: 12 / 80');
+    expect(document.body.textContent).toContain('Performance: 75%');
+    expect(document.body.textContent).toContain('Cycles completed: 1 / 4');
     expect(
       document
         .querySelector('.home-woodpecker-panel')!

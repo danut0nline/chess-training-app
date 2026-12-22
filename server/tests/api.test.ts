@@ -4,7 +4,14 @@ import { createApp } from '../app.ts';
 import { loadConfig } from '../config.ts';
 import { createDb, migrate } from '../db.ts';
 import { createSession } from '../sessions.ts';
-import type { NextPuzzle, Report, Run, WeaknessList, WoodpeckerSet } from '../../shared/woodpecker.ts';
+import type {
+  NextPuzzle,
+  Report,
+  Run,
+  WeaknessList,
+  WoodpeckerSet,
+  WoodpeckerSetListItem,
+} from '../../shared/woodpecker.ts';
 
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 
@@ -251,6 +258,17 @@ describe('woodpecker', () => {
       failed: 2,
       avgMs: 1000,
       totalMs: 3000,
+    });
+
+    const sets = await jsonOf<WoodpeckerSetListItem[]>(
+      await app.request('http://localhost/api/woodpecker/sets', authed(cookie)),
+    );
+    expect(sets[0].progress).toEqual({
+      puzzlesCompleted: 6,
+      totalPuzzles: 6,
+      performance: 0.5,
+      cyclesCompleted: 2,
+      totalCycles: 2,
     });
   });
 

@@ -35,6 +35,18 @@ export interface WoodpeckerSet {
   createdAt: number;
 }
 
+export interface WoodpeckerSetProgress {
+  puzzlesCompleted: number;
+  totalPuzzles: number;
+  performance?: number;
+  cyclesCompleted: number;
+  totalCycles: number;
+}
+
+export interface WoodpeckerSetListItem extends WoodpeckerSet {
+  progress: WoodpeckerSetProgress;
+}
+
 export interface CreateSetInput {
   name: string;
   themes: string[];
