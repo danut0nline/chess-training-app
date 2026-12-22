@@ -1,26 +1,213 @@
 import { App } from '../app';
 import { h } from 'snabbdom';
 import layout from '../view/layout';
-import { homeEndpoints } from '../endpoints';
+import type { Me } from '../auth';
+import { apiGet } from '../review/api';
+import type { ReviewOverview } from '../../shared/review';
 import { href } from '../view/util';
 
 export class Home {
   readonly app: App;
+  reviewOverview?: ReviewOverview;
+  reviewUnavailable = false;
+  isActive = true;
+
   constructor(app: App) {
     this.app = app;
+    if (app.auth.me) void this.loadReviewOverview();
   }
 
-  render = () => layout(this.app, h('div.app-home', [this.listEndpoints()]));
-  redraw = () => this.app.redraw(this.render());
-
-  listEndpoints = () =>
-    h(
-      'div.list-group.mb-7',
-      homeEndpoints.map(e =>
-        h('a.list-group-item.list-group-item-action', { attrs: href(e.path) }, [
-          h('h3', e.name),
-          h('span', e.desc),
-        ]),
+  render = () => {
+    const me = this.app.auth.me;
+    return layout(
+      this.app,
+      h(
+        'main.app-home',
+        {
+          hook: {
+            destroy: () => {
+              this.isActive = false;
+            },
+          },
+        },
+        [
+          h('header.home-welcome', [
+            h('p.home-eyebrow', greeting()),
+            h('h1', me ? `Welcome back, ${me.username}` : 'Make every puzzle count'),
+            h(
+              'p.home-intro',
+              me
+                ? 'Build a steady training habit with a plan made for you.'
+                : 'Train with Lichess puzzles, build repeatable sets, and keep track of your progress.',
+            ),
+          ]),
+          me ? this.renderDashboard(me) : this.renderGuestWelcome(),
+        ],
       ),
     );
+  };
+
+  redraw = () => this.app.redraw(this.render());
+
+  loadReviewOverview = async () => {
+    try {
+      this.reviewOverview = await apiGet<ReviewOverview>('/overview');
+    } catch {
+      this.reviewUnavailable = true;
+    }
+    if (this.isActive) this.redraw();
+  };
+
+  renderDashboard = (me: Me) =>
+    h('div.home-dashboard', [
+      h('div.home-feature-grid', [
+        h('section.home-panel.home-plan-panel', [
+          h('div.home-panel-kicker', 'TODAY’S PLAN'),
+          h('h2', 'Ready when you are'),
+          h('p', 'A focused mix of review, rating puzzles, full calculation, and hanging-piece drills.'),
+          h('a.home-primary-action', { attrs: href('/endpoint/daily-plan') }, [
+            'Start today’s plan',
+            h('span', { attrs: { 'aria-hidden': 'true' } }, '→'),
+          ]),
+        ]),
+        h('div.home-action-stack', [
+          this.actionCard(
+            'Review queue',
+            this.reviewOverview
+              ? `${this.reviewOverview.due} ${this.reviewOverview.due === 1 ? 'puzzle' : 'puzzles'} due now`
+              : this.reviewUnavailable
+                ? 'Review your saved puzzles'
+                : 'Checking your queue…',
+            'Review',
+            '/endpoint/review',
+            'home-icon-blue',
+          ),
+          this.actionCard(
+            'Puzzle solving',
+            'Practice random puzzles or focus on a theme.',
+            'Solve',
+            '/endpoint/solve',
+            'home-icon-violet',
+          ),
+          this.actionCard(
+            'Woodpecker training',
+            'Repeat a set of puzzles in focused cycles.',
+            'Explore',
+            '/endpoint/woodpecker',
+            'home-icon-orange',
+          ),
+        ]),
+      ]),
+      h('section.home-stat-grid', [
+        this.statCard('App puzzle rating', metric(me.localRating), 'home-stat-rating'),
+        this.statCard('Lichess puzzle rating', metric(me.puzzleRating), 'home-stat-blue'),
+        this.statCard(
+          'Review cards',
+          this.reviewOverview ? String(this.reviewOverview.total) : '—',
+          'home-stat-violet',
+        ),
+        this.statCard(
+          'Due for review',
+          this.reviewOverview ? String(this.reviewOverview.due) : '—',
+          'home-stat-orange',
+        ),
+      ]),
+      h('div.home-lower-grid', [
+        h('section.home-panel.home-explore-panel', [
+          h('div.home-section-heading', [
+            h('h2', 'More ways to train'),
+            h('span', 'Pick a session that fits your focus'),
+          ]),
+          h('div.home-training-grid', [
+            this.trainingLink(
+              'Don’t hang your pieces',
+              'Spot undefended pieces in a quick timed drill.',
+              '/endpoint/hanging',
+              '♟',
+              'home-icon-green',
+            ),
+            this.trainingLink(
+              'Daily plan',
+              'Keep your daily practice in one guided session.',
+              '/endpoint/daily-plan',
+              '◎',
+              'home-icon-orange',
+            ),
+            this.trainingLink(
+              'Puzzle review',
+              'Revisit missed puzzles with spaced repetition.',
+              '/endpoint/review',
+              '↻',
+              'home-icon-blue',
+            ),
+          ]),
+        ]),
+        h('section.home-panel.home-progress-panel', [
+          h('div.home-panel-kicker', 'YOUR PROGRESS'),
+          h('h2', 'Ratings & stats'),
+          h('p', 'See how your app rating develops and explore your Lichess puzzle performance.'),
+          h('div.home-progress-links', [
+            h('a', { attrs: href('/endpoint/rating') }, 'App rating →'),
+            h('a', { attrs: href('/endpoint/stats') }, 'Lichess stats →'),
+          ]),
+        ]),
+      ]),
+    ]);
+
+  renderGuestWelcome = () =>
+    h('div.home-guest-grid', [
+      h('section.home-panel.home-plan-panel', [
+        h('div.home-panel-kicker', 'YOUR TRAINING SPACE'),
+        h('h2', 'A better way to build puzzle habits'),
+        h(
+          'p',
+          'Sign in with Lichess to create daily plans, save puzzles for review, and track your separate app rating.',
+        ),
+        h('a.home-primary-action', { attrs: href('/login') }, ['Login with Lichess', h('span', '→')]),
+      ]),
+      h('section.home-panel.home-progress-panel', [
+        h('div.home-panel-kicker', 'GET STARTED'),
+        h('h2', 'Train your way'),
+        h('p', 'Explore guided daily practice, Woodpecker sets, puzzle solving, and hanging-piece drills.'),
+        h('a.home-text-link', { attrs: href('/endpoint/help') }, 'See how it works →'),
+      ]),
+    ]);
+
+  actionCard = (title: string, description: string, action: string, path: string, iconClass: string) =>
+    h('a.home-action-card', { attrs: href(path) }, [
+      h(`span.home-icon.${iconClass}`, { attrs: { 'aria-hidden': 'true' } }, iconFor(title)),
+      h('span.home-action-copy', [h('strong', title), h('span', description)]),
+      h('span.home-action-button', action),
+    ]);
+
+  statCard = (label: string, value: string, colorClass: string) =>
+    h('section.home-stat-card', [
+      h('span.home-stat-label', [
+        h(`span.home-stat-dot.${colorClass}`, { attrs: { 'aria-hidden': 'true' } }),
+        label,
+      ]),
+      h('strong.home-stat-value', value),
+    ]);
+
+  trainingLink = (title: string, description: string, path: string, icon: string, iconClass: string) =>
+    h('a.home-training-card', { attrs: href(path) }, [
+      h(`span.home-icon.${iconClass}`, { attrs: { 'aria-hidden': 'true' } }, icon),
+      h('span.home-training-copy', [h('strong', title), h('span', description)]),
+      h('span.home-training-arrow', { attrs: { 'aria-hidden': 'true' } }, '→'),
+    ]);
 }
+
+const greeting = (): string => {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+};
+
+const metric = (value?: number): string => (value === undefined ? '—' : value.toLocaleString());
+
+const iconFor = (title: string): string => {
+  if (title === 'Review queue') return '↻';
+  if (title === 'Puzzle solving') return '✦';
+  return '♞';
+};
