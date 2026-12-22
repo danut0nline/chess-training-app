@@ -190,6 +190,11 @@ export interface LichessSolution {
   rated?: boolean;
 }
 
+// The attempt is already committed locally before a submission runs, so a hung
+// Lichess call must not hold the user's response open. On timeout the pending
+// row keeps its error and the retry endpoint (or the next flush) resubmits it.
+export const LICHESS_SUBMISSION_TIMEOUT_MS = 5_000;
+
 export async function submitPuzzleSolutions(
   db: Db,
   config: Config,
@@ -204,6 +209,7 @@ export async function submitPuzzleSolutions(
     body: JSON.stringify({
       solutions: solutions.map(s => ({ id: s.id, win: s.win, rated: s.rated ?? true })),
     }),
+    signal: AbortSignal.timeout(LICHESS_SUBMISSION_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`Lichess puzzle submission failed (${res.status})`);
   let body: Record<string, unknown> | undefined;

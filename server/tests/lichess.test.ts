@@ -59,6 +59,7 @@ const setup = async () => {
     batchStatus: 200,
     dashboardStatus: 200,
     batchUnauthorizedOnce: false,
+    hangBatch: false,
     rejectPuzzleIds: new Set<string>(),
     accountRating: undefined as number | undefined,
     accountStatus: 200,
@@ -107,6 +108,15 @@ const setup = async () => {
     if (url.includes('/api/puzzle/batch/')) {
       const call = record(url, init);
       state.batchCalls.push(call);
+      if (state.hangBatch) {
+        // Never resolves on its own; only the abort signal ends the request.
+        const signal = init?.signal;
+        return await new Promise<Response>((_, reject) => {
+          const abort = () => reject(signal?.reason);
+          if (signal?.aborted) abort();
+          else signal?.addEventListener('abort', abort, { once: true });
+        });
+      }
       if (state.batchUnauthorizedOnce) {
         state.batchUnauthorizedOnce = false;
         return Response.json({ error: 'unauthorized' }, { status: 401 });
@@ -310,6 +320,32 @@ describe('Lichess result sync', () => {
       pending: 0,
       needsReconnect: false,
     });
+  });
+
+  it('bounds the Lichess submission call and leaves the attempt pending on timeout', async () => {
+    const { app, state } = await setup();
+    const cookie = await login(app);
+    const { run } = await createRun(app, cookie, 1, 1);
+    const next = await nextPuzzle(app, cookie, run.id);
+
+    // Shorten the production timeout instead of waiting five seconds: the mock
+    // fetch below only settles when the signal aborts.
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => realTimeout(5));
+    state.hangBatch = true;
+    try {
+      const attempt = await postAttempt(app, cookie, run.id, next.puzzle!, 'solved');
+      expect(attempt.status).toBe(200);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+
+    expect(state.batchCalls).toHaveLength(1);
+    const summary = await getSubmissions(app, cookie, run.id);
+    expect(summary.sent).toBe(0);
+    expect(summary.pending).toBe(1);
+    expect(summary.needsReconnect).toBe(false);
+    expect(summary.lastError).toBeTruthy();
   });
 
   it('retries pending results on the next attempt without resubmitting repetitions', async () => {
