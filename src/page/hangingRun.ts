@@ -33,15 +33,15 @@ import {
 import { apiGet, apiPost } from '../hanging/api';
 import { HANG_EXERCISE_LABELS, HANG_TIME_LIMIT_MS } from '../../shared/hanging';
 import type {
-  HangAnswer,
-  HangAnswerResult,
-  HangBestEntry,
-  HangColor,
-  HangExercise,
-  HangOverview,
-  HangRun,
-  HangRunState,
-  HangStartResult,
+  HangingAnswer,
+  HangingAnswerResult,
+  HangingBestEntry,
+  HangingColor,
+  HangingExercise,
+  HangingOverview,
+  HangingRun,
+  HangingRunState,
+  HangingStartResult,
 } from '../../shared/hanging';
 import { RunTimer, setTimerText } from './runTimer';
 
@@ -49,7 +49,7 @@ type Step = 'first' | 'reply';
 
 const WARNING_MS = 15_000;
 
-const colorLabel = (color: HangColor): string => (color === 'white' ? 'White' : 'Black');
+const colorLabel = (color: HangingColor): string => (color === 'white' ? 'White' : 'Black');
 
 const uciOf = (move: { from: string; to: string; promotion?: string }): string =>
   `${move.from}${move.to}${move.promotion ?? ''}`;
@@ -68,8 +68,8 @@ export class HangingRunPage {
   readonly app: App;
   readonly me: Me;
   readonly runId: string;
-  run?: HangRun;
-  exercise?: HangExercise;
+  run?: HangingRun;
+  exercise?: HangingExercise;
   chess?: Chess;
   board?: Api;
   boardEl?: HTMLElement;
@@ -92,7 +92,7 @@ export class HangingRunPage {
   afterFirstFen?: string;
   marks: Key[] = [];
   lastMove?: Key[];
-  bests?: HangBestEntry[];
+  bests?: HangingBestEntry[];
   bestsOpen = false;
   keyHandler?: (event: KeyboardEvent) => void;
 
@@ -123,7 +123,7 @@ export class HangingRunPage {
     this.error = undefined;
     this.redraw();
     try {
-      const state = await apiGet<HangRunState>(`/runs/${this.runId}`);
+      const state = await apiGet<HangingRunState>(`/runs/${this.runId}`);
       this.run = state.run;
       if (state.run.status === 'finished') {
         this.showFinished();
@@ -142,7 +142,7 @@ export class HangingRunPage {
     this.redraw();
   };
 
-  beginExercise = (exercise: HangExercise) => {
+  beginExercise = (exercise: HangingExercise) => {
     this.exercise = exercise;
     this.chess = new Chess(exercise.fen);
     this.step = 'first';
@@ -332,14 +332,14 @@ export class HangingRunPage {
     return loose;
   };
 
-  submitAnswer = async (answer: HangAnswer) => {
+  submitAnswer = async (answer: HangingAnswer) => {
     const ex = this.exercise;
     if (!ex || this.busy) return;
     this.busy = true;
     this.error = undefined;
     this.redraw();
     try {
-      const result = await apiPost<HangAnswerResult>(`/runs/${this.runId}/answers`, {
+      const result = await apiPost<HangingAnswerResult>(`/runs/${this.runId}/answers`, {
         exerciseId: ex.id,
         answer,
       });
@@ -395,7 +395,7 @@ export class HangingRunPage {
     this.stopTimer();
     this.redraw();
     try {
-      const run = await apiPost<HangRun>(`/runs/${this.runId}/finish`);
+      const run = await apiPost<HangingRun>(`/runs/${this.runId}/finish`);
       this.run = run;
       this.showFinished();
       await this.loadBests();
@@ -414,7 +414,7 @@ export class HangingRunPage {
     this.error = undefined;
     this.redraw();
     try {
-      const result = await apiPost<HangStartResult>('/runs', { mode: run.mode });
+      const result = await apiPost<HangingStartResult>('/runs', { mode: run.mode });
       page(`/endpoint/hanging/run/${result.run.id}`);
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
@@ -479,7 +479,7 @@ export class HangingRunPage {
 
   loadBests = async () => {
     try {
-      const overview = await apiGet<HangOverview>('/runs');
+      const overview = await apiGet<HangingOverview>('/runs');
       this.bests = overview.best;
     } catch {
       // Personal bests are supplementary; never break the run over them.

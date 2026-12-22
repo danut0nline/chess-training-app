@@ -2,15 +2,15 @@
 // from the imported Lichess puzzle library, and the answers stay on the server
 // so the client never receives them.
 import { Chess, type Move, type PieceSymbol, type Square } from 'chess.js';
-import type { HangAnswer, HangColor, HangExerciseType, HangPrompt } from '../shared/hanging.ts';
+import type { HangingAnswer, HangingColor, HangingExerciseType, HangingPrompt } from '../shared/hanging.ts';
 import type { Db } from './db.ts';
 import { pickPuzzles, puzzlesByIds } from './puzzles.ts';
 
 export interface GeneratedExercise {
-  type: HangExerciseType;
+  type: HangingExerciseType;
   fen: string;
-  payload: HangPrompt;
-  answer: HangAnswer;
+  payload: HangingPrompt;
+  answer: HangingAnswer;
   puzzleRating?: number;
   puzzleDeviation?: number;
 }
@@ -181,7 +181,7 @@ export const variationBlunderFromFen = (
   if (!legal.length) return undefined;
   const answerMove = legal.find(reply => reply.promotion === (answer.promotion ?? 'q')) ?? legal[0];
 
-  const winningColor: HangColor = game.turn() === 'w' ? 'white' : 'black';
+  const winningColor: HangingColor = game.turn() === 'w' ? 'white' : 'black';
   const see = answerMove.captured !== undefined ? seeCapture(game, answer.from, answer.to) : 0;
   try {
     game.move(
@@ -210,7 +210,7 @@ export const variationBlunderFromFen = (
 export const loosePiecesFromFen = (fen: string): GeneratedExercise | undefined => {
   const game = parseFen(fen);
   if (!game) return undefined;
-  const colors: HangColor[] = Math.random() < 0.5 ? ['white', 'black'] : ['black', 'white'];
+  const colors: HangingColor[] = Math.random() < 0.5 ? ['white', 'black'] : ['black', 'white'];
   for (const color of colors) {
     const side = color === 'white' ? 'w' : 'b';
     const pieces: Square[] = [];
@@ -241,7 +241,7 @@ export const loosePiecesFromFen = (fen: string): GeneratedExercise | undefined =
  */
 export const generateExercise = async (
   db: Db,
-  type: HangExerciseType,
+  type: HangingExerciseType,
   desiredPlies?: number,
   themes: string[] = [],
 ): Promise<GeneratedExercise | undefined> => {

@@ -10,7 +10,7 @@ import type { WoodpeckerSet } from '../../../shared/woodpecker';
 import { apiPost } from '../../woodpecker/api';
 import { fetchStatsDashboard, StatsApiError } from '../../stats/api';
 import { fetchAppRatingOverview } from '../../rating/api';
-import { Stats } from '../stats';
+import { StatsPage } from '../stats';
 
 vi.mock('page', () => ({ default: vi.fn() }));
 vi.mock('../../woodpecker/api', () => ({ apiPost: vi.fn() }));
@@ -74,8 +74,8 @@ describe('Stats page', () => {
       redraw,
     }) as unknown as App;
 
-  const render = async (): Promise<Stats> => {
-    const page = new Stats(app(), me);
+  const render = async (): Promise<StatsPage> => {
+    const page = new StatsPage(app(), me);
     await vi.waitFor(() => expect(document.body.textContent).toContain('Ratings & stats'));
     return page;
   };

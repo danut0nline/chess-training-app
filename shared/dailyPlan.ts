@@ -1,6 +1,6 @@
 // DTOs shared between the Hono backend and the Snabbdom frontend.
 
-import type { HangExercise, HangExerciseType } from './hanging';
+import type { HangingExercise, HangingExerciseType } from './hanging';
 import type { PuzzleAttemptInput, PuzzleResult, PuzzleRunItem, SectionCount } from './puzzle';
 
 export type DailyPlanKind = 'review' | 'rating' | 'calculation' | 'blind' | 'hanging';
@@ -39,7 +39,7 @@ export interface DailyPlanSummary {
 export interface DailyPlanItem {
   position: number;
   kind: DailyPlanKind;
-  hangingType?: HangExerciseType;
+  hangingType?: HangingExerciseType;
   puzzleId: string;
   rating: number;
   themes: string[];
@@ -60,7 +60,7 @@ export interface DailyPlanRunPuzzle extends PuzzleRunItem {
   position: number;
   index: number;
   total: number;
-  hanging?: HangExercise;
+  hanging?: HangingExercise;
 }
 
 export interface DailyPlanNext {

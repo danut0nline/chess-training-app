@@ -9,39 +9,39 @@ import { generateExercise } from './hangingExercises.ts';
 import { ratingEventStatement } from './rating.ts';
 import { HANG_PATTERN, HANG_POINTS, HANG_TIME_LIMIT_MS } from '../shared/hanging.ts';
 import type {
-  HangAnswer,
-  HangBestEntry,
-  HangExercise,
-  HangExerciseType,
-  HangMode,
-  HangOverview,
-  HangPrompt,
-  HangRun,
-  HangRunState,
-  HangStartResult,
+  HangingAnswer,
+  HangingBestEntry,
+  HangingExercise,
+  HangingExerciseType,
+  HangingMode,
+  HangingOverview,
+  HangingPrompt,
+  HangingRun,
+  HangingRunState,
+  HangingStartResult,
 } from '../shared/hanging.ts';
 
-const EXERCISE_TYPES: HangExerciseType[] = ['oneMoveBlunder', 'variationBlunder', 'loosePieces'];
+const EXERCISE_TYPES: HangingExerciseType[] = ['oneMoveBlunder', 'variationBlunder', 'loosePieces'];
 const UCI_MOVE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 const SQUARE = /^[a-h][1-8]$/;
 
 type ParsedAnswer = { kind: 'moves'; moves: string[] } | { kind: 'squares'; squares: string[] };
 
-const parseMode = (value: unknown): HangMode | undefined =>
+const parseMode = (value: unknown): HangingMode | undefined =>
   value === 'timed' || value === 'untimed' ? value : undefined;
 
-const parseExerciseType = (value: unknown): HangExerciseType =>
+const parseExerciseType = (value: unknown): HangingExerciseType =>
   value === 'variationBlunder' || value === 'loosePieces' ? value : 'oneMoveBlunder';
 
 const turnColor = (fen: string): 'white' | 'black' => (fen.split(' ')[1] === 'b' ? 'black' : 'white');
 
-const exerciseDto = (row: Row): HangExercise => ({
+const exerciseDto = (row: Row): HangingExercise => ({
   id: String(row.id),
   position: Number(row.position),
   type: parseExerciseType(row.type),
   fen: String(row.fen),
   orientation: turnColor(String(row.fen)),
-  prompt: JSON.parse(String(row.payload)) as HangPrompt,
+  prompt: JSON.parse(String(row.payload)) as HangingPrompt,
 });
 
 const parseAnswer = (value: unknown): ParsedAnswer | { error: string } => {
@@ -72,7 +72,7 @@ const parseAnswer = (value: unknown): ParsedAnswer | { error: string } => {
   return { error: 'answer must be moves or squares' };
 };
 
-const answersMatch = (stored: HangAnswer, submitted: ParsedAnswer): boolean => {
+const answersMatch = (stored: HangingAnswer, submitted: ParsedAnswer): boolean => {
   if (stored.kind === 'moves' && submitted.kind === 'moves')
     return (
       stored.moves.length === submitted.moves.length &&
@@ -116,7 +116,7 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     return reloadRun(String(run.id));
   };
 
-  const mapRun = async (row: Row): Promise<HangRun> => {
+  const mapRun = async (row: Row): Promise<HangingRun> => {
     const stats = await db.execute({
       sql: `SELECT type,
               SUM(CASE WHEN solved_at IS NOT NULL THEN 1 ELSE 0 END) AS solved,
@@ -142,7 +142,7 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
 
   // Creates and persists the next exercise of the run's pattern. Returns
   // undefined when no exercise could be generated from the puzzle library.
-  const serveNext = async (run: Row): Promise<HangExercise | undefined> => {
+  const serveNext = async (run: Row): Promise<HangingExercise | undefined> => {
     const runId = String(run.id);
     const countRes = await db.execute({
       sql: 'SELECT COUNT(*) AS n FROM hanging_exercises WHERE run_id = ?',
@@ -189,7 +189,7 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     };
   };
 
-  const pendingExercise = async (runId: string): Promise<HangExercise | undefined> => {
+  const pendingExercise = async (runId: string): Promise<HangingExercise | undefined> => {
     const res = await db.execute({
       sql: `SELECT * FROM hanging_exercises WHERE run_id = ? AND solved_at IS NULL
             ORDER BY position DESC LIMIT 1`,
@@ -224,7 +224,7 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
       await db.execute({ sql: 'DELETE FROM hanging_runs WHERE id = ?', args: [id] });
       return c.json({ error: 'No exercise could be generated. Is the puzzle library imported?' }, 503);
     }
-    return c.json({ run: await mapRun(run), exercise } satisfies HangStartResult, 201);
+    return c.json({ run: await mapRun(run), exercise } satisfies HangingStartResult, 201);
   });
 
   app.get('/runs', async c => {
@@ -239,7 +239,7 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
             LIMIT 10`,
       args: [userId],
     });
-    const best: HangBestEntry[] = bestRes.rows.map(row => ({
+    const best: HangingBestEntry[] = bestRes.rows.map(row => ({
       runId: String(row.id),
       score: Number(row.score),
       solved: Number(row.solved ?? 0),
@@ -249,9 +249,9 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
       sql: 'SELECT * FROM hanging_runs WHERE user_id = ? ORDER BY started_at DESC LIMIT 10',
       args: [userId],
     });
-    const recent: HangRun[] = [];
+    const recent: HangingRun[] = [];
     for (const row of recentRes.rows) recent.push(await mapRun(row));
-    return c.json({ best, recent } satisfies HangOverview);
+    return c.json({ best, recent } satisfies HangingOverview);
   });
 
   app.get('/runs/:id', async c => {
@@ -259,10 +259,10 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     if (!found) return c.json({ error: 'Not found' }, 404);
     const runRow = await autoFinish(found);
     const run = await mapRun(runRow);
-    if (run.status === 'finished') return c.json({ run } satisfies HangRunState);
+    if (run.status === 'finished') return c.json({ run } satisfies HangingRunState);
     let exercise = await pendingExercise(run.id);
     if (!exercise) exercise = await serveNext(runRow);
-    return c.json((exercise ? { run, exercise } : { run }) satisfies HangRunState);
+    return c.json((exercise ? { run, exercise } : { run }) satisfies HangingRunState);
   });
 
   app.post('/runs/:id/answers', async c => {
@@ -294,7 +294,7 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     const parsed = parseAnswer(input.answer);
     if ('error' in parsed) return c.json({ error: parsed.error }, 422);
 
-    const stored = JSON.parse(String(exercise.answer)) as HangAnswer;
+    const stored = JSON.parse(String(exercise.answer)) as HangingAnswer;
     if (!answersMatch(stored, parsed)) {
       const now = Date.now();
       await db.batch(
@@ -347,7 +347,7 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     );
 
     const run = await mapRun(await reloadRun(String(runRow.id)));
-    let nextExercise: HangExercise | undefined;
+    let nextExercise: HangingExercise | undefined;
     try {
       nextExercise = await serveNext(await reloadRun(String(runRow.id)));
     } catch (err) {

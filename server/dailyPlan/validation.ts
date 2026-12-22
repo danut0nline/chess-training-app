@@ -6,7 +6,7 @@ import {
   type DailyPlanAttemptInput,
   type DailyPlanSettings,
 } from '../../shared/dailyPlan.ts';
-import type { HangAnswer } from '../../shared/hanging.ts';
+import type { HangingAnswer } from '../../shared/hanging.ts';
 import { parsePlayedMoves } from '../puzzleValidation.ts';
 
 const MAX_ATTEMPT_MS = 60 * 60 * 1000;
@@ -20,7 +20,7 @@ export interface DailyPlanSettingsUpdate {
 export interface DailyHangingAttemptInput {
   date: string;
   exerciseId: string;
-  answer: HangAnswer;
+  answer: HangingAnswer;
 }
 
 const toInt = (value: unknown, min: number): number | undefined => {
@@ -117,7 +117,7 @@ export const validateHangingAttempt = (body: unknown): DailyHangingAttemptInput 
   return { error: 'answer must be moves or squares' };
 };
 
-export const hangAnswersMatch = (expected: HangAnswer, actual: HangAnswer): boolean => {
+export const hangAnswersMatch = (expected: HangingAnswer, actual: HangingAnswer): boolean => {
   if (expected.kind !== actual.kind) return false;
   if (expected.kind === 'moves' && actual.kind === 'moves')
     return (

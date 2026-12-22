@@ -144,7 +144,7 @@ describe('ReviewRunPage', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('Loading puzzle...'));
     // Re8# hands the turn to Black, but the board must not flip.
     expect(page.board?.state.orientation).toBe('white');
-    expect(document.querySelector('.puzzle-board .spinner-border')).toBeTruthy();
+    expect(document.querySelector('.woodpecker-board .spinner-border')).toBeTruthy();
 
     resolveNext({ ...next, total: 2, puzzle: { ...next.puzzle!, id: 'p2' } });
     await vi.waitFor(() => expect(page.next?.puzzle?.id).toBe('p2'));

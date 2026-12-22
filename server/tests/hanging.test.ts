@@ -8,12 +8,12 @@ import { createSession } from '../sessions.ts';
 import { generateExercise, seeCapture, type GeneratedExercise } from '../hangingExercises.ts';
 import { HANG_POINTS, HANG_TIME_LIMIT_MS } from '../../shared/hanging.ts';
 import type {
-  HangAnswer,
-  HangAnswerResult,
-  HangOverview,
-  HangRun,
-  HangRunState,
-  HangStartResult,
+  HangingAnswer,
+  HangingAnswerResult,
+  HangingOverview,
+  HangingRun,
+  HangingRunState,
+  HangingStartResult,
 } from '../../shared/hanging.ts';
 
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
@@ -229,7 +229,7 @@ describe('hanging api', { timeout: 30_000 }, () => {
 
     const created = await postJson(app, cookie, '/api/hanging/runs', { mode: 'timed' });
     expect(created.status).toBe(201);
-    const start = await jsonOf<HangStartResult>(created);
+    const start = await jsonOf<HangingStartResult>(created);
     expect(start.run.mode).toBe('timed');
     expect(start.run.status).toBe('active');
     expect(start.run.score).toBe(0);
@@ -244,7 +244,7 @@ describe('hanging api', { timeout: 30_000 }, () => {
     expect(start.exercise).not.toHaveProperty('answer');
     expect(start.exercise.orientation).toBe(start.exercise.fen.split(' ')[1] === 'b' ? 'black' : 'white');
 
-    const loaded = await getJson<HangRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
+    const loaded = await getJson<HangingRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
     expect(loaded.run.id).toBe(start.run.id);
     expect(loaded.exercise?.id).toBe(start.exercise.id);
 
@@ -253,7 +253,7 @@ describe('hanging api', { timeout: 30_000 }, () => {
       answer: { kind: 'moves', moves: ['a1a2', 'a1a2'] },
     });
     expect(wrong.status).toBe(200);
-    const wrongResult = await jsonOf<HangAnswerResult>(wrong);
+    const wrongResult = await jsonOf<HangingAnswerResult>(wrong);
     expect(wrongResult.correct).toBe(false);
     expect(wrongResult.run.score).toBe(0);
     expect(wrongResult.run.byType.find(stat => stat.type === 'oneMoveBlunder')?.wrong).toBe(1);
@@ -262,13 +262,13 @@ describe('hanging api', { timeout: 30_000 }, () => {
       sql: 'SELECT answer FROM hanging_exercises WHERE id = ?',
       args: [start.exercise.id],
     });
-    const answer = JSON.parse(String(stored.rows[0].answer)) as HangAnswer;
+    const answer = JSON.parse(String(stored.rows[0].answer)) as HangingAnswer;
     const correct = await postJson(app, cookie, `/api/hanging/runs/${start.run.id}/answers`, {
       exerciseId: start.exercise.id,
       answer,
     });
     expect(correct.status).toBe(200);
-    const correctResult = await jsonOf<HangAnswerResult>(correct);
+    const correctResult = await jsonOf<HangingAnswerResult>(correct);
     expect(correctResult.correct).toBe(true);
     expect(correctResult.run.score).toBe(HANG_POINTS.oneMoveBlunder);
     expect(correctResult.run.solved).toBe(1);
@@ -289,11 +289,11 @@ describe('hanging api', { timeout: 30_000 }, () => {
 
     const finishedRes = await postJson(app, cookie, `/api/hanging/runs/${start.run.id}/finish`, {});
     expect(finishedRes.status).toBe(200);
-    const finished = await jsonOf<HangRun>(finishedRes);
+    const finished = await jsonOf<HangingRun>(finishedRes);
     expect(finished.status).toBe('finished');
     expect(finished.finishedAt).toBeDefined();
 
-    const overview = await getJson<HangOverview>(app, cookie, '/api/hanging/runs');
+    const overview = await getJson<HangingOverview>(app, cookie, '/api/hanging/runs');
     expect(overview.recent.map(run => run.id)).toContain(start.run.id);
     expect(overview.best).toHaveLength(1);
     expect(overview.best[0].runId).toBe(start.run.id);
@@ -303,14 +303,14 @@ describe('hanging api', { timeout: 30_000 }, () => {
 
   it('scores a concurrently answered exercise only once', async () => {
     const { app, db, cookie } = await setup([{ fen: T1_FEN, moves: '' }]);
-    const start = await jsonOf<HangStartResult>(
+    const start = await jsonOf<HangingStartResult>(
       await postJson(app, cookie, '/api/hanging/runs', { mode: 'untimed' }),
     );
     const stored = await db.execute({
       sql: 'SELECT answer FROM hanging_exercises WHERE id = ?',
       args: [start.exercise.id],
     });
-    const answer = JSON.parse(String(stored.rows[0].answer)) as HangAnswer;
+    const answer = JSON.parse(String(stored.rows[0].answer)) as HangingAnswer;
     const submit = () =>
       postJson(app, cookie, `/api/hanging/runs/${start.run.id}/answers`, {
         exerciseId: start.exercise.id,
@@ -320,7 +320,7 @@ describe('hanging api', { timeout: 30_000 }, () => {
     const responses = await Promise.all([submit(), submit()]);
     expect(responses.map(res => res.status).sort()).toEqual([200, 409]);
 
-    const state = await getJson<HangRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
+    const state = await getJson<HangingRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
     expect(state.run.score).toBe(HANG_POINTS.oneMoveBlunder);
     expect(state.run.solved).toBe(1);
   });
@@ -330,7 +330,7 @@ describe('hanging api', { timeout: 30_000 }, () => {
     const invalidMode = await postJson(app, cookie, '/api/hanging/runs', { mode: 'blitz' });
     expect(invalidMode.status).toBe(422);
 
-    const start = await jsonOf<HangStartResult>(
+    const start = await jsonOf<HangingStartResult>(
       await postJson(app, cookie, '/api/hanging/runs', { mode: 'untimed' }),
     );
     const oneMove = await postJson(app, cookie, `/api/hanging/runs/${start.run.id}/answers`, {
@@ -354,20 +354,20 @@ describe('hanging api', { timeout: 30_000 }, () => {
     const { app, cookie } = await setup();
     const res = await postJson(app, cookie, '/api/hanging/runs', { mode: 'timed' });
     expect(res.status).toBe(503);
-    const overview = await getJson<HangOverview>(app, cookie, '/api/hanging/runs');
+    const overview = await getJson<HangingOverview>(app, cookie, '/api/hanging/runs');
     expect(overview.recent).toHaveLength(0);
   });
 
   it('auto-finishes an expired timed run and refuses further answers', async () => {
     const { app, db, cookie } = await setup([{ fen: T1_FEN, moves: '' }]);
-    const start = await jsonOf<HangStartResult>(
+    const start = await jsonOf<HangingStartResult>(
       await postJson(app, cookie, '/api/hanging/runs', { mode: 'timed' }),
     );
     await db.execute({
       sql: 'UPDATE hanging_runs SET started_at = ? WHERE id = ?',
       args: [Date.now() - HANG_TIME_LIMIT_MS - 1, start.run.id],
     });
-    const state = await getJson<HangRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
+    const state = await getJson<HangingRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
     expect(state.run.status).toBe('finished');
     expect(state.run.finishedAt).toBeDefined();
     expect(state.exercise).toBeUndefined();
@@ -380,7 +380,7 @@ describe('hanging api', { timeout: 30_000 }, () => {
 
   it('does not expose another user run', async () => {
     const { app, db, cookie } = await setup([{ fen: T1_FEN, moves: '' }]);
-    const start = await jsonOf<HangStartResult>(
+    const start = await jsonOf<HangingStartResult>(
       await postJson(app, cookie, '/api/hanging/runs', { mode: 'untimed' }),
     );
     const now = Date.now();

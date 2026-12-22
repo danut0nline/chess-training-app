@@ -117,10 +117,10 @@ export default function (app: App) {
     ),
   );
   page('/endpoint/stats', _ =>
-    withAuth(me => void load(import('./page/stats'), ({ Stats }) => new Stats(app, me).redraw())),
+    withAuth(me => void load(import('./page/stats'), ({ StatsPage }) => new StatsPage(app, me).redraw())),
   );
   page('/endpoint/rating', _ =>
-    withAuth(me => void load(import('./page/stats'), ({ Stats }) => new Stats(app, me).redraw())),
+    withAuth(me => void load(import('./page/stats'), ({ StatsPage }) => new StatsPage(app, me).redraw())),
   );
   page('/endpoint/help', _ => void load(import('./page/help'), ({ Help }) => new Help(app).redraw()));
   page('/too-many-requests', _ => app.tooManyRequests());

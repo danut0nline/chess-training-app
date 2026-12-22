@@ -6,11 +6,11 @@ import type { Key } from '@lichess-org/chessground/types';
 import type { App } from '../../app';
 import type { Me } from '../../auth';
 import type {
-  HangBestEntry,
-  HangExercise,
-  HangOverview,
-  HangRun,
-  HangRunState,
+  HangingBestEntry,
+  HangingExercise,
+  HangingOverview,
+  HangingRun,
+  HangingRunState,
 } from '../../../shared/hanging';
 import { apiGet, apiPost } from '../../hanging/api';
 import { HangingPage } from '../hanging';
@@ -25,7 +25,7 @@ const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 // White rook a2 has no defender; the kings are ignored.
 const LOOSE_FEN = '4k3/8/8/8/8/8/R7/4K3 w - - 0 1';
 
-const makeRun = (overrides: Partial<HangRun> = {}): HangRun => ({
+const makeRun = (overrides: Partial<HangingRun> = {}): HangingRun => ({
   id: 'r1',
   mode: 'untimed',
   status: 'active',
@@ -40,7 +40,7 @@ const makeRun = (overrides: Partial<HangRun> = {}): HangRun => ({
   ...overrides,
 });
 
-const oneMoveExercise: HangExercise = {
+const oneMoveExercise: HangingExercise = {
   id: 'e1',
   position: 1,
   type: 'oneMoveBlunder',
@@ -49,7 +49,7 @@ const oneMoveExercise: HangExercise = {
   prompt: { kind: 'oneMoveBlunder', san: 'e4' },
 };
 
-const variationExercise: HangExercise = {
+const variationExercise: HangingExercise = {
   id: 'v1',
   position: 2,
   type: 'variationBlunder',
@@ -58,7 +58,7 @@ const variationExercise: HangExercise = {
   prompt: { kind: 'variationBlunder', lineSan: ['1. e4', '1... e5'], winningColor: 'white' },
 };
 
-const looseExercise: HangExercise = {
+const looseExercise: HangingExercise = {
   id: 'l1',
   position: 3,
   type: 'loosePieces',
@@ -67,7 +67,7 @@ const looseExercise: HangExercise = {
   prompt: { kind: 'loosePieces', color: 'white' },
 };
 
-const overview: HangOverview = {
+const overview: HangingOverview = {
   best: [{ runId: 'b1', score: 42, solved: 12, finishedAt: Date.UTC(2026, 0, 1) }],
   recent: [
     makeRun({ id: 'r1', mode: 'timed', status: 'active' }),
@@ -156,8 +156,8 @@ describe("Don't hang your pieces", () => {
 
   describe('run page', () => {
     const renderRun = async (
-      state: HangRunState,
-      options: { best?: HangBestEntry[]; ready?: () => void } = {},
+      state: HangingRunState,
+      options: { best?: HangingBestEntry[]; ready?: () => void } = {},
     ): Promise<HangingRunPage> => {
       vi.mocked(apiGet).mockImplementation(async (path: string) => {
         if (path === '/runs') return { best: options.best ?? [], recent: [] } as never;

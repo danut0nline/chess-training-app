@@ -32,7 +32,7 @@ Implementation todo for a drill inspired by https://qchess.net/donthangyourpiece
 ## Shared DTOs (`shared/hanging.ts`)
 
 - [x] Exercise types, modes, points per type, time limit, labels.
-- [x] `HangRun`, `HangExercise` (answers stripped), `HangAnswer` union (`moves` for T1, `squares` for T2/T3), leaderboard entry.
+- [x] `HangingRun`, `HangingExercise` (answers stripped), `HangingAnswer` union (`moves` for T1, `squares` for T2/T3), leaderboard entry.
 
 ## API (`server/hanging.ts`, mounted at `/api/hanging` in `server/app.ts`)
 
