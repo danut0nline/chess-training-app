@@ -135,7 +135,6 @@ describe('DailyPlanRunPage', () => {
   const app = () =>
     ({
       auth: { me, refreshPuzzleRating: vi.fn(async () => {}) },
-      config: { lichessHost: 'https://lichess.org' },
       redraw,
     }) as unknown as App;
 
@@ -150,7 +149,7 @@ describe('DailyPlanRunPage', () => {
       nextCalls++;
       return (nextCalls === 1 ? first : after) as never;
     });
-    const page = new DailyPlanRunPage(app(), me);
+    const page = new DailyPlanRunPage(app());
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
     return page;
   };
@@ -266,7 +265,7 @@ describe('DailyPlanRunPage', () => {
       nextCalls++;
       return (nextCalls === 1 ? nextReview : pendingNext) as never;
     });
-    const page = new DailyPlanRunPage(app(), me);
+    const page = new DailyPlanRunPage(app());
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap piece')).toBeTruthy());
     // The opponent's setup move leaves the user (White) to move.
     expect(page.board?.state.orientation).toBe('white');

@@ -5,7 +5,7 @@ import type { Api } from '@lichess-org/chessground/api';
 import type { Config } from '@lichess-org/chessground/config';
 import type { Dests, Key } from '@lichess-org/chessground/types';
 import { App } from '../app';
-import { apiUrl, type Me } from '../auth';
+import { apiUrl } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { turnIndicator } from '../view/turnIndicator';
@@ -42,7 +42,6 @@ const PROMOTION_PIECES: [string, string][] = [
 
 export class WoodpeckerRunPage {
   readonly app: App;
-  readonly me: Me;
   readonly runId: string;
   next?: NextPuzzle;
   session?: PuzzleSession;
@@ -80,9 +79,8 @@ export class WoodpeckerRunPage {
   syncing = false;
   error?: string;
 
-  constructor(app: App, me: Me, runId: string) {
+  constructor(app: App, runId: string) {
     this.app = app;
-    this.me = me;
     this.runId = runId;
     setSoundEnabled(this.soundOn);
     this.load();

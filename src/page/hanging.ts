@@ -1,7 +1,6 @@
 import { h, type VNode } from 'snabbdom';
 import page from 'page';
 import { App } from '../app';
-import type { Me } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
@@ -17,14 +16,12 @@ const modeLabel = (mode: HangingMode): string => HANG_MODES.find(option => optio
 
 export class HangingPage {
   readonly app: App;
-  readonly me: Me;
   overview?: HangingOverview;
   error?: string;
   busyMode?: HangingMode;
 
-  constructor(app: App, me: Me) {
+  constructor(app: App) {
     this.app = app;
-    this.me = me;
     void this.load();
   }
 

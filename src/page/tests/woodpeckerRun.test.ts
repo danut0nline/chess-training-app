@@ -98,7 +98,6 @@ describe('WoodpeckerRunPage', () => {
   const app = () =>
     ({
       auth: { me, refreshPuzzleRating: vi.fn(async () => {}) },
-      config: { lichessHost: 'https://lichess.org' },
       redraw,
     }) as unknown as App;
 
@@ -109,7 +108,7 @@ describe('WoodpeckerRunPage', () => {
       nextCalls++;
       return (nextCalls === 1 ? puzzle : after) as never;
     });
-    const page = new WoodpeckerRunPage(app(), me, 'run1');
+    const page = new WoodpeckerRunPage(app(), 'run1');
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
     return page;
   };
@@ -505,7 +504,7 @@ describe('WoodpeckerRunPage', () => {
       nextCalls++;
       return (nextCalls === 1 ? next : pendingNext) as never;
     });
-    const page = new WoodpeckerRunPage(app(), me, 'run1');
+    const page = new WoodpeckerRunPage(app(), 'run1');
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap piece')).toBeTruthy());
     // The opponent's setup move leaves the user (White) to move.
     expect(page.board?.state.orientation).toBe('white');
@@ -529,7 +528,7 @@ describe('WoodpeckerRunPage', () => {
       lastError: 'Lichess puzzle submission failed (500)',
       needsReconnect: true,
     });
-    const page = new WoodpeckerRunPage(app(), me, 'run1');
+    const page = new WoodpeckerRunPage(app(), 'run1');
     await vi.waitFor(() => expect(document.body.textContent).toContain('Lichess sync: 0 sent · 1 pending'));
     expect(document.body.textContent).toContain('Lichess puzzle submission failed (500)');
     const reconnect = document.querySelector<HTMLAnchorElement>('a.ms-2');

@@ -5,7 +5,7 @@ import type { Api } from '@lichess-org/chessground/api';
 import type { Config } from '@lichess-org/chessground/config';
 import type { Dests, Key } from '@lichess-org/chessground/types';
 import { App } from '../app';
-import { apiUrl, type Me } from '../auth';
+import { apiUrl } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { turnIndicator } from '../view/turnIndicator';
@@ -84,7 +84,6 @@ const sameSet = (a: string[], b: string[]): boolean => {
 
 export class DailyPlanRunPage {
   readonly app: App;
-  readonly me: Me;
   planDate = localPlanDate();
   next?: DailyPlanNext;
   session?: PuzzleSession;
@@ -139,9 +138,8 @@ export class DailyPlanRunPage {
   syncing = false;
   error?: string;
 
-  constructor(app: App, me: Me) {
+  constructor(app: App) {
     this.app = app;
-    this.me = me;
     setSoundEnabled(this.soundOn);
     this.load();
     this.loadSubmissions();

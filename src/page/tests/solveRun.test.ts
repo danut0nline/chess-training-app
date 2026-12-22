@@ -93,7 +93,6 @@ describe('SolveRunPage', () => {
   const app = () =>
     ({
       auth: { me, refreshPuzzleRating: vi.fn(async () => {}) },
-      config: { lichessHost: 'https://lichess.org' },
       redraw,
     }) as unknown as App;
 
@@ -109,7 +108,7 @@ describe('SolveRunPage', () => {
       nextCalls++;
       return (nextCalls === 1 ? first : after) as never;
     });
-    const page = new SolveRunPage(app(), me, 's1', blindMode);
+    const page = new SolveRunPage(app(), 's1', blindMode);
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
     if (blindMode) await vi.waitFor(() => expect(page.blindGameLoading).toBe(false));
     return page;
@@ -317,7 +316,7 @@ describe('SolveRunPage', () => {
       nextCalls++;
       return (nextCalls === 1 ? nextNormal : pendingNext) as never;
     });
-    const page = new SolveRunPage(app(), me, 's1');
+    const page = new SolveRunPage(app(), 's1');
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap piece')).toBeTruthy());
     // The opponent's setup move leaves the user (White) to move.
     expect(page.board?.state.orientation).toBe('white');

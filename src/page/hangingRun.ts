@@ -6,7 +6,6 @@ import type { Api } from '@lichess-org/chessground/api';
 import type { Config } from '@lichess-org/chessground/config';
 import type { Dests, Key } from '@lichess-org/chessground/types';
 import { App } from '../app';
-import type { Me } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { turnIndicator } from '../view/turnIndicator';
@@ -60,7 +59,6 @@ const sameSet = (a: string[], b: string[]): boolean => {
 
 export class HangingRunPage {
   readonly app: App;
-  readonly me: Me;
   readonly runId: string;
   run?: HangingRun;
   exercise?: HangingExercise;
@@ -90,9 +88,8 @@ export class HangingRunPage {
   bestsOpen = false;
   keyHandler?: (event: KeyboardEvent) => void;
 
-  constructor(app: App, me: Me, runId: string) {
+  constructor(app: App, runId: string) {
     this.app = app;
-    this.me = me;
     this.runId = runId;
     setSoundEnabled(this.soundOn);
     this.keyHandler = (event: KeyboardEvent) => this.onKeyDown(event);

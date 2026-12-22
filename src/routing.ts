@@ -1,12 +1,11 @@
 import { App } from './app';
 import page from 'page';
-import type { Me } from './auth';
 import { BASE_PATH } from './util';
 import { loadingBody } from './view/util';
 
 export default function (app: App) {
-  const withAuth = (f: (me: Me) => void) => {
-    if (app.auth.me) f(app.auth.me);
+  const withAuth = (f: () => void) => {
+    if (app.auth.me) f();
     else page('/login');
   };
 
@@ -39,88 +38,82 @@ export default function (app: App) {
   });
   page('/endpoint/daily-plan', _ =>
     withAuth(
-      me => void load(import('./page/dailyPlan'), ({ DailyPlanPage }) => new DailyPlanPage(app, me).redraw()),
+      () => void load(import('./page/dailyPlan'), ({ DailyPlanPage }) => new DailyPlanPage(app).redraw()),
     ),
   );
   page('/endpoint/daily-plan/run', _ =>
     withAuth(
-      me =>
+      () =>
         void load(import('./page/dailyPlanRun'), ({ DailyPlanRunPage }) =>
-          new DailyPlanRunPage(app, me).redraw(),
+          new DailyPlanRunPage(app).redraw(),
         ),
     ),
   );
   page('/endpoint/solve', _ =>
-    withAuth(me => void load(import('./page/solve'), ({ SolvePage }) => new SolvePage(app, me).redraw())),
+    withAuth(() => void load(import('./page/solve'), ({ SolvePage }) => new SolvePage(app).redraw())),
   );
   page('/endpoint/solve/runs/:id', ctx =>
     withAuth(
-      me =>
+      () =>
         void load(import('./page/solveRun'), ({ SolveRunPage }) =>
-          new SolveRunPage(app, me, ctx.params.id).redraw(),
+          new SolveRunPage(app, ctx.params.id).redraw(),
         ),
     ),
   );
   page('/endpoint/blind', _ =>
-    withAuth(
-      me => void load(import('./page/solve'), ({ SolvePage }) => new SolvePage(app, me, true).redraw()),
-    ),
+    withAuth(() => void load(import('./page/solve'), ({ SolvePage }) => new SolvePage(app, true).redraw())),
   );
   page('/endpoint/blind/runs/:id', ctx =>
     withAuth(
-      me =>
+      () =>
         void load(import('./page/solveRun'), ({ SolveRunPage }) =>
-          new SolveRunPage(app, me, ctx.params.id, true).redraw(),
+          new SolveRunPage(app, ctx.params.id, true).redraw(),
         ),
     ),
   );
   page('/endpoint/woodpecker', _ =>
-    withAuth(
-      me => void load(import('./page/woodpecker'), ({ Woodpecker }) => new Woodpecker(app, me).redraw()),
-    ),
+    withAuth(() => void load(import('./page/woodpecker'), ({ Woodpecker }) => new Woodpecker(app).redraw())),
   );
   page('/endpoint/woodpecker/sets/:id', ctx =>
     withAuth(
-      me =>
+      () =>
         void load(import('./page/woodpeckerSet'), ({ WoodpeckerSetPage }) =>
-          new WoodpeckerSetPage(app, me, ctx.params.id).redraw(),
+          new WoodpeckerSetPage(app, ctx.params.id).redraw(),
         ),
     ),
   );
   page('/endpoint/woodpecker/runs/:id', ctx =>
     withAuth(
-      me =>
+      () =>
         void load(import('./page/woodpeckerRun'), ({ WoodpeckerRunPage }) =>
-          new WoodpeckerRunPage(app, me, ctx.params.id).redraw(),
+          new WoodpeckerRunPage(app, ctx.params.id).redraw(),
         ),
     ),
   );
   page('/endpoint/review', _ =>
-    withAuth(me => void load(import('./page/review'), ({ Review }) => new Review(app, me).redraw())),
+    withAuth(() => void load(import('./page/review'), ({ Review }) => new Review(app).redraw())),
   );
   page('/endpoint/review/run', _ =>
     withAuth(
-      me => void load(import('./page/reviewRun'), ({ ReviewRunPage }) => new ReviewRunPage(app, me).redraw()),
+      () => void load(import('./page/reviewRun'), ({ ReviewRunPage }) => new ReviewRunPage(app).redraw()),
     ),
   );
   page('/endpoint/hanging', _ =>
-    withAuth(
-      me => void load(import('./page/hanging'), ({ HangingPage }) => new HangingPage(app, me).redraw()),
-    ),
+    withAuth(() => void load(import('./page/hanging'), ({ HangingPage }) => new HangingPage(app).redraw())),
   );
   page('/endpoint/hanging/run/:id', ctx =>
     withAuth(
-      me =>
+      () =>
         void load(import('./page/hangingRun'), ({ HangingRunPage }) =>
-          new HangingRunPage(app, me, ctx.params.id).redraw(),
+          new HangingRunPage(app, ctx.params.id).redraw(),
         ),
     ),
   );
   page('/endpoint/stats', _ =>
-    withAuth(me => void load(import('./page/stats'), ({ StatsPage }) => new StatsPage(app, me).redraw())),
+    withAuth(() => void load(import('./page/stats'), ({ StatsPage }) => new StatsPage(app).redraw())),
   );
   page('/endpoint/rating', _ =>
-    withAuth(me => void load(import('./page/stats'), ({ StatsPage }) => new StatsPage(app, me).redraw())),
+    withAuth(() => void load(import('./page/stats'), ({ StatsPage }) => new StatsPage(app).redraw())),
   );
   page('/endpoint/help', _ => void load(import('./page/help'), ({ Help }) => new Help(app).redraw()));
   page('/too-many-requests', _ => app.tooManyRequests());

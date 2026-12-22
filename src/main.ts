@@ -5,16 +5,12 @@ import 'bootstrap/js/dist/dropdown.js';
 import '@lichess-org/chessground/assets/chessground.base.css';
 import '@lichess-org/chessground/assets/chessground.brown.css';
 import routing from './routing';
-import { App, type Config } from './app';
-
-const config: Config = {
-  lichessHost: 'https://lichess.org',
-};
+import { App } from './app';
 
 async function attach(element: HTMLDivElement) {
   const patch = init([attributesModule, eventListenersModule, classModule]);
 
-  const app = new App(config, redraw);
+  const app = new App(redraw);
 
   let vnode = patch(element, loadingBody());
 
