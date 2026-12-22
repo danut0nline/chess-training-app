@@ -12,13 +12,6 @@ vi.mock('../../solve/api', () => ({
   apiGet: vi.fn(),
   apiPost: vi.fn(),
   apiDelete: vi.fn(),
-  SolveApiError: class SolveApiError extends Error {
-    needsReconnect: boolean;
-    constructor(message: string, needsReconnect = false) {
-      super(message);
-      this.needsReconnect = needsReconnect;
-    }
-  },
 }));
 vi.mock('page', () => ({ default: vi.fn() }));
 

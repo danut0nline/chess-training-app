@@ -5,7 +5,8 @@ import { apiUrl, type Me } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
-import { apiDelete, apiGet, apiPost, SolveApiError } from '../solve/api';
+import { apiDelete, apiGet, apiPost } from '../solve/api';
+import { ApiError } from '../api/client';
 import { themeLabel } from '../woodpecker/util';
 import type { LichessPuzzleActivity } from '../../shared/lichess';
 import {
@@ -92,7 +93,7 @@ export class SolvePage {
       page(`${this.blindMode ? '/endpoint/blind' : '/endpoint/solve'}/runs/${session.id}`);
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
-      this.errorNeedsReconnect = err instanceof SolveApiError && err.needsReconnect;
+      this.errorNeedsReconnect = err instanceof ApiError && err.needsReconnect;
       this.busy = false;
       this.redraw();
     }
