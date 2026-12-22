@@ -5,6 +5,7 @@ import type { Me } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
+import { errorMessage } from '../util';
 import { apiDelete, apiGet, apiPost } from '../woodpecker/api';
 import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
 import type { RoundStat, Run, WoodpeckerSet } from '../../shared/woodpecker';
@@ -33,7 +34,7 @@ export class WoodpeckerSetPage {
       this.set = data.set;
       this.runs = data.runs;
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
     }
     this.redraw();
   };
@@ -46,7 +47,7 @@ export class WoodpeckerSetPage {
       const run = await apiPost<Run>(`/sets/${this.id}/runs`);
       page(`/endpoint/woodpecker/runs/${run.id}`);
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
       this.busy = false;
       this.redraw();
     }
@@ -58,7 +59,7 @@ export class WoodpeckerSetPage {
       await apiDelete(`/sets/${this.id}`);
       page('/endpoint/woodpecker');
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
       this.redraw();
     }
   };

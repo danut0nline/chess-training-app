@@ -5,6 +5,8 @@ import type { Me } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
+import { table } from '../view/components';
+import { errorMessage } from '../util';
 import { apiGet, apiPost } from '../hanging/api';
 import {
   HANG_MODES,
@@ -35,7 +37,7 @@ export class HangingPage {
       this.overview = await apiGet<HangingOverview>('/runs');
       this.error = undefined;
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
     }
     this.redraw();
   };
@@ -49,7 +51,7 @@ export class HangingPage {
       const result = await apiPost<HangingStartResult>('/runs', { mode });
       page(`/endpoint/hanging/run/${result.run.id}`);
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
       this.busyMode = undefined;
       this.redraw();
     }
@@ -123,6 +125,7 @@ export class HangingPage {
         String(entry.solved),
         timeFormat(new Date(entry.finishedAt)),
       ]),
+      true,
     );
   };
 
@@ -146,26 +149,7 @@ export class HangingPage {
           run.status === 'active' ? 'Resume' : 'View',
         ),
       ]),
+      true,
     );
   };
 }
-
-const table = (headers: string[], rows: (string | VNode)[][]) =>
-  h('table.table.table-sm.table-striped.align-middle.mb-4', [
-    h(
-      'thead',
-      h(
-        'tr',
-        headers.map(header => h('th', header)),
-      ),
-    ),
-    h(
-      'tbody',
-      rows.map(row =>
-        h(
-          'tr',
-          row.map(cell => h('td', cell)),
-        ),
-      ),
-    ),
-  ]);

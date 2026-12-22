@@ -4,6 +4,7 @@ import { App } from '../app';
 import { apiUrl, type Me } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
+import { errorMessage } from '../util';
 import { apiGet, apiPost } from '../dailyPlan/api';
 import { formatPercent } from '../woodpecker/util';
 import {
@@ -48,7 +49,7 @@ export class DailyPlanPage {
       this.plan = await apiGet<DailyPlan>(`/overview?date=${encodeURIComponent(this.date)}`);
       this.settings = this.plan.settings;
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
     }
     this.redraw();
   };
@@ -89,7 +90,7 @@ export class DailyPlanPage {
         ? 'Settings saved and applied to today’s plan.'
         : 'Settings saved for future plans. Today’s plan has already started and remains unchanged.';
     } catch (err) {
-      this.settingsError = err instanceof Error ? err.message : String(err);
+      this.settingsError = errorMessage(err);
     }
     this.savingSettings = false;
     this.redraw();

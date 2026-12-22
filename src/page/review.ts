@@ -5,6 +5,8 @@ import type { Me } from '../auth';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { timeFormat } from '../view/util';
+import { statCard } from '../view/components';
+import { errorMessage } from '../util';
 import { apiGet } from '../review/api';
 import { themeLabel } from '../woodpecker/util';
 import type { ReviewCard, ReviewOverview } from '../../shared/review';
@@ -35,7 +37,7 @@ export class Review {
     try {
       this.overview = await apiGet<ReviewOverview>('/overview');
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
     }
     this.redraw();
   };
@@ -62,9 +64,9 @@ export class Review {
     if (!overview) return h('div.m-5', h('div.spinner-border', { attrs: { role: 'status' } }));
     return h('div', [
       h('div.row.mb-4', [
-        statCard('Due now', String(overview.due)),
-        statCard('Cards', String(overview.total)),
-        statCard('Next review', overview.nextDueAt ? dueLabel(overview.nextDueAt) : '-'),
+        statCard('Due now', String(overview.due), 'col-md-4'),
+        statCard('Cards', String(overview.total), 'col-md-4'),
+        statCard('Next review', overview.nextDueAt ? dueLabel(overview.nextDueAt) : '-', 'col-md-4'),
       ]),
       h('div.d-flex.flex-wrap.gap-2.mb-4', [
         h(
@@ -133,12 +135,3 @@ export class Review {
     ]);
   };
 }
-
-const statCard = (label: string, value: string) =>
-  h(
-    'div.col-md-4.mb-2',
-    h(
-      'div.card.text-center',
-      h('div.card-body', [h('div.display-6', value), h('div.text-body-secondary', label)]),
-    ),
-  );

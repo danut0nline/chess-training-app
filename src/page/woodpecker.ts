@@ -6,6 +6,7 @@ import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import * as form from '../view/form';
 import { href } from '../view/util';
+import { errorMessage } from '../util';
 import { apiGet, apiPost } from '../woodpecker/api';
 import { themeLabel } from '../woodpecker/util';
 import { THEMES, WOODPECKER_MODES } from '../../shared/woodpecker';
@@ -52,7 +53,7 @@ export class Woodpecker {
       this.sets = sets;
       this.library = library;
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
     }
     this.redraw();
   };
@@ -100,7 +101,7 @@ export class Woodpecker {
         this.ratingMax = String(data.ratingMax);
       }
     } catch (err) {
-      this.weaknessLoadError = err instanceof Error ? err.message : String(err);
+      this.weaknessLoadError = errorMessage(err);
     }
     this.loadingWeaknesses = false;
     this.redraw();
@@ -123,7 +124,7 @@ export class Woodpecker {
       });
       page(`/endpoint/woodpecker/sets/${set.id}`);
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = errorMessage(err);
       this.busy = false;
       this.redraw();
     }
