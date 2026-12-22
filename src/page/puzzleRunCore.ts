@@ -1,0 +1,1055 @@
+import { h, type VNode } from 'snabbdom';
+import { Chessground } from '@lichess-org/chessground';
+import type { Api } from '@lichess-org/chessground/api';
+import type { Config } from '@lichess-org/chessground/config';
+import type { Dests, Key } from '@lichess-org/chessground/types';
+import { App } from '../app';
+import { apiUrl } from '../auth';
+import { turnIndicator } from '../view/turnIndicator';
+import { boardAppearanceStyle } from '../board/themes';
+import { playBoardSound, setSoundEnabled } from '../board/sounds';
+import { PuzzleSession } from '../puzzle/session';
+import { formatDuration, themeLabel } from '../woodpecker/util';
+import { COMPLETE_CALCULATION_MOVE_MS } from '../../shared/woodpecker';
+import type { LichessSubmissionSummary } from '../../shared/lichess';
+import type { PuzzleRunItem } from '../../shared/puzzle';
+import { RUN_TIMER_COUNTDOWN_MS, RUN_TIMER_TICK_MS, RunTimer, setTimerText } from './runTimer';
+import { BoardSettingsCore } from './boardSettings';
+import { errorMessage } from '../util';
+import {
+  BLIND_HIDDEN_PLIES_KEY,
+  MAX_BLIND_HIDDEN_PLIES,
+  PROMOTION_PIECES,
+  loadBlindHiddenPlies,
+} from '../puzzle/ui';
+import { BlindSquareControls } from '../view/blindSquareControls';
+import { syncAttemptExtras } from './attemptSync';
+
+export type RunPhase = 'playing' | 'choice' | 'practice' | 'solution';
+
+export interface RunFeedback {
+  kind: 'success' | 'danger' | 'info';
+  text: string;
+}
+
+/**
+ * Shared machinery for the puzzle run pages (solve, daily plan, Woodpecker and
+ * review): board lifecycle, run clock, pause/resume, move handling, promotion
+ * picker, blind-tactics controls and Lichess submission status.
+ *
+ * Pages keep their own data loading, endpoint calls, attempt submission and
+ * mode-specific rules; everything else lives here.
+ */
+export abstract class PuzzleRunCore extends BoardSettingsCore {
+  readonly app: App;
+
+  session?: PuzzleSession;
+  board?: Api;
+  boardEl?: HTMLElement;
+  promotionOverlayEl?: HTMLElement;
+  boardOrientation?: 'white' | 'black';
+  loading = false;
+  timerEl?: HTMLElement;
+  timer?: RunTimer;
+  startedAt = 0;
+  paused = false;
+  pausedAt = 0;
+  pausedMs = 0;
+  timerWasRunning = false;
+  moveDeadlineAt?: number;
+  pausedMoveRemainingMs?: number;
+  phase: RunPhase = 'playing';
+  pendingPromotion?: { from: string; to: string };
+  practiceSolved = false;
+  showPuzzleRatingThemes = false;
+  solutionSan?: string[];
+  feedback?: RunFeedback;
+  attemptSent = false;
+  pendingAttempt?: Promise<boolean>;
+  submissions?: LichessSubmissionSummary;
+  syncing = false;
+  finishing = false;
+  error?: string;
+  isActive = true;
+
+  blindFrozenFen?: string;
+  blindStartTurn?: 'w' | 'b';
+  blindStartMoveNumber = 1;
+  blindInitialMoves: string[] = [];
+  blindSelectedFrom?: string;
+  blindLegalDests: string[] = [];
+  blindSquareControls = new BlindSquareControls();
+  blindRevealed = false;
+  blindHiddenPlies = loadBlindHiddenPlies();
+  blindActiveHiddenPlies = this.blindHiddenPlies;
+  blindGameLoading = false;
+  blindGameError?: string;
+  blindGameRequestId = 0;
+
+  constructor(app: App) {
+    super();
+    this.app = app;
+    setSoundEnabled(this.soundOn);
+  }
+
+  redraw = () => {
+    if (this.isActive) this.app.redraw(this.render());
+  };
+
+  destroy = () => {
+    this.isActive = false;
+    this.stopTimer();
+    this.stopBoardResize();
+  };
+
+  abstract render(): VNode;
+
+  protected abstract load(): Promise<void>;
+
+  abstract isCompleteCalculation(): boolean;
+
+  protected abstract currentPuzzle(): PuzzleRunItem | undefined;
+
+  /** Sends one attempt to the page's endpoint and folds the response back into its state. */
+  protected abstract submitAttempt(
+    puzzle: PuzzleRunItem,
+    result: 'solved' | 'failed',
+    durationMs: number,
+  ): Promise<void>;
+
+  protected abstract fetchSubmissions(): Promise<LichessSubmissionSummary | undefined>;
+
+  protected abstract retrySubmissionSync(): Promise<LichessSubmissionSummary | undefined>;
+
+  protected abstract renderHeader(): VNode | undefined;
+
+  protected abstract renderActions(): VNode | undefined;
+
+  protected abstract puzzleTitle(): string;
+
+  // --- mode hooks ----------------------------------------------------------
+
+  protected isBlind(): boolean {
+    return false;
+  }
+
+  protected hasBoardPosition(): boolean {
+    return Boolean(this.session);
+  }
+
+  protected puzzleBadge(): VNode | undefined {
+    return undefined;
+  }
+
+  protected showRatingThemesToggle(): boolean {
+    return Boolean(this.currentPuzzle());
+  }
+
+  promptText(): string {
+    if (this.isCompleteCalculation() && this.phase === 'playing') {
+      if (this.session && this.session.userMovesPlayed > 0)
+        return 'Complete calculation: 3 seconds per move.';
+      return 'Complete calculation: unlimited time before your first move.';
+    }
+    return 'Find the best move for the side to move.';
+  }
+
+  protected wrongMoveText(): string {
+    return 'Wrong move - puzzle failed. It has been added to your review queue.';
+  }
+
+  protected timeoutFeedbackText(): string {
+    return 'Time expired - puzzle failed. It has been added to your review queue.';
+  }
+
+  protected practiceSolvedText(): string {
+    return 'Solved in practice - not counted in the plan.';
+  }
+
+  protected retryFeedbackText(): string {
+    return 'Retry mode - this will not be counted in the plan.';
+  }
+
+  protected blindHiddenPliesTitle(): string {
+    return 'How many plies should be hidden? (Updates next Tactic)';
+  }
+
+  protected blindHiddenPliesHelp(): string {
+    return `The next puzzle will begin ${this.blindHiddenPlies} plies before its tactical position.`;
+  }
+
+  // --- run clock -----------------------------------------------------------
+
+  togglePuzzleRatingThemes = () => {
+    this.showPuzzleRatingThemes = !this.showPuzzleRatingThemes;
+    this.redraw();
+  };
+
+  elapsedMs = (): number => {
+    const end = this.paused ? this.pausedAt : Date.now();
+    return Math.min(Math.max(0, end - this.startedAt - this.pausedMs), 60 * 60 * 1000);
+  };
+
+  timerDisplayText = (): string => {
+    if (this.isCompleteCalculation()) {
+      if (this.pausedMoveRemainingMs !== undefined)
+        return `${(this.pausedMoveRemainingMs / 1000).toFixed(1)}s`;
+      if (this.moveDeadlineAt !== undefined) {
+        const remaining = Math.max(0, this.moveDeadlineAt - Date.now());
+        return `${(remaining / 1000).toFixed(1)}s`;
+      }
+      if (this.session && this.session.userMovesPlayed === 0 && !this.attemptSent) return '∞';
+    }
+    return formatDuration(this.elapsedMs());
+  };
+
+  updateTimerText = () => {
+    setTimerText(this.timerEl, this.timerDisplayText());
+  };
+
+  startMoveCountdown = () => {
+    this.moveDeadlineAt = Date.now() + COMPLETE_CALCULATION_MOVE_MS;
+    this.pausedMoveRemainingMs = undefined;
+    this.updateTimerText();
+    // Switch to the fast cadence right away so the tenths never go stale.
+    this.timer?.restart();
+  };
+
+  checkMoveTimeout = (): boolean => {
+    if (
+      !this.isCompleteCalculation() ||
+      this.phase !== 'playing' ||
+      this.attemptSent ||
+      this.paused ||
+      this.moveDeadlineAt === undefined
+    )
+      return false;
+    if (Date.now() < this.moveDeadlineAt) return false;
+    void this.handleTimeout();
+    return true;
+  };
+
+  handleTimeout = async () => {
+    if (this.phase !== 'playing' || this.attemptSent || this.pendingAttempt) return;
+    this.moveDeadlineAt = undefined;
+    this.pausedMoveRemainingMs = undefined;
+    this.pendingPromotion = undefined;
+    this.phase = 'choice';
+    this.feedback = { kind: 'danger', text: this.timeoutFeedbackText() };
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    playBoardSound('wrong');
+    this.updateTimerText();
+    this.redraw();
+    const pending = this.postAttempt('failed');
+    this.pendingAttempt = pending;
+    await pending;
+  };
+
+  startTimer = () => {
+    if (!this.isActive) return;
+    this.stopTimer();
+    this.updateTimerText();
+    this.timer = new RunTimer({
+      tick: () => {
+        if (this.attemptSent || this.paused) return false;
+        if (this.timerEl && !this.checkMoveTimeout()) this.updateTimerText();
+        return !this.attemptSent && !this.paused;
+      },
+      delay: () => (this.moveDeadlineAt !== undefined ? RUN_TIMER_COUNTDOWN_MS : RUN_TIMER_TICK_MS),
+    });
+    this.timer.start();
+  };
+
+  stopTimer = () => {
+    this.timer?.stop();
+    this.timer = undefined;
+  };
+
+  // --- pause / resume ------------------------------------------------------
+
+  canPause = (): boolean =>
+    !this.attemptSent && (this.phase === 'playing' || (this.phase === 'practice' && !this.practiceSolved));
+
+  pause = () => {
+    if (this.paused || !this.canPause()) return;
+    this.paused = true;
+    this.pausedAt = Date.now();
+    this.timerWasRunning = Boolean(this.timer);
+    this.stopTimer();
+    if (this.moveDeadlineAt !== undefined) {
+      this.pausedMoveRemainingMs = Math.max(0, this.moveDeadlineAt - this.pausedAt);
+      this.moveDeadlineAt = undefined;
+    }
+    this.pendingPromotion = undefined;
+    this.updateTimerText();
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.redraw();
+  };
+
+  resume = () => {
+    if (!this.paused) return;
+    const now = Date.now();
+    this.pausedMs += Math.max(0, now - this.pausedAt);
+    this.paused = false;
+    this.pausedAt = 0;
+    if (this.pausedMoveRemainingMs !== undefined) {
+      this.moveDeadlineAt = now + this.pausedMoveRemainingMs;
+      this.pausedMoveRemainingMs = undefined;
+    }
+    this.syncBoard();
+    if (this.timerWasRunning) this.startTimer();
+    this.timerWasRunning = false;
+    this.updateTimerText();
+    this.checkMoveTimeout();
+    this.redraw();
+  };
+
+  togglePause = () => {
+    if (this.paused) this.resume();
+    else this.pause();
+  };
+
+  // --- board lifecycle -----------------------------------------------------
+
+  syncBoard(): void {
+    if (!this.hasBoardPosition()) return;
+    if (this.board) this.board.set(this.boardConfig());
+    else if (this.boardEl) this.board = Chessground(this.boardEl, this.boardConfig());
+  }
+
+  boardConfig(): Config {
+    const session = this.session!;
+    const frozen = this.isBlind() && !this.blindRevealed;
+    const fen = frozen ? this.blindFrozenFen! : this.isBlind() ? session.solutionFen() : session.fen();
+    return {
+      fen,
+      orientation: this.boardOrientation ?? session.orientation(),
+      turnColor: fen.split(' ')[1] === 'w' ? 'white' : 'black',
+      movable: {
+        color: this.isBlind() ? undefined : session.turn() === 'w' ? 'white' : 'black',
+        free: false,
+        dests: (this.isBlind() ? new Map() : session.dests()) as Dests,
+        events: { after: (orig, dest) => this.onMove(orig, dest) },
+      },
+      lastMove:
+        !frozen && session.lastMove
+          ? [session.lastMove.orig as Key, session.lastMove.dest as Key]
+          : undefined,
+      animation: { enabled: true, duration: 200 },
+      highlight: { lastMove: true, check: true },
+      draggable: { enabled: true, showGhost: true },
+    };
+  }
+
+  protected resetBlindState = (puzzleFen: string) => {
+    this.blindInitialMoves = [];
+    this.blindSelectedFrom = undefined;
+    this.blindLegalDests = [];
+    this.blindRevealed = false;
+    this.blindGameError = undefined;
+    this.blindGameLoading = this.isBlind();
+    this.blindActiveHiddenPlies = this.blindHiddenPlies;
+    this.setBlindBoardStart(puzzleFen);
+  };
+
+  /** Resets the clock and per-puzzle state, then starts the timer and board. */
+  protected startPuzzleRun = () => {
+    this.startedAt = Date.now();
+    this.paused = false;
+    this.pausedAt = 0;
+    this.pausedMs = 0;
+    this.timerWasRunning = false;
+    this.moveDeadlineAt = undefined;
+    this.pausedMoveRemainingMs = undefined;
+    this.phase = 'playing';
+    this.pendingPromotion = undefined;
+    this.practiceSolved = false;
+    this.solutionSan = undefined;
+    this.feedback = undefined;
+    this.attemptSent = false;
+    this.pendingAttempt = undefined;
+    if (this.isBlind()) this.updateTimerText();
+    else this.startTimer();
+    this.syncBoard();
+    if (this.session?.lastMove) playBoardSound(this.session.lastMove.capture ? 'capture' : 'move');
+  };
+
+  // --- moves ---------------------------------------------------------------
+
+  onMove(orig: Key, dest: Key): void {
+    const session = this.session;
+    if (!session || this.pendingPromotion || this.paused) return;
+    if (this.phase === 'choice' || this.phase === 'solution' || this.practiceSolved) return;
+    if (this.phase === 'playing' && this.attemptSent) return;
+    if (this.checkMoveTimeout()) return;
+    if (session.needsPromotion(orig, dest)) {
+      this.pendingPromotion = { from: orig, to: dest };
+      this.board?.set({ movable: { dests: new Map() } });
+      this.redraw();
+      return;
+    }
+    this.applyMove(orig, dest);
+  }
+
+  applyMove = (from: string, to: string, promotion?: string) => {
+    const session = this.session;
+    if (!session) return;
+    const result = session.play(from, to, promotion);
+    if (result === 'illegal') {
+      this.syncBoard();
+      return;
+    }
+    this.blindSelectedFrom = undefined;
+    this.blindLegalDests = [];
+    if (result === 'wrong') {
+      this.handleWrong();
+      return;
+    }
+    this.syncBoard();
+    playBoardSound(session.lastUserMove?.capture ? 'capture' : 'move');
+    if (result === 'correct') {
+      setTimeout(() => {
+        if (this.isActive && this.session === session)
+          playBoardSound(session.lastMove?.capture ? 'capture' : 'move');
+      }, 120);
+    }
+    if (this.phase === 'practice') {
+      this.practiceSolved = result === 'solved';
+      if (this.practiceSolved) {
+        if (this.isBlind()) {
+          this.blindRevealed = true;
+          this.syncBoard();
+        }
+        this.feedback = { kind: 'success', text: this.practiceSolvedText() };
+        this.board?.set({ movable: { color: undefined, dests: new Map() } });
+        playBoardSound('success');
+      }
+    } else if (result === 'solved') this.finishSolved();
+    else if (this.phase === 'playing' && this.isCompleteCalculation()) this.startMoveCountdown();
+    this.redraw();
+  };
+
+  handleWrong = async () => {
+    this.syncBoard(); // undo the wrong move on the board
+    playBoardSound('wrong');
+    if (this.phase === 'practice') {
+      if (this.isBlind()) {
+        this.phase = 'choice';
+        this.feedback = {
+          kind: 'info',
+          text: 'Not the solution move - retry or show the solution.',
+        };
+      } else this.feedback = { kind: 'info', text: 'Not the solution move - try again (not counted).' };
+      this.redraw();
+      return;
+    }
+    this.moveDeadlineAt = undefined;
+    this.pausedMoveRemainingMs = undefined;
+    this.phase = 'choice';
+    this.feedback = { kind: 'danger', text: this.wrongMoveText() };
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.redraw();
+    const pending = this.postAttempt('failed');
+    this.pendingAttempt = pending;
+    await pending;
+  };
+
+  finishSolved = async () => {
+    const solvedMs = this.elapsedMs();
+    if (this.isBlind()) {
+      this.blindRevealed = true;
+      this.solutionSan = this.session?.solutionSan() ?? [];
+      this.syncBoard();
+    }
+    this.moveDeadlineAt = undefined;
+    this.pausedMoveRemainingMs = undefined;
+    this.feedback = { kind: 'success', text: `Solved in ${formatDuration(solvedMs)}.` };
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    playBoardSound('success');
+    this.stopTimer();
+    this.updateTimerText();
+    const pending = this.postAttempt('solved', false);
+    this.pendingAttempt = pending;
+    const recorded = await pending;
+    if (!this.isActive) return;
+    // Solving correctly moves on by itself; do not advance if recording failed.
+    if (recorded) await this.nextPuzzle();
+  };
+
+  postAttempt = async (result: 'solved' | 'failed', redraw = true): Promise<boolean> => {
+    const puzzle = this.currentPuzzle();
+    if (this.attemptSent || !puzzle || !this.session) return false;
+    this.attemptSent = true;
+    this.stopTimer();
+    this.updateTimerText();
+    const durationMs = this.elapsedMs();
+    let recorded = false;
+    try {
+      await this.submitAttempt(puzzle, result, durationMs);
+      if (!this.isActive) return false;
+      recorded = true;
+    } catch (err) {
+      if (!this.isActive) return false;
+      this.feedback = { kind: 'danger', text: errorMessage(err) };
+    }
+    if (recorded) await syncAttemptExtras(this.app.auth, this.loadSubmissions);
+    if (redraw || !recorded) this.redraw();
+    return recorded;
+  };
+
+  retry = () => {
+    const puzzle = this.currentPuzzle();
+    if (!puzzle || this.paused) return;
+    this.phase = 'practice';
+    this.practiceSolved = false;
+    this.moveDeadlineAt = undefined;
+    this.pausedMoveRemainingMs = undefined;
+    this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
+    this.boardOrientation = this.session.orientation();
+    this.blindSelectedFrom = undefined;
+    this.blindLegalDests = [];
+    this.blindRevealed = false;
+    this.feedback = { kind: 'info', text: this.retryFeedbackText() };
+    this.syncBoard();
+    this.updateTimerText();
+    this.redraw();
+  };
+
+  showSolution = () => {
+    this.phase = 'solution';
+    this.solutionSan = this.session?.solutionSan() ?? [];
+    if (this.isBlind()) this.blindRevealed = true;
+    this.feedback = { kind: 'info', text: 'Solution shown.' };
+    if (this.isBlind()) this.syncBoard();
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.redraw();
+  };
+
+  nextPuzzle = async () => {
+    if (this.loading) return;
+    this.loading = true;
+    this.redraw();
+    // Ensure a failed attempt is recorded before fetching the next puzzle.
+    if (this.pendingAttempt) await this.pendingAttempt;
+    if (!this.isActive) return;
+    await this.load();
+  };
+
+  // --- promotion -----------------------------------------------------------
+
+  choosePromotion = (role: string) => {
+    if (this.paused || this.checkMoveTimeout()) return;
+    const pending = this.pendingPromotion;
+    this.pendingPromotion = undefined;
+    if (!pending) return;
+    // Remove the picker before applying the move so no stale choice pieces
+    // can remain visible if move handling is interrupted.
+    this.redraw();
+    if (this.promotionOverlayEl) {
+      this.promotionOverlayEl.remove();
+      this.promotionOverlayEl = undefined;
+    }
+    this.applyMove(pending.from, pending.to, role);
+    // Clear the promotion picker immediately, regardless of the move result.
+    this.redraw();
+  };
+
+  cancelPromotion = () => {
+    this.pendingPromotion = undefined;
+    this.syncBoard();
+    this.redraw();
+  };
+
+  // --- blind tactics -------------------------------------------------------
+
+  setBlindBoardStart = (fen: string) => {
+    const fields = fen.split(' ');
+    this.blindFrozenFen = fen;
+    this.blindStartTurn = fields[1] === 'b' ? 'b' : 'w';
+    this.blindStartMoveNumber = Number(fields[5]) || 1;
+  };
+
+  setBlindHiddenPlies = (event: Event) => {
+    const input = event.target as HTMLInputElement;
+    if (!input.value.trim()) return;
+    const parsed = Number(input.value);
+    if (!Number.isFinite(parsed)) return;
+    this.blindHiddenPlies = Math.max(0, Math.min(MAX_BLIND_HIDDEN_PLIES, Math.floor(parsed)));
+    localStorage.setItem(BLIND_HIDDEN_PLIES_KEY, String(this.blindHiddenPlies));
+    input.value = String(this.blindHiddenPlies);
+    this.redraw();
+  };
+
+  clickBlindSquare = (square: string) => {
+    const session = this.session;
+    const playing = this.phase === 'playing' && !this.attemptSent;
+    const practice = this.phase === 'practice' && !this.practiceSolved;
+    if (
+      !this.isBlind() ||
+      !session ||
+      this.paused ||
+      this.loading ||
+      this.blindGameLoading ||
+      (!playing && !practice)
+    )
+      return;
+
+    if (this.blindSelectedFrom && this.blindLegalDests.includes(square)) {
+      const from = this.blindSelectedFrom;
+      this.blindSelectedFrom = undefined;
+      this.blindLegalDests = [];
+      if (session.needsPromotion(from, square)) {
+        this.pendingPromotion = { from, to: square };
+        this.redraw();
+        return;
+      }
+      this.applyMove(from, square);
+      return;
+    }
+
+    if (this.blindSelectedFrom === square) {
+      this.blindSelectedFrom = undefined;
+      this.blindLegalDests = [];
+      this.redraw();
+      return;
+    }
+
+    const destinations = session
+      .legalMoves()
+      .filter(move => move.from === square)
+      .map(move => move.to);
+    if (destinations.length) {
+      this.blindSelectedFrom = square;
+      this.blindLegalDests = [...new Set(destinations)];
+      this.feedback = undefined;
+    } else {
+      this.blindSelectedFrom = undefined;
+      this.blindLegalDests = [];
+    }
+    this.redraw();
+  };
+
+  flipBlindBoard = () => {
+    if (!this.isBlind() || !this.boardOrientation) return;
+    this.boardOrientation = this.boardOrientation === 'white' ? 'black' : 'white';
+    this.syncBoard();
+    this.redraw();
+  };
+
+  giveUpBlindPuzzle = async () => {
+    if (!this.isBlind() || this.phase !== 'playing' || this.attemptSent || this.pendingAttempt) return;
+    this.phase = 'choice';
+    this.feedback = {
+      kind: 'danger',
+      text: 'You gave up - puzzle failed. It has been added to your review queue.',
+    };
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.redraw();
+    const pending = this.postAttempt('failed');
+    this.pendingAttempt = pending;
+    await pending;
+  };
+
+  // --- submission status ---------------------------------------------------
+
+  loadSubmissions = async (redraw = true) => {
+    try {
+      const summary = await this.fetchSubmissions();
+      if (!this.isActive) return;
+      if (summary) {
+        this.submissions = summary;
+        if (redraw) this.redraw();
+      }
+    } catch {
+      // Submission status is supplementary; never break the trainer over it.
+    }
+  };
+
+  retrySubmissions = async () => {
+    if (this.syncing) return;
+    this.syncing = true;
+    this.redraw();
+    try {
+      const summary = await this.retrySubmissionSync();
+      if (!this.isActive) return;
+      if (summary) this.submissions = summary;
+    } catch (err) {
+      if (!this.isActive) return;
+      const message = errorMessage(err);
+      this.submissions = {
+        sent: this.submissions?.sent ?? 0,
+        pending: this.submissions?.pending ?? 0,
+        lastError: message,
+        needsReconnect: this.submissions?.needsReconnect ?? false,
+      };
+    }
+    this.syncing = false;
+    this.redraw();
+  };
+
+  // --- shared rendering ----------------------------------------------------
+
+  protected renderTurnIndicator(): VNode | undefined {
+    return this.session ? turnIndicator(this.session.turn() === 'w' ? 'white' : 'black') : undefined;
+  }
+
+  renderBoard = (): VNode =>
+    h(
+      'div.woodpecker-board',
+      {
+        attrs: {
+          style: `width: ${this.boardSize}px; max-width: 100%; ${boardAppearanceStyle(this.boardTheme, this.pieceSet)};`,
+          'data-board': this.boardTheme,
+          'data-piece-set': this.pieceSet,
+        },
+        hook: {
+          insert: vnode => {
+            this.boardWrapEl = vnode.elm as HTMLElement;
+          },
+          destroy: () => {
+            this.stopBoardResize();
+            this.boardWrapEl = undefined;
+          },
+        },
+      },
+      [
+        h('div.cg-wrap', {
+          hook: {
+            insert: vnode => {
+              this.boardEl = vnode.elm as HTMLElement;
+              if (this.hasBoardPosition()) this.board = Chessground(this.boardEl, this.boardConfig());
+            },
+            destroy: () => {
+              this.stopTimer();
+              this.board?.destroy();
+              this.board = undefined;
+              this.boardEl = undefined;
+            },
+          },
+        }),
+        this.renderBlindSquareControls(),
+        this.renderPromotionOverlay(),
+        this.renderBoardLoadingOverlay(),
+        this.renderBoardPausedOverlay(),
+        this.renderResizeHandle(),
+      ],
+    );
+
+  protected renderBoardLoadingOverlay = (): VNode | undefined =>
+    this.loading || this.blindGameLoading
+      ? h(
+          'div.d-flex.align-items-center.justify-content-center',
+          {
+            attrs: {
+              role: 'status',
+              'aria-live': 'polite',
+              style:
+                'position: absolute; inset: 0; z-index: 14; background: rgba(0, 0, 0, 0.45); border-radius: var(--bs-border-radius);',
+            },
+          },
+          h('div.d-flex.flex-column.align-items-center.gap-2.text-white', [
+            h('div.spinner-border', { attrs: { 'aria-hidden': 'true' } }),
+            h('span.fw-semibold', this.blindGameLoading ? 'Loading full game...' : 'Loading puzzle...'),
+          ]),
+        )
+      : undefined;
+
+  protected renderBoardPausedOverlay = (): VNode | undefined =>
+    this.paused
+      ? h(
+          'div.d-flex.align-items-center.justify-content-center',
+          {
+            attrs: {
+              style:
+                'position: absolute; inset: 0; z-index: 11; background: rgba(0, 0, 0, 0.45); border-radius: var(--bs-border-radius);',
+            },
+          },
+          h('span.text-white.fs-4.fw-semibold', 'Paused'),
+        )
+      : undefined;
+
+  protected renderResizeHandle = (): VNode =>
+    h('button.board-resize-handle', {
+      attrs: {
+        type: 'button',
+        title: 'Drag to resize board',
+        'aria-label': 'Resize board',
+      },
+      on: {
+        mousedown: this.startBoardResize,
+        touchstart: this.startBoardResize,
+        keydown: this.resizeBoardKey,
+      },
+    });
+
+  renderPuzzle = (): VNode => {
+    const puzzle = this.currentPuzzle();
+    return h('div.d-flex.flex-wrap.gap-4.align-items-start.mt-4', [
+      h('div', { attrs: { style: 'max-width: 100%;' } }, [
+        this.renderTurnIndicator(),
+        this.isBlind() && !this.blindRevealed
+          ? h(
+              'p.text-body-secondary.small.mb-2',
+              'Frozen board — follow the move list as the position changes.',
+            )
+          : undefined,
+        this.renderBoard(),
+        this.renderBoardSettingsButton(),
+        this.renderBoardSettings(),
+      ]),
+      h('div', { attrs: { style: 'flex: 1 1 280px; min-width: 280px; max-width: 100%;' } }, [
+        this.renderHeader(),
+        h(
+          'div.card.mb-3',
+          h('div.card-body', [
+            h('div.d-flex.justify-content-between.align-items-center.mb-2', [
+              h('h3.card-title.mb-0', [this.puzzleTitle(), this.puzzleBadge()]),
+              this.showRatingThemesToggle()
+                ? h(
+                    'button.btn.btn-sm.btn-outline-secondary',
+                    {
+                      attrs: {
+                        type: 'button',
+                        'aria-expanded': this.showPuzzleRatingThemes ? 'true' : 'false',
+                      },
+                      on: { click: this.togglePuzzleRatingThemes },
+                    },
+                    this.showPuzzleRatingThemes ? 'Hide rating & themes' : 'Show rating & themes',
+                  )
+                : undefined,
+            ]),
+            puzzle && this.showPuzzleRatingThemes
+              ? h('div.mb-3', [
+                  h('span.badge.text-bg-secondary.me-1', `Rating ${puzzle.rating}`),
+                  ...puzzle.themes.map(t => h('span.badge.text-bg-secondary.me-1', themeLabel(t))),
+                ])
+              : undefined,
+            this.renderTimerSection(),
+            this.renderFeedbackSection(),
+            this.blindGameError
+              ? h(
+                  'div.alert.alert-warning',
+                  `${this.blindGameError} The puzzle can still be played from its starting position.`,
+                )
+              : undefined,
+            this.isBlind() ? this.renderBlindMoveList() : undefined,
+            this.renderSolutionSection(),
+            this.isBlind() ? this.renderBlindControls() : this.renderActions(),
+          ]),
+        ),
+      ]),
+    ]);
+  };
+
+  protected renderTimerSection = (): VNode =>
+    h('div.display-6.mb-3', {
+      hook: {
+        insert: vnode => {
+          this.timerEl = vnode.elm as HTMLElement;
+          this.updateTimerText();
+        },
+        destroy: () => {
+          this.timerEl = undefined;
+        },
+      },
+    });
+
+  protected renderFeedbackSection = (): VNode =>
+    this.paused
+      ? h('div.alert.alert-info', 'Paused - click Resume to continue.')
+      : this.feedback
+        ? h(`div.alert.alert-${this.feedback.kind}`, this.feedback.text)
+        : h('p.text-body-secondary', this.promptText());
+
+  protected renderSolutionSection = (): VNode | undefined =>
+    this.solutionSan
+      ? h('div.mb-3', [
+          h('strong.me-2', 'Solution:'),
+          ...this.solutionSan.map(san => h('span.badge.text-bg-success.me-1', san)),
+        ])
+      : undefined;
+
+  renderBlindMoveList = (): VNode => {
+    const moves = [...this.blindInitialMoves, ...(this.session?.game.history().slice(1) ?? [])];
+    const startTurn = this.blindStartTurn ?? 'w';
+    const initialPly = startTurn === 'w' ? 0 : 1;
+    return h('div.card.mb-3', [
+      h('div.card-body', [
+        h('h3.h5.card-title', 'In this position the following moves were played'),
+        moves.length
+          ? h(
+              'div.d-flex.flex-wrap.gap-2',
+              moves.map((san, index) => {
+                const ply = initialPly + index;
+                const moveNumber = this.blindStartMoveNumber + Math.floor(ply / 2);
+                const prefix =
+                  ply % 2 === 0
+                    ? `${moveNumber}. `
+                    : index === 0 && startTurn === 'b'
+                      ? `${moveNumber}... `
+                      : '';
+                return h('span.badge.text-bg-secondary.fs-5', `${prefix}${san}`);
+              }),
+            )
+          : h('p.text-body-secondary.mb-0', 'No moves have been played since the board froze.'),
+      ]),
+    ]);
+  };
+
+  renderBlindControls = (): VNode | undefined => {
+    if (this.paused || this.loading || this.blindGameLoading) return undefined;
+    return h('div', [
+      h('div.d-flex.flex-wrap.gap-2', [
+        h(
+          'button.btn.btn-sm.btn-outline-secondary',
+          { attrs: { type: 'button' }, on: { click: this.flipBlindBoard } },
+          'Flip board',
+        ),
+        this.phase === 'playing' && !this.attemptSent
+          ? h(
+              'button.btn.btn-sm.btn-outline-danger',
+              { attrs: { type: 'button' }, on: { click: this.giveUpBlindPuzzle } },
+              'Give up',
+            )
+          : undefined,
+        this.renderActions(),
+      ]),
+      h('div.mt-4', [
+        h('label.form-label', { attrs: { for: 'blind-hidden-plies' } }, this.blindHiddenPliesTitle()),
+        h('input#blind-hidden-plies.form-control', {
+          attrs: {
+            type: 'number',
+            min: '0',
+            max: String(MAX_BLIND_HIDDEN_PLIES),
+            step: '1',
+            value: String(this.blindHiddenPlies),
+            'aria-describedby': 'blind-hidden-plies-help',
+          },
+          on: { change: this.setBlindHiddenPlies },
+        }),
+        h('div#blind-hidden-plies-help.form-text', this.blindHiddenPliesHelp()),
+      ]),
+    ]);
+  };
+
+  renderBlindSquareControls = (): VNode | undefined => {
+    if (!this.isBlind() || this.blindRevealed || this.paused || this.loading || this.blindGameLoading)
+      return undefined;
+    const canMove =
+      (this.phase === 'playing' && !this.attemptSent) || (this.phase === 'practice' && !this.practiceSolved);
+    const possibleFrom = new Set(canMove ? (this.session?.legalMoves() ?? []).map(move => move.from) : []);
+    return this.blindSquareControls.render({
+      orientation: this.boardOrientation ?? 'white',
+      canMove,
+      possibleFrom,
+      selected: this.blindSelectedFrom,
+      destinations: this.blindLegalDests,
+      onClick: this.clickBlindSquare,
+    });
+  };
+
+  // Lichess-style promotion picker: the four pieces stacked over the promotion
+  // square, rendered with chessground's own piece styles on a full-board layer.
+  renderPromotionOverlay = (): VNode | undefined => {
+    const pending = this.pendingPromotion;
+    const session = this.session;
+    if (!pending || !session) return undefined;
+    const orientation = session.orientation();
+    const file = pending.to.charCodeAt(0) - 97;
+    const rank = Number(pending.to[1]) - 1;
+    const x = orientation === 'white' ? file : 7 - file;
+    const y = orientation === 'white' ? 7 - rank : rank;
+    const color = session.game.turn() === 'w' ? 'white' : 'black';
+    const step = (color === 'white') === (orientation === 'white') ? 1 : -1;
+    return h(
+      'div.cg-wrap.promotion-overlay',
+      {
+        key: 'promotion-overlay',
+        attrs: { style: 'position: absolute; inset: 0; z-index: 12;' },
+        hook: {
+          insert: vnode => {
+            this.promotionOverlayEl = vnode.elm as HTMLElement;
+          },
+          destroy: () => {
+            this.promotionOverlayEl = undefined;
+          },
+        },
+        on: {
+          click: (e: Event) => {
+            if (e.target === e.currentTarget) this.cancelPromotion();
+          },
+        },
+      },
+      PROMOTION_PIECES.map(([role, name], i) => {
+        // Opaque square-colored backdrop keeps the board (and its pieces)
+        // from showing through behind the stacked promotion choices.
+        const backdrop = (file + rank + i) % 2 === 0 ? '#b58863' : '#f0d9b5';
+        return h(`piece.${name}.${color}`, {
+          attrs: {
+            style: `transform: translate(${x * 100}%, ${(y + step * i) * 100}%); background-color: ${backdrop}; pointer-events: auto; cursor: pointer;`,
+          },
+          on: { click: () => this.choosePromotion(role) },
+        });
+      }),
+    );
+  };
+
+  renderPauseButton = () => {
+    if (!this.currentPuzzle()) return undefined;
+    if (!this.paused && !this.canPause()) return undefined;
+    return h(
+      'button.btn.btn-sm',
+      {
+        class: {
+          'btn-primary': this.paused,
+          'btn-outline-secondary': !this.paused,
+        },
+        attrs: { type: 'button' },
+        on: { click: this.togglePause },
+      },
+      this.paused ? 'Resume' : 'Pause',
+    );
+  };
+
+  renderSubmissionLine = () => {
+    const s = this.submissions;
+    if (!s) return undefined;
+    return h('p.text-body-secondary.small.mb-3', [
+      h('span', `Lichess sync: ${s.sent} sent · ${s.pending} pending`),
+      s.lastError ? h('span.text-danger.ms-2', `Last error: ${s.lastError}`) : undefined,
+      s.needsReconnect
+        ? h('a.ms-2', { attrs: { href: apiUrl('/api/auth/login') } }, 'Reconnect Lichess')
+        : undefined,
+    ]);
+  };
+
+  renderSubmissions = () => {
+    const s = this.submissions;
+    if (!s) return h('p.text-body-secondary', 'Loading Lichess sync status...');
+    return h(
+      'div.card.mb-4',
+      h('div.card-body', [
+        h('div.d-flex.align-items-center.gap-2.mb-2', [
+          h('span.badge.text-bg-success', `${s.sent} sent`),
+          h('span.badge.text-bg-secondary', `${s.pending} pending`),
+        ]),
+        s.lastError ? h('div.alert.alert-warning.mb-2', s.lastError) : undefined,
+        h('div.d-flex.gap-2', [
+          s.pending > 0
+            ? h(
+                'button.btn.btn-outline-primary',
+                {
+                  attrs: this.syncing ? { disabled: 'disabled' } : {},
+                  on: { click: this.retrySubmissions },
+                },
+                this.syncing ? 'Retrying...' : 'Retry pending',
+              )
+            : undefined,
+          s.needsReconnect
+            ? h('a.btn.btn-primary', { attrs: { href: apiUrl('/api/auth/login') } }, 'Reconnect Lichess')
+            : undefined,
+        ]),
+      ]),
+    );
+  };
+}

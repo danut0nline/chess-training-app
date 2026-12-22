@@ -13,19 +13,8 @@ import { href, timeFormat } from '../view/util';
 import { statCard, table } from '../view/components';
 import { errorMessage } from '../util';
 import { sameSet, uciOf } from '../puzzle/ui';
-import {
-  BOARD_THEMES,
-  PIECE_SETS,
-  boardAppearanceStyle,
-  isBoardTheme,
-  isPieceSet,
-  loadBoardTheme,
-  loadPieceSet,
-  saveBoardTheme,
-  savePieceSet,
-} from '../board/themes';
-import { BOARD_SIZE_STEP, clampBoardSize, loadBoardSize, saveBoardSize } from '../board/size';
-import { loadSoundEnabled, playBoardSound, saveSoundEnabled, setSoundEnabled } from '../board/sounds';
+import { boardAppearanceStyle } from '../board/themes';
+import { playBoardSound, setSoundEnabled } from '../board/sounds';
 import { apiGet, apiPost } from '../hanging/api';
 import { HANG_EXERCISE_LABELS, HANG_TIME_LIMIT_MS } from '../../shared/hanging';
 import type {
@@ -40,6 +29,8 @@ import type {
   HangingStartResult,
 } from '../../shared/hanging';
 import { RunTimer, setTimerText } from './runTimer';
+import { BoardSettingsCore } from './boardSettings';
+import type { BoardSettingsIds } from './boardSettings';
 
 type Step = 'first' | 'reply';
 
@@ -51,7 +42,7 @@ const colorLabel = (color: HangingColor): string => (color === 'white' ? 'White'
 // starting position on purpose: the line has to be visualized, and only the
 // answer squares are marked on it.
 
-export class HangingRunPage {
+export class HangingRunPage extends BoardSettingsCore {
   readonly app: App;
   readonly runId: string;
   run?: HangingRun;
@@ -59,13 +50,6 @@ export class HangingRunPage {
   chess?: Chess;
   board?: Api;
   boardEl?: HTMLElement;
-  boardWrapEl?: HTMLElement;
-  boardSize = loadBoardSize();
-  boardTheme = loadBoardTheme();
-  pieceSet = loadPieceSet();
-  soundOn = loadSoundEnabled();
-  boardSettingsOpen = false;
-  resizing?: { onMove: (event: Event) => void; onEnd: () => void };
   timerEl?: HTMLElement;
   timer?: RunTimer;
   loading = false;
@@ -84,6 +68,7 @@ export class HangingRunPage {
   isActive = true;
 
   constructor(app: App, runId: string) {
+    super();
     this.app = app;
     this.runId = runId;
     setSoundEnabled(this.soundOn);
@@ -507,103 +492,6 @@ export class HangingRunPage {
     } else if (event.key === 'Escape') this.closeBests();
   };
 
-  // --- board appearance ----------------------------------------------------
-
-  applyBoardSize = () => {
-    if (this.boardWrapEl) this.boardWrapEl.style.width = `${this.boardSize}px`;
-  };
-
-  setBoardSize = (size: number) => {
-    const next = clampBoardSize(size);
-    if (next === this.boardSize) return;
-    this.boardSize = next;
-    saveBoardSize(next);
-    this.applyBoardSize();
-    this.redraw();
-  };
-
-  setBoardTheme = (theme: string) => {
-    if (!isBoardTheme(theme) || theme === this.boardTheme) return;
-    this.boardTheme = theme;
-    saveBoardTheme(theme);
-    this.redraw();
-  };
-
-  setPieceSet = (set: string) => {
-    if (!isPieceSet(set) || set === this.pieceSet) return;
-    this.pieceSet = set;
-    savePieceSet(set);
-    this.redraw();
-  };
-
-  toggleBoardSettings = () => {
-    this.boardSettingsOpen = !this.boardSettingsOpen;
-    this.redraw();
-  };
-
-  toggleSound = () => {
-    this.soundOn = !this.soundOn;
-    setSoundEnabled(this.soundOn);
-    saveSoundEnabled(this.soundOn);
-    this.redraw();
-  };
-
-  resizePoint = (event: Event): { clientX: number } | undefined => {
-    if (typeof TouchEvent !== 'undefined' && event instanceof TouchEvent) {
-      const touch = event.touches[0] ?? event.changedTouches[0];
-      return touch ? { clientX: touch.clientX } : undefined;
-    }
-    return event instanceof MouseEvent ? { clientX: event.clientX } : undefined;
-  };
-
-  startBoardResize = (event: Event) => {
-    if (this.resizing) return;
-    const point = this.resizePoint(event);
-    if (!point) return;
-    event.preventDefault();
-    const startX = point.clientX;
-    const startSize = this.boardSize;
-    const onMove = (ev: Event) => {
-      const current = this.resizePoint(ev);
-      if (!current) return;
-      if (ev.cancelable) ev.preventDefault();
-      this.boardSize = clampBoardSize(startSize + current.clientX - startX);
-      this.applyBoardSize();
-    };
-    const onEnd = () => {
-      this.stopBoardResize();
-      this.redraw();
-    };
-    this.resizing = { onMove, onEnd };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onEnd);
-    document.addEventListener('touchmove', onMove, { passive: false });
-    document.addEventListener('touchend', onEnd);
-    document.addEventListener('touchcancel', onEnd);
-  };
-
-  stopBoardResize = () => {
-    const resizing = this.resizing;
-    if (!resizing) return;
-    this.resizing = undefined;
-    document.removeEventListener('mousemove', resizing.onMove);
-    document.removeEventListener('mouseup', resizing.onEnd);
-    document.removeEventListener('touchmove', resizing.onMove);
-    document.removeEventListener('touchend', resizing.onEnd);
-    document.removeEventListener('touchcancel', resizing.onEnd);
-    saveBoardSize(this.boardSize);
-  };
-
-  resizeBoardKey = (event: Event) => {
-    const key = (event as KeyboardEvent).key;
-    let delta = 0;
-    if (key === 'ArrowLeft' || key === 'ArrowDown') delta = -BOARD_SIZE_STEP;
-    else if (key === 'ArrowRight' || key === 'ArrowUp') delta = BOARD_SIZE_STEP;
-    else return;
-    event.preventDefault();
-    this.setBoardSize(this.boardSize + delta);
-  };
-
   // --- rendering -----------------------------------------------------------
 
   render = () =>
@@ -742,90 +630,15 @@ export class HangingRunPage {
       ),
     ]);
 
-  renderBoardSettingsButton = () =>
-    h('div.d-flex.justify-content-end.mb-2', [
-      h(
-        'button#hang-board-settings-toggle.btn.btn-sm.btn-outline-secondary.board-settings-toggle',
-        {
-          class: { active: this.boardSettingsOpen },
-          attrs: {
-            type: 'button',
-            title: 'Board settings',
-            'aria-label': 'Board settings',
-            'aria-expanded': this.boardSettingsOpen ? 'true' : 'false',
-            'aria-controls': 'hang-board-settings',
-          },
-          on: { click: this.toggleBoardSettings },
-        },
-        h('span.board-settings-icon', { attrs: { 'aria-hidden': 'true' } }),
-      ),
-    ]);
-
-  renderBoardSettings = () => {
-    if (!this.boardSettingsOpen) return undefined;
-    return h(
-      'div#hang-board-settings.card.mb-4',
-      { attrs: { role: 'region', 'aria-label': 'Board settings' } },
-      h('div.card-body', [
-        h('h4.card-title.h6.mb-3', 'Board settings'),
-        h('div.mb-3', [
-          h('label.form-label.small.mb-1', { attrs: { for: 'hang-board-theme' } }, 'Board color'),
-          h(
-            'select#hang-board-theme.form-select.form-select-sm',
-            {
-              attrs: { 'aria-label': 'Board theme' },
-              on: {
-                change: (event: Event) => this.setBoardTheme((event.target as HTMLSelectElement).value),
-              },
-            },
-            BOARD_THEMES.map(theme =>
-              h(
-                'option',
-                {
-                  attrs: {
-                    value: theme.id,
-                    ...(theme.id === this.boardTheme ? { selected: 'selected' } : {}),
-                  },
-                },
-                theme.label,
-              ),
-            ),
-          ),
-        ]),
-        h('div.mb-3', [
-          h('label.form-label.small.mb-1', { attrs: { for: 'hang-piece-set' } }, 'Pieces'),
-          h(
-            'select#hang-piece-set.form-select.form-select-sm',
-            {
-              attrs: { 'aria-label': 'Piece set' },
-              on: {
-                change: (event: Event) => this.setPieceSet((event.target as HTMLSelectElement).value),
-              },
-            },
-            PIECE_SETS.map(set =>
-              h(
-                'option',
-                {
-                  attrs: {
-                    value: set.id,
-                    ...(set.id === this.pieceSet ? { selected: 'selected' } : {}),
-                  },
-                },
-                set.label,
-              ),
-            ),
-          ),
-        ]),
-        h('div.form-check', [
-          h('input#hang-board-sounds.form-check-input', {
-            attrs: { type: 'checkbox', ...(this.soundOn ? { checked: 'checked' } : {}) },
-            on: { change: this.toggleSound },
-          }),
-          h('label.form-check-label.small', { attrs: { for: 'hang-board-sounds' } }, 'Board sounds'),
-        ]),
-      ]),
-    );
-  };
+  protected boardSettingsIds(): BoardSettingsIds {
+    return {
+      toggle: 'hang-board-settings-toggle',
+      panel: 'hang-board-settings',
+      theme: 'hang-board-theme',
+      pieceSet: 'hang-piece-set',
+      sounds: 'hang-board-sounds',
+    };
+  }
 
   renderPromptCard = () =>
     h(
