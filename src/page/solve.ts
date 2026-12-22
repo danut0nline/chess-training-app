@@ -6,6 +6,7 @@ import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
 import { errorMessage } from '../util';
+import { coalesceRedraw } from '../util';
 import { apiDelete, apiGet, apiPost } from '../solve/api';
 import { ApiError } from '../api/client';
 import { themeLabel } from '../woodpecker/util';
@@ -42,6 +43,7 @@ export class SolvePage {
   }
 
   redraw = () => this.app.redraw(this.render());
+  redrawSoon = coalesceRedraw(this.redraw);
 
   load = async () => {
     try {
@@ -54,7 +56,7 @@ export class SolvePage {
     } catch (err) {
       this.error = errorMessage(err);
     }
-    this.redraw();
+    this.redrawSoon();
     void this.loadHistory();
   };
 
@@ -65,7 +67,7 @@ export class SolvePage {
     } catch (err) {
       this.historyError = errorMessage(err);
     }
-    this.redraw();
+    this.redrawSoon();
   };
 
   setSelection = (event: Event) => {

@@ -5,8 +5,45 @@ import { type MaybeVNodes } from '../interfaces';
 import { endpoints } from '../endpoints';
 import { href } from './util';
 
+interface Chrome {
+  signature: string;
+  header: VNode;
+  footerLinks: VNode;
+  footer: VNode;
+}
+
+const chromeCache = new WeakMap<App, Chrome>();
+
+// The navbar shows the account's ratings, so it is rebuilt only when one of
+// the rendered values changes. Otherwise every redraw reuses the same vnodes
+// and snabbdom skips diffing the chrome entirely.
+const chromeSignature = (app: App): string => {
+  const me = app.auth.me;
+  return me ? `${me.username}|${me.puzzleRating ?? ''}|${me.localRating ?? ''}` : 'anonymous';
+};
+
+const chromeFor = (app: App): Chrome => {
+  const signature = chromeSignature(app);
+  const cached = chromeCache.get(app);
+  if (cached?.signature === signature) return cached;
+  const footerLinks = renderFooterLinks();
+  const chrome: Chrome = {
+    signature,
+    header: renderNavBar(app),
+    footerLinks,
+    footer: renderFooter(footerLinks),
+  };
+  chromeCache.set(app, chrome);
+  return chrome;
+};
+
 export default function (app: App, body: MaybeVNodes, footer?: MaybeVNodes): VNode {
-  return h('body', [renderNavBar(app), h('div.container', body), renderFooter(footer)]);
+  const chrome = chromeFor(app);
+  return h('div#page', [
+    chrome.header,
+    h('div.container', body),
+    footer ? renderFooter(chrome.footerLinks, footer) : chrome.footer,
+  ]);
 }
 
 const renderNavBar = (app: App) =>
@@ -144,24 +181,28 @@ const anonNav = () =>
     ),
   );
 
-const renderFooter = (extra?: MaybeVNodes) =>
+const renderFooterLinks = () =>
+  h('div.row', [
+    h('div.col.mb-3', [
+      h('h5', 'Links'),
+      h('ul.list-unstyled.d-flex.flex-wrap.gap-3', [
+        linkLi('https://lichess.org/api', 'Lichess API documentation'),
+        linkLi('https://database.lichess.org', 'Lichess database'),
+        linkLi('https://github.com/lichess-org/api-ui', 'Lichess provided sample source code'),
+        linkLi('https://github.com/danut0nline/lichess-api-ui', 'Source code of this website'),
+        linkLi('https://lichess.org', 'lichess.org'),
+        h('li.mb-2', h('a', { attrs: href('/endpoint/help') }, 'Help')),
+      ]),
+    ]),
+  ]);
+
+const renderFooter = (links: VNode, extra?: MaybeVNodes) =>
   h(
     'footer.bd-footer.py-4.py-md-5.mt-5.bg-body-tertiary',
     h('div.container.py-4.py-md-5.px-4.px-md-3.text-body-secondary', [
-      h('div.row', [
-        h('div.col.mb-3', [
-          h('h5', 'Links'),
-          h('ul.list-unstyled.d-flex.flex-wrap.gap-3', [
-            linkLi('https://lichess.org/api', 'Lichess API documentation'),
-            linkLi('https://database.lichess.org', 'Lichess database'),
-            linkLi('https://github.com/lichess-org/api-ui', 'Lichess provided sample source code'),
-            linkLi('https://github.com/danut0nline/lichess-api-ui', 'Source code of this website'),
-            linkLi('https://lichess.org', 'lichess.org'),
-            h('li.mb-2', h('a', { attrs: href('/endpoint/help') }, 'Help')),
-          ]),
-        ]),
-      ]),
+      links,
       extra ? h('div.mt-3', extra) : undefined,
     ]),
   );
+
 const linkLi = (href: string, text: string) => h('li', h('a', { attrs: { href } }, text));
