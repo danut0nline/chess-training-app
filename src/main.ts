@@ -4,7 +4,6 @@ import '../scss/style.scss';
 import 'bootstrap/js/dist/dropdown.js';
 import '@lichess-org/chessground/assets/chessground.base.css';
 import '@lichess-org/chessground/assets/chessground.brown.css';
-import '@lichess-org/chessground/assets/chessground.cburnett.css';
 import routing from './routing';
 import { App, type Config } from './app';
 
