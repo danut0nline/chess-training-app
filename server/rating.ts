@@ -88,7 +88,183 @@ export const updateGlicko2 = (state: GlickoState, opponent: GlickoOpponent): Gli
   };
 };
 
-export const ratingEventStatement = (
+const toNumber = (row: Row, key: string, fallback = 0): number => {
+  const value = Number(row[key]);
+  return Number.isFinite(value) ? value : fallback;
+};
+
+interface ModuleTally {
+  games: number;
+  wins: number;
+}
+
+// The materialized result of replaying app_rating_events. The ledger stays the
+// audit source; this row is the running state so the overview is O(1).
+export interface RatingState {
+  rating: number;
+  deviation: number;
+  volatility: number;
+  games: number;
+  wins: number;
+  modules: Record<RatingModule, ModuleTally>;
+  lastEventId: string | null;
+  updatedAt?: number;
+}
+
+interface RatingEvent {
+  id: string;
+  module: RatingModule;
+  puzzleRating: number;
+  puzzleDeviation: number;
+  score: 0 | 1;
+  playedAt: number;
+}
+
+export type RatingStatement = { sql: string; args: (string | number | null)[] };
+
+const emptyModuleTallies = (): Record<RatingModule, ModuleTally> => {
+  const modules = {} as Record<RatingModule, ModuleTally>;
+  for (const module of MODULES) modules[module] = { games: 0, wins: 0 };
+  return modules;
+};
+
+export const initialRatingState = (): RatingState => ({
+  ...initialGlickoState(),
+  games: 0,
+  wins: 0,
+  modules: emptyModuleTallies(),
+  lastEventId: null,
+});
+
+const applyRatingEvent = (state: RatingState, event: RatingEvent): RatingState => {
+  const glicko = updateGlicko2(state, {
+    rating: event.puzzleRating,
+    deviation: event.puzzleDeviation,
+    score: event.score,
+  });
+  const tally = state.modules[event.module] ?? { games: 0, wins: 0 };
+  return {
+    ...glicko,
+    games: state.games + 1,
+    wins: state.wins + event.score,
+    modules: {
+      ...state.modules,
+      [event.module]: { games: tally.games + 1, wins: tally.wins + event.score },
+    },
+    lastEventId: event.id,
+    updatedAt: event.playedAt,
+  };
+};
+
+const rowToEvent = (row: Row): RatingEvent => ({
+  id: String(row.id),
+  module: String(row.module) as RatingModule,
+  puzzleRating: toNumber(row, 'puzzle_rating', DEFAULT_RATING),
+  puzzleDeviation: toNumber(row, 'puzzle_deviation'),
+  score: toNumber(row, 'score') >= 0.5 ? 1 : 0,
+  playedAt: toNumber(row, 'played_at'),
+});
+
+const loadRatingState = async (db: Db, userId: string): Promise<RatingState | null> => {
+  const res = await db.execute({
+    sql: 'SELECT * FROM app_rating_state WHERE user_id = ?',
+    args: [userId],
+  });
+  const row = res.rows[0];
+  if (!row) return null;
+  let saved: Partial<Record<RatingModule, ModuleTally>> = {};
+  try {
+    saved = JSON.parse(String(row.modules)) as Partial<Record<RatingModule, ModuleTally>>;
+  } catch {
+    saved = {};
+  }
+  const modules = emptyModuleTallies();
+  for (const module of MODULES) {
+    const tally = saved[module];
+    if (tally) modules[module] = { games: Number(tally.games) || 0, wins: Number(tally.wins) || 0 };
+  }
+  return {
+    rating: toNumber(row, 'rating', DEFAULT_RATING),
+    deviation: toNumber(row, 'deviation', DEFAULT_DEVIATION),
+    volatility: toNumber(row, 'volatility', DEFAULT_VOLATILITY),
+    games: toNumber(row, 'games'),
+    wins: toNumber(row, 'wins'),
+    modules,
+    lastEventId: row.last_event_id == null ? null : String(row.last_event_id),
+    ...(row.updated_at == null ? {} : { updatedAt: toNumber(row, 'updated_at') }),
+  };
+};
+
+// The state is current when it has seen every ledger row and its last event is
+// the newest one in replay order (played_at, id). An out-of-order insert makes
+// the second check fail, so the state is rebuilt rather than trusted.
+const ratingStateIsCurrent = async (db: Db, userId: string, state: RatingState): Promise<boolean> => {
+  const res = await db.execute({
+    sql: `SELECT
+            (SELECT COUNT(*) FROM app_rating_events WHERE user_id = ?) AS total,
+            (SELECT id FROM app_rating_events WHERE user_id = ?
+              ORDER BY played_at DESC, id DESC LIMIT 1) AS latest_id`,
+    args: [userId, userId],
+  });
+  const row = res.rows[0];
+  if (!row) return false;
+  const latestId = row.latest_id == null ? null : String(row.latest_id);
+  return toNumber(row, 'total') === state.games && latestId === state.lastEventId;
+};
+
+const replayRatingState = async (db: Db, userId: string): Promise<RatingState> => {
+  const res = await db.execute({
+    sql: `SELECT id, module, puzzle_rating, puzzle_deviation, score, played_at
+          FROM app_rating_events WHERE user_id = ? ORDER BY played_at, id`,
+    args: [userId],
+  });
+  let state = initialRatingState();
+  for (const row of res.rows) state = applyRatingEvent(state, rowToEvent(row));
+  return state;
+};
+
+const ratingStateStatement = (userId: string, state: RatingState): RatingStatement => ({
+  sql: `INSERT INTO app_rating_state
+          (user_id, rating, deviation, volatility, games, wins, modules, last_event_id, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+          rating = excluded.rating,
+          deviation = excluded.deviation,
+          volatility = excluded.volatility,
+          games = excluded.games,
+          wins = excluded.wins,
+          modules = excluded.modules,
+          last_event_id = excluded.last_event_id,
+          updated_at = excluded.updated_at`,
+  args: [
+    userId,
+    state.rating,
+    state.deviation,
+    state.volatility,
+    state.games,
+    state.wins,
+    JSON.stringify(state.modules),
+    state.lastEventId,
+    state.updatedAt ?? null,
+  ],
+});
+
+// Lazy backfill: existing users have no state row yet, so replay once and cache
+// the result. Later reads return the cached state unless the ledger moved.
+export const syncRatingState = async (db: Db, userId: string): Promise<RatingState> => {
+  const stored = await loadRatingState(db, userId);
+  if (stored && (await ratingStateIsCurrent(db, userId, stored))) return stored;
+  const replayed = await replayRatingState(db, userId);
+  await db.execute(ratingStateStatement(userId, replayed));
+  return replayed;
+};
+
+// Returns the ledger insert plus the matching running-state update. They must
+// stay adjacent in a batch: changes() = 1 only when the insert above actually
+// added the event (INSERT OR IGNORE), and games = ? makes a concurrent update
+// leave the state stale instead of losing one of the two events.
+export const ratingEventStatements = async (
+  db: Db,
   attemptId: string,
   userId: string,
   module: RatingModule,
@@ -96,66 +272,67 @@ export const ratingEventStatement = (
   puzzleDeviation: number,
   solved: boolean,
   playedAt: number,
-) => ({
-  sql: `INSERT OR IGNORE INTO app_rating_events
-          (id, user_id, module, puzzle_rating, puzzle_deviation, score, played_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  args: [
-    attemptId,
-    userId,
+): Promise<RatingStatement[]> => {
+  const event: RatingEvent = {
+    id: attemptId,
     module,
-    Math.max(0, Math.min(4000, Math.round(puzzleRating))),
-    Math.max(0, Math.min(350, puzzleDeviation)),
-    solved ? 1 : 0,
+    puzzleRating: Math.max(0, Math.min(4000, Math.round(puzzleRating))),
+    puzzleDeviation: Math.max(0, Math.min(350, puzzleDeviation)),
+    score: solved ? 1 : 0,
     playedAt,
-  ],
-});
-
-const toNumber = (row: Row, key: string, fallback = 0): number => {
-  const value = Number(row[key]);
-  return Number.isFinite(value) ? value : fallback;
+  };
+  const current = await syncRatingState(db, userId);
+  const next = applyRatingEvent(current, event);
+  return [
+    {
+      sql: `INSERT OR IGNORE INTO app_rating_events
+              (id, user_id, module, puzzle_rating, puzzle_deviation, score, played_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        event.id,
+        userId,
+        event.module,
+        event.puzzleRating,
+        event.puzzleDeviation,
+        event.score,
+        event.playedAt,
+      ],
+    },
+    {
+      sql: `UPDATE app_rating_state
+            SET rating = ?, deviation = ?, volatility = ?, games = ?, wins = ?, modules = ?,
+                last_event_id = ?, updated_at = ?
+            WHERE user_id = ? AND games = ? AND changes() = 1`,
+      args: [
+        next.rating,
+        next.deviation,
+        next.volatility,
+        next.games,
+        next.wins,
+        JSON.stringify(next.modules),
+        next.lastEventId,
+        next.updatedAt ?? null,
+        userId,
+        current.games,
+      ],
+    },
+  ];
 };
 
 export const ratingOverview = async (db: Db, userId: string): Promise<AppRatingOverview> => {
-  const res = await db.execute({
-    sql: `SELECT id, module, puzzle_rating, puzzle_deviation, score, played_at
-          FROM app_rating_events WHERE user_id = ? ORDER BY played_at, id`,
-    args: [userId],
-  });
-  let state = initialGlickoState();
-  let wins = 0;
-  const counts = new Map<RatingModule, { games: number; wins: number }>(
-    MODULES.map(module => [module, { games: 0, wins: 0 }]),
-  );
-  let updatedAt: number | undefined;
-  for (const row of res.rows) {
-    const module = String(row.module) as RatingModule;
-    const score = toNumber(row, 'score') >= 0.5 ? 1 : 0;
-    state = updateGlicko2(state, {
-      rating: toNumber(row, 'puzzle_rating', DEFAULT_RATING),
-      deviation: toNumber(row, 'puzzle_deviation'),
-      score,
-    });
-    const count = counts.get(module);
-    if (count) {
-      count.games++;
-      count.wins += score;
-    }
-    wins += score;
-    updatedAt = toNumber(row, 'played_at');
-  }
+  const state = await syncRatingState(db, userId);
   const modules: RatingModuleSummary[] = MODULES.map(module => {
-    const count = counts.get(module)!;
-    return { module, games: count.games, wins: count.wins, losses: count.games - count.wins };
+    const tally = state.modules[module];
+    return { module, games: tally.games, wins: tally.wins, losses: tally.games - tally.wins };
   });
   return {
     rating: Math.round(state.rating),
     ratingDeviation: Math.round(state.deviation),
-    games: res.rows.length,
-    wins,
-    losses: res.rows.length - wins,
+    games: state.games,
+    wins: state.wins,
+    losses: state.games - state.wins,
     modules,
-    ...(updatedAt === undefined ? {} : { updatedAt }),
+    ...(state.updatedAt === undefined ? {} : { updatedAt: state.updatedAt }),
   };
 };
 

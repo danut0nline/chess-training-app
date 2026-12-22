@@ -10,7 +10,7 @@ import { pickPuzzlesExcludingReviewCards, puzzlesByIds, themesForPuzzles } from 
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { queueFailedPuzzleStatement, type SqlStatement } from './review.ts';
 import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
-import { ratingEventStatement } from './rating.ts';
+import { ratingEventStatements } from './rating.ts';
 import { fetchLichessGamePgn } from './lichessGame.ts';
 import {
   SOLVE_BAND,
@@ -424,7 +424,8 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
               VALUES (?, ?, '', ?, 'pending', ?)`,
         args: [attemptId, userId, parsed.puzzleId, now],
       },
-      ratingEventStatement(
+      ...(await ratingEventStatements(
+        db,
         attemptId,
         userId,
         'solve',
@@ -432,7 +433,7 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
         puzzle.ratingDeviation,
         parsed.result === 'solved',
         now,
-      ),
+      )),
       {
         sql: `UPDATE solve_session_items SET completed_at = ?, result = ?
               WHERE session_id = ? AND puzzle_id = ? AND completed_at IS NULL`,
