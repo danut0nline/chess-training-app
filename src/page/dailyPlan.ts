@@ -13,6 +13,7 @@ import {
   type DailyPlan,
   type DailyPlanSettings,
 } from '../../shared/dailyPlan';
+import { ENDGAME_GENERATED_MATERIAL_FAMILIES, formatEndgameMaterialFamily } from '../../shared/endgame';
 
 const SETTINGS_ROWS: { key: keyof DailyPlanSettings; label: string; help: string }[] = [
   { key: 'review', label: 'Review due now', help: 'Due review puzzles to include.' },
@@ -21,6 +22,13 @@ const SETTINGS_ROWS: { key: keyof DailyPlanSettings; label: string; help: string
   { key: 'blind', label: 'Blind tactics', help: 'Game-backed puzzles with hidden moves.' },
   { key: 'hanging', label: 'Hanging pieces', help: 'Exercises to spot and punish hanging pieces.' },
 ];
+
+const ENDGAME_FAMILY_GROUPS = [3, 4, 5, 6, 7].map(pieceCount => ({
+  pieceCount,
+  families: ENDGAME_GENERATED_MATERIAL_FAMILIES.filter(
+    family => family.replace('v', '').length === pieceCount,
+  ),
+}));
 
 export class DailyPlanPage {
   readonly app: App;
@@ -66,6 +74,27 @@ export class DailyPlanPage {
     this.settings = {
       ...this.settings,
       [key]: Number.isFinite(value) ? Math.min(DAILY_PLAN_SETTING_MAX, Math.max(0, Math.floor(value))) : 0,
+    };
+    this.settingsError = undefined;
+    this.settingsNotice = undefined;
+  };
+
+  updateEndgameSetting = (
+    key: 'endgameMaterialFamily' | 'endgameSide' | 'endgameObjective',
+    event: Event,
+  ) => {
+    if (!this.settings) return;
+    const value = (event.target as HTMLSelectElement).value;
+    this.settings = { ...this.settings, [key]: value } as DailyPlanSettings;
+    this.settingsError = undefined;
+    this.settingsNotice = undefined;
+  };
+
+  updateEndgameEnabled = (event: Event) => {
+    if (!this.settings) return;
+    this.settings = {
+      ...this.settings,
+      endgameEnabled: (event.target as HTMLInputElement).checked,
     };
     this.settingsError = undefined;
     this.settingsNotice = undefined;
@@ -195,7 +224,7 @@ export class DailyPlanPage {
         h('h2.h4', 'Daily plan configuration'),
         h(
           'p.text-body-secondary',
-          'Choose how many tasks of each type to include (0–50). Random rating, calculation, and blind-tactics puzzles always come from your ranked weakness themes.',
+          'Choose how many tasks of each type to include (0–50). The weekly endgame repeats until you solve it with optimal Syzygy moves; the next challenge begins in a later week.',
         ),
         this.settingsNotice ? h('div.alert.alert-success.py-2', this.settingsNotice) : undefined,
         !plan.settingsAppliedToCurrentPlan && !this.settingsNotice
@@ -226,6 +255,114 @@ export class DailyPlanPage {
             ]),
           ),
         ),
+        h('hr.my-4'),
+        h('h3.h5', 'Weekly endgame'),
+        h(
+          'p.text-body-secondary',
+          'Before the plan starts, changing the family, side, or objective refreshes an unattempted challenge. Once attempted, it keeps its original settings until solved; new settings then apply to a later weekly challenge.',
+        ),
+        h('div.form-check.mb-3', [
+          h('input.form-check-input', {
+            attrs: {
+              id: 'daily-plan-endgame-enabled',
+              type: 'checkbox',
+              checked: this.settings?.endgameEnabled ?? plan.settings.endgameEnabled,
+            },
+            on: { change: this.updateEndgameEnabled },
+          }),
+          h(
+            'label.form-check-label.fw-semibold',
+            { attrs: { for: 'daily-plan-endgame-enabled' } },
+            'Include the weekly endgame in daily training',
+          ),
+        ]),
+        h('div.row.g-3', [
+          h('div.col-md-6.col-lg-4', [
+            h(
+              'label.form-label.fw-semibold',
+              { attrs: { for: 'daily-plan-endgame-family' } },
+              'Material family',
+            ),
+            h(
+              'select.form-select',
+              {
+                attrs: { id: 'daily-plan-endgame-family', 'aria-label': 'Endgame material family' },
+                on: {
+                  change: event => this.updateEndgameSetting('endgameMaterialFamily', event),
+                },
+              },
+              ENDGAME_FAMILY_GROUPS.map(group =>
+                h(
+                  'optgroup',
+                  { attrs: { label: `${group.pieceCount} pieces` } },
+                  group.families.map(family =>
+                    h(
+                      'option',
+                      {
+                        attrs: {
+                          value: family,
+                          selected:
+                            family ===
+                            (this.settings?.endgameMaterialFamily ?? plan.settings.endgameMaterialFamily),
+                        },
+                      },
+                      formatEndgameMaterialFamily(family),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ]),
+          h('div.col-md-6.col-lg-4', [
+            h('label.form-label.fw-semibold', { attrs: { for: 'daily-plan-endgame-side' } }, 'Side to train'),
+            h(
+              'select.form-select',
+              {
+                attrs: { id: 'daily-plan-endgame-side', 'aria-label': 'Endgame side to train' },
+                on: { change: event => this.updateEndgameSetting('endgameSide', event) },
+              },
+              ['white', 'black'].map(side =>
+                h(
+                  'option',
+                  {
+                    attrs: {
+                      value: side,
+                      selected: side === (this.settings?.endgameSide ?? plan.settings.endgameSide),
+                    },
+                  },
+                  side === 'white' ? 'White' : 'Black',
+                ),
+              ),
+            ),
+          ]),
+          h('div.col-md-6.col-lg-4', [
+            h(
+              'label.form-label.fw-semibold',
+              { attrs: { for: 'daily-plan-endgame-objective' } },
+              'Objective',
+            ),
+            h(
+              'select.form-select',
+              {
+                attrs: { id: 'daily-plan-endgame-objective', 'aria-label': 'Endgame objective' },
+                on: { change: event => this.updateEndgameSetting('endgameObjective', event) },
+              },
+              ['win', 'draw'].map(objective =>
+                h(
+                  'option',
+                  {
+                    attrs: {
+                      value: objective,
+                      selected:
+                        objective === (this.settings?.endgameObjective ?? plan.settings.endgameObjective),
+                    },
+                  },
+                  objective === 'win' ? 'Win' : 'Draw or better',
+                ),
+              ),
+            ),
+          ]),
+        ]),
         h(
           'button.btn.btn-primary.mt-3',
           {

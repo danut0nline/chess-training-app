@@ -2,17 +2,75 @@ import { Chess, validateFen, type Square } from 'chess.js';
 
 export const ENDGAME_MAX_PIECES = 7;
 export const ENDGAME_MAX_ATTEMPT_MOVES = 32;
-export const ENDGAME_GENERATED_MATERIAL_FAMILIES = ['KPvK', 'KvKP'] as const;
-export type GeneratedMaterialFamily = (typeof ENDGAME_GENERATED_MATERIAL_FAMILIES)[number];
+export type MaterialFamily = string;
+export type GeneratedMaterialFamily = MaterialFamily;
+
+const MATERIAL_PIECE_ORDER = 'QRBNP';
+
+function generatedMaterialFamilies(): string[] {
+  const families: string[] = [];
+  const counts = Array.from({ length: MATERIAL_PIECE_ORDER.length * 2 }, () => 0);
+
+  const addDistributions = (slot: number, remaining: number) => {
+    if (slot === counts.length) {
+      if (remaining !== 0) return;
+      const white = `K${MATERIAL_PIECE_ORDER.split('')
+        .map((piece, index) => piece.repeat(counts[index]!))
+        .join('')}`;
+      const black = `K${MATERIAL_PIECE_ORDER.split('')
+        .map((piece, index) => piece.repeat(counts[index + MATERIAL_PIECE_ORDER.length]!))
+        .join('')}`;
+      families.push(`${white}v${black}`);
+      return;
+    }
+
+    for (let count = 0; count <= remaining; count++) {
+      counts[slot] = count;
+      addDistributions(slot + 1, remaining - count);
+    }
+  };
+
+  for (let extraPieces = 1; extraPieces <= ENDGAME_MAX_PIECES - 2; extraPieces++) {
+    addDistributions(0, extraPieces);
+  }
+
+  return ['KPvK', 'KvKP', ...families.filter(family => family !== 'KPvK' && family !== 'KvKP')];
+}
+
+export const ENDGAME_GENERATED_MATERIAL_FAMILIES: readonly string[] =
+  Object.freeze(generatedMaterialFamilies());
+const generatedMaterialFamilySet = new Set(ENDGAME_GENERATED_MATERIAL_FAMILIES);
+
+export function isGeneratedMaterialFamily(value: unknown): value is GeneratedMaterialFamily {
+  return typeof value === 'string' && generatedMaterialFamilySet.has(value);
+}
+
+export function formatEndgameMaterialFamily(family: MaterialFamily): string {
+  const [white, black] = family.split('v');
+  const describeSide = (side: string): string => {
+    const extras = MATERIAL_PIECE_ORDER.split('').flatMap(piece => {
+      const count = [...side].filter(value => value === piece).length;
+      if (count === 0) return [];
+      const names: Record<string, [string, string]> = {
+        Q: ['Queen', 'Queens'],
+        R: ['Rook', 'Rooks'],
+        B: ['Bishop', 'Bishops'],
+        N: ['Knight', 'Knights'],
+        P: ['Pawn', 'Pawns'],
+      };
+      return [count === 1 ? names[piece]![0] : `${count} ${names[piece]![1]}`];
+    });
+    return ['King', ...extras].join(' + ');
+  };
+  const pieces = family.replace('v', '').length;
+  return `${family} — ${describeSide(white ?? '')} vs ${describeSide(black ?? '')} (${pieces} pieces)`;
+}
 
 const MAX_FEN_LENGTH = 128;
 
 export type EndgameSide = 'white' | 'black';
 export type EndgameObjective = 'win' | 'draw';
 export type SyzygyWdl = -2 | -1 | 0 | 1 | 2;
-
-/** Material notation uses uppercase piece letters, with White first (e.g. KQvK). */
-export type MaterialFamily = string;
 
 /** Syzygy values are from the position's side-to-move perspective. */
 export interface SyzygyResult {
@@ -67,6 +125,7 @@ export interface EndgameAttemptSubmission {
 export interface EndgameAttemptResponse {
   attemptId: string;
   result: EndgameAttemptResult;
+  optimal: boolean;
   duplicate: boolean;
 }
 
@@ -93,6 +152,8 @@ export interface EndgameRecentAttempt {
   result: EndgameAttemptResult;
   startedAt: number;
   durationMs: number;
+  trainingMoveCount: number;
+  optimalMoveCount?: number;
   moves: string[];
 }
 

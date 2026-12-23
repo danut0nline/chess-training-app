@@ -134,7 +134,11 @@ export default function (app: App) {
     withAuth(
       () =>
         void load(import('./page/endgameRun'), ({ EndgameRunPage }) =>
-          new EndgameRunPage(app, normalizeEndgameChallengeRouteId(ctx.params.id)).redraw(),
+          new EndgameRunPage(
+            app,
+            normalizeEndgameChallengeRouteId(ctx.params.id),
+            new URLSearchParams(ctx.querystring).get('dailyPlanDate') ?? undefined,
+          ).redraw(),
         ),
     ),
   );

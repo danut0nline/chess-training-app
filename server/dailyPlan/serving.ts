@@ -27,7 +27,9 @@ export const parseKind = (value: unknown): DailyPlanKind =>
         ? 'blind'
         : value === 'hanging'
           ? 'hanging'
-          : 'rating';
+          : value === 'endgame'
+            ? 'endgame'
+            : 'rating';
 
 const parseResult = (value: unknown): DailyPlanResult => (value === 'solved' ? 'solved' : 'failed');
 
@@ -51,6 +53,7 @@ const countItems = (items: DailyPlanItem[]): DailyPlanCounts => ({
   calculation: sectionCount(items, 'calculation'),
   blind: sectionCount(items, 'blind'),
   hanging: sectionCount(items, 'hanging'),
+  endgame: sectionCount(items, 'endgame'),
 });
 
 const emptySection = (): DailyPlanSectionCount => ({ total: 0, completed: 0, solved: 0, failed: 0 });
@@ -79,6 +82,7 @@ const countPlanItems = async (db: Db, userId: string, planDate: string): Promise
     calculation: emptySection(),
     blind: emptySection(),
     hanging: emptySection(),
+    endgame: emptySection(),
   };
   for (const row of res.rows) {
     const kind = parseKind(row.kind);

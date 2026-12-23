@@ -619,3 +619,134 @@ status slot, so appearing/disappearing text no longer shifts the board.
 - Fix commit: `9d7c3a0` (`fix: normalize endgame challenge route IDs`).
 - Board fix commit: `678c4be` (`fix: apply chessboard sizing to endgame runner`).
 - Stable-status commit: `b7186a0` (`fix: keep Syzygy status below endgame board`).
+
+---
+
+# Issue #78 follow-up — material coverage and attempt history
+
+## Summary
+
+Expanded Endgame training from two pawn-only families to every non-bare-kings
+material family with 3–7 total pieces (3,002 families using QRBNP). Candidate
+positions place the selected pieces on distinct legal squares, constrain pawns
+to ranks 2–7, and are validated and filtered through Syzygy before persistence.
+The family selector groups choices by piece count and uses descriptive labels.
+README and Help copy now document the full material range.
+
+The existing uncommitted runner changes also replace text promotion controls
+with shared on-board piece graphics and persist trainee-only move counts in
+durable attempt receipts, including a migration backfill for retained move
+history that runs only when the new receipt column is first added. Promotion
+choices are included in UCI submissions; a server-side
+promotion attempt test accepts the `c7c8q` line.
+
+## Changed paths
+
+- `shared/endgame.ts`, `server/endgameGenerator.ts`, `server/endgame.ts`, and
+  `server/endgameRepository.ts` — enumerate, generate, validate, and persist all
+  supported families.
+- `src/page/endgame.ts`, `src/page/help.ts`, `src/endpoints.ts`, and `README.md`
+  — expose and explain the material choices.
+- `server/tests/endgameGenerator.test.ts`, `server/tests/endgame.test.ts`, and
+  `src/page/tests/endgame.test.ts` — cover enumeration, generation, API
+  persistence, and UI choices.
+- Promotion graphics, durable trainee move counts, migration/backfill, and
+  regression tests are included in the outstanding local changes described
+  above.
+
+## Verification and blocker
+
+- Focused endgame tests passed: 4 files / 46 tests after the family expansion.
+- `corepack pnpm test` — passed, 47 files / 346 tests.
+- `corepack pnpm tsc` — passed for frontend and server.
+- `corepack pnpm build` — passed.
+- Repository-wide Prettier check with `--end-of-line auto` and `git diff --check`
+  — passed.
+- `corepack pnpm audit --prod` — no known vulnerabilities.
+- Read-only security review covered the authenticated Hono endgame routes,
+  family validation, bounded Syzygy requests and response parsing, parameterized
+  database writes, and session-scoped progress queries. No findings; no live
+  tablebase or production database was probed, and no formal Checkmarx scan was
+  run.
+- The reported “submitted line contains an illegal user move” save failure has
+  not been reproduced. The promotion UI test submits `c7c8q`, and the server
+  attempt test accepts that same legal promotion line. Keep the local commit
+  gated until the original failure is explained or reliably reproduced.
+- No push or merge was performed. Branch remains `feature/endgame-training`.
+
+---
+
+# Issue #78 follow-up — weekly daily-plan challenge and move references
+
+## Summary
+
+Added a configurable weekly Syzygy challenge to Daily plan. The same saved
+challenge is reused across plans until the trainee solves it by following every
+Syzygy best move; only then can a new challenge begin in the following week.
+Setup can disable the task and configure material family, trainee side, and
+objective. Unattempted challenges can be replaced by pre-start setup changes;
+attempted challenges retain their original settings until solved.
+
+The first fully optimal solved run also establishes a canonical trainee-move
+count for that challenge. Later endgame session history shows each session's
+trainee move count beside this Syzygy reference. Legacy progress responses
+without a stored move count are rendered using the persisted UCI move list,
+avoiding the reported “undefined moves by you” display.
+
+## Changed paths
+
+- `server/dailyPlan/endgame.ts`, `generation.ts`, `routes.ts`, `serving.ts`,
+  `store.ts`, and `validation.ts` — weekly lifecycle, plan routing, settings,
+  configuration validation, and completion.
+- `server/endgame.ts`, `endgameRepository.ts`, `schema.ts`, and `db.ts` — replay
+  optimality, secure daily credit, canonical move-count persistence, and
+  additive migrations.
+- `shared/dailyPlan.ts`, `shared/endgame.ts` — daily-plan and progress DTOs.
+- `src/page/dailyPlan.ts`, `dailyPlanRun.ts`, `endgameRun.ts`, `endgame.ts`,
+  `help.ts`, routing/API modules, and `README.md` — setup, navigation, feedback,
+  move-count reference, and documentation.
+- Daily-plan/endgame API, migration, generator, and page tests.
+- `HANDOFF.md` — this evidence and review record.
+
+## Decisions and security review
+
+- Reviewer state: `feature/endgame-training`, base `51cac18` plus the uncommitted
+  working-tree diff, reviewed 2026-12-23. The task remains local and
+  uncommitted; no push or merge was performed.
+- The reference is established only after authenticated server replay confirms
+  a solved attempt and every trainee move equals the deterministic Syzygy best
+  move; opponent moves must also match Syzygy. Its count is trainee turns, not
+  total plies. This reuses the already-bounded validation path and issues no
+  extra tablebase requests. Older attempts are not retroactively called optimal.
+- Weekly completion checks the authenticated user's persisted daily-plan item
+  and active challenge. Rollover week is derived from the server completion
+  timestamp (UTC), not the client-supplied plan date, so replaying a valid
+  attempt against an older plan cannot prematurely roll the challenge forward.
+- Static source-to-sink review covered the app CSRF/body/rate guards,
+  authenticated daily-plan and endgame routes, settings/date/family validation,
+  Syzygy-only replay, user-scoped parameterized SQL, transactions, migrations,
+  and Snabbdom output. User input is bounded and validated before the fixed
+  Syzygy endpoint; candidate moves are replayed through chess.js; challenge
+  completion and move-count references are only written from server-derived
+  state. No new SQL, URL, shell, filesystem, redirect, or unsafe HTML sink was
+  introduced. No Critical/High or required findings remain.
+- `corepack pnpm audit --prod` reported no known production dependency
+  vulnerabilities. No formal Checkmarx scan, live Syzygy request, or production
+  database exercise was performed. Existing operational limitations remain:
+  per-process rate limits are not global across serverless instances, and the
+  durable attempt receipts remain unbounded as noted under #85.
+- No shared-skill candidate or merge blocker was identified. The earlier report
+  of “The submitted line contains an illegal user move” remains unreproduced.
+
+## Verification
+
+- `corepack pnpm test` — passed, 47 files / 350 tests.
+- `corepack pnpm tsc` — passed for frontend and server.
+- `corepack pnpm build` — passed (`tsc && vite build`).
+- `corepack pnpm exec prettier --check --end-of-line auto .` — passed after
+  formatting the changed files.
+- `git diff --check` — passed.
+- Plain `corepack pnpm check-format` still reports repository-wide CRLF/style
+  differences across baseline files; do not normalize unrelated files. The
+  repository-wide Prettier check with `--end-of-line auto` is the applicable
+  passing check.

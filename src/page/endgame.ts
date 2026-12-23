@@ -1,7 +1,7 @@
 import { h } from 'snabbdom';
 import page from 'page';
 import type { EndgameGenerationRequest, GeneratedMaterialFamily } from '../../shared/endgame';
-import { ENDGAME_GENERATED_MATERIAL_FAMILIES } from '../../shared/endgame';
+import { ENDGAME_GENERATED_MATERIAL_FAMILIES, formatEndgameMaterialFamily } from '../../shared/endgame';
 import type { App } from '../app';
 import type { EndgameProgressResponse } from '../../shared/endgame';
 import { EndgameGenerationError, fetchEndgameProgress, generateEndgameChallenge } from '../endgame/api';
@@ -10,10 +10,13 @@ import { breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
 import { formatDuration } from '../woodpecker/util';
 
-const FAMILY_LABELS: Record<GeneratedMaterialFamily, string> = {
-  KPvK: 'King and pawn vs. king (pawn with White)',
-  KvKP: 'King vs. king and pawn (pawn with Black)',
-};
+const FAMILIES_BY_PIECE_COUNT = ENDGAME_GENERATED_MATERIAL_FAMILIES.reduce((groups, family) => {
+  const pieceCount = family.replace('v', '').length;
+  const families = groups.get(pieceCount) ?? [];
+  families.push(family);
+  groups.set(pieceCount, families);
+  return groups;
+}, new Map<number, string[]>());
 
 export class EndgamePage {
   readonly app: App;
@@ -78,7 +81,7 @@ export class EndgamePage {
         h('h1.mt-3', 'Endgame training'),
         h(
           'p.lead',
-          'Practice generated king-and-pawn endgames. Each challenge is checked against the Syzygy tablebase before it is saved.',
+          'Practice generated endgames with any non-bare-kings material family from 3 to 7 total pieces. Each challenge is checked against the Syzygy tablebase before it is saved.',
         ),
         h(
           'p.text-body-secondary',
@@ -119,16 +122,22 @@ export class EndgamePage {
                       },
                     },
                   },
-                  ENDGAME_GENERATED_MATERIAL_FAMILIES.map(family =>
+                  [...FAMILIES_BY_PIECE_COUNT].map(([pieceCount, families]) =>
                     h(
-                      'option',
-                      {
-                        attrs: {
-                          value: family,
-                          ...(family === this.request.materialFamily ? { selected: 'selected' } : {}),
-                        },
-                      },
-                      FAMILY_LABELS[family],
+                      'optgroup',
+                      { attrs: { label: `${pieceCount} pieces` } },
+                      families.map(family =>
+                        h(
+                          'option',
+                          {
+                            attrs: {
+                              value: family,
+                              ...(family === this.request.materialFamily ? { selected: 'selected' } : {}),
+                            },
+                          },
+                          formatEndgameMaterialFamily(family),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -257,7 +266,7 @@ export class EndgamePage {
               h('div.col-12.col-md-6', [
                 h('div.card.h-100', [
                   h('div.card-body', [
-                    h('h3.h6.card-title', FAMILY_LABELS[family.materialFamily]),
+                    h('h3.h6.card-title', formatEndgameMaterialFamily(family.materialFamily)),
                     h(
                       'p.mb-0',
                       `${family.positionsSolved} of ${family.positionsAttempted} positions solved · ${family.solved} solves in ${family.attempts} attempts`,
@@ -300,8 +309,13 @@ export class EndgamePage {
               h('h3.h6', 'Recent sessions (up to 20)'),
               h(
                 'ul.list-group.list-group-flush',
-                this.progress.recentAttempts.map(attempt =>
-                  h('li.list-group-item.px-0', [
+                this.progress.recentAttempts.map(attempt => {
+                  const trainingMoveCount = attempt.trainingMoveCount ?? Math.ceil(attempt.moves.length / 2);
+                  const optimalReference =
+                    attempt.optimalMoveCount === undefined
+                      ? 'optimal reference not yet established'
+                      : `optimal Syzygy line: ${attempt.optimalMoveCount} move${attempt.optimalMoveCount === 1 ? '' : 's'}`;
+                  return h('li.list-group-item.px-0', [
                     h(
                       'a',
                       {
@@ -313,10 +327,10 @@ export class EndgamePage {
                     ),
                     h(
                       'span.text-body-secondary.ms-2',
-                      `${timeFormat(new Date(attempt.startedAt))} · ${formatDuration(attempt.durationMs)} · ${attempt.moves.length} plies`,
+                      `${timeFormat(new Date(attempt.startedAt))} · ${formatDuration(attempt.durationMs)} · ${trainingMoveCount} move${trainingMoveCount === 1 ? '' : 's'} by you · ${optimalReference}`,
                     ),
-                  ]),
-                ),
+                  ]);
+                }),
               ),
             ]),
           ])

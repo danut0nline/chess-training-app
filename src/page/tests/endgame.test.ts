@@ -5,6 +5,7 @@ import page from 'page';
 import type { App } from '../../app';
 import type { Me } from '../../auth';
 import type { EndgameGenerationResponse } from '../../../shared/endgame';
+import { ENDGAME_GENERATED_MATERIAL_FAMILIES } from '../../../shared/endgame';
 import { EndgameGenerationError, fetchEndgameProgress, generateEndgameChallenge } from '../../endgame/api';
 import { EndgamePage } from '../endgame';
 
@@ -68,9 +69,14 @@ describe('endgame challenge setup', () => {
   it('offers the supported families, side, and objective', () => {
     new EndgamePage(app()).redraw();
 
-    expect(
-      [...document.querySelectorAll<HTMLOptionElement>('#endgame-family option')].map(option => option.value),
-    ).toEqual(['KPvK', 'KvKP']);
+    const familyOptions = [...document.querySelectorAll<HTMLOptionElement>('#endgame-family option')].map(
+      option => option.value,
+    );
+    expect(familyOptions).toHaveLength(3_002);
+    expect(familyOptions).toEqual(ENDGAME_GENERATED_MATERIAL_FAMILIES);
+    expect(familyOptions).toContain('KQvK');
+    expect(familyOptions).toContain('KQRBNPvK');
+    expect(document.querySelectorAll('#endgame-family optgroup')).toHaveLength(5);
     expect(
       [...document.querySelectorAll<HTMLOptionElement>('#endgame-side option')].map(option => option.value),
     ).toEqual(['white', 'black']);
@@ -203,6 +209,8 @@ describe('endgame challenge setup', () => {
           result: 'solved',
           startedAt: 2_000,
           durationMs: 8_000,
+          trainingMoveCount: undefined as unknown as number,
+          optimalMoveCount: 1,
           moves: ['a2a3'],
         },
       ],
@@ -215,6 +223,7 @@ describe('endgame challenge setup', () => {
     expect(document.body.textContent).toContain('Recent sessions');
     expect(document.body.textContent).toContain('last failed');
     expect(document.body.textContent).toContain('0:08');
+    expect(document.body.textContent).toContain('1 move by you · optimal Syzygy line: 1 move');
     expect(
       document.querySelector<HTMLAnchorElement>(
         `a[href*="${encodeURIComponent(response.challenge.challengeId)}"]`,

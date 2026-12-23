@@ -37,7 +37,7 @@ export const endpoints: Endpoint[] = [
   },
   {
     name: 'Endgame training',
-    desc: 'Generate Syzygy-backed king-and-pawn endgame challenges',
+    desc: 'Generate Syzygy-backed endgame challenges with 3–7 pieces',
     path: '/endpoint/endgame',
   },
   {

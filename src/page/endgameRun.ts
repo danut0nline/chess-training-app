@@ -25,16 +25,10 @@ import { breadcrumbs } from '../view/breadcrumbs';
 import { turnIndicator } from '../view/turnIndicator';
 import { href } from '../view/util';
 import { BoardSettingsCore } from './boardSettings';
+import { PROMOTION_PIECES } from '../puzzle/ui';
 
 type PendingStep = 'user' | 'opponent' | undefined;
 type ChallengeResult = { kind: 'solved' | 'failed' | 'abandoned'; message: string };
-
-const PROMOTIONS = [
-  { piece: 'q', label: 'Queen' },
-  { piece: 'r', label: 'Rook' },
-  { piece: 'b', label: 'Bishop' },
-  { piece: 'n', label: 'Knight' },
-] as const;
 
 const negateWdl = (wdl: SyzygyWdl): SyzygyWdl => -wdl as SyzygyWdl;
 
@@ -47,6 +41,7 @@ const newAttemptId = (): string =>
 export class EndgameRunPage extends BoardSettingsCore {
   readonly app: App;
   readonly challengeId: string;
+  readonly dailyPlanDate?: string;
   challenge?: EndgameChallenge;
   chess?: Chess;
   board?: Api;
@@ -69,10 +64,11 @@ export class EndgameRunPage extends BoardSettingsCore {
   submissionError?: string;
   isActive = true;
 
-  constructor(app: App, challengeId: string) {
+  constructor(app: App, challengeId: string, dailyPlanDate?: string) {
     super();
     this.app = app;
     this.challengeId = challengeId;
+    this.dailyPlanDate = dailyPlanDate;
     setSoundEnabled(this.soundOn);
     void this.load();
   }
@@ -193,7 +189,7 @@ export class EndgameRunPage extends BoardSettingsCore {
   choosePromotion = (piece: string) => {
     const pending = this.pendingPromotion;
     const game = this.chess;
-    if (!pending || !game || !PROMOTIONS.some(choice => choice.piece === piece)) return;
+    if (!pending || !game || !PROMOTION_PIECES.some(([role]) => role === piece)) return;
     this.pendingPromotion = undefined;
     this.redraw();
     this.applyUserMove(game, pending.from, pending.to, piece);
@@ -453,7 +449,7 @@ export class EndgameRunPage extends BoardSettingsCore {
     this.submissionError = undefined;
     this.redraw();
     try {
-      const response = await submitEndgameAttempt(this.pendingSubmission);
+      const response = await submitEndgameAttempt(this.pendingSubmission, this.dailyPlanDate);
       if (response.result !== this.result.kind) {
         const messages = {
           solved: 'Syzygy-verified objective achieved.',
@@ -465,6 +461,13 @@ export class EndgameRunPage extends BoardSettingsCore {
           kind: response.result === 'solved' ? 'success' : response.result === 'failed' ? 'danger' : 'info',
           text: messages[response.result],
         };
+      }
+      if (this.dailyPlanDate && response.result === 'solved') {
+        const message = response.optimal
+          ? 'Optimal Syzygy line achieved — the weekly challenge is complete.'
+          : 'Objective achieved, but the line was not Syzygy-optimal. Repeat the challenge to complete the daily task.';
+        this.result = { kind: 'solved', message };
+        this.feedback = { kind: response.optimal ? 'success' : 'info', text: message };
       }
       this.submissionSaved = true;
     } catch (error) {
@@ -517,6 +520,7 @@ export class EndgameRunPage extends BoardSettingsCore {
             },
           },
         }),
+        this.renderPromotionOverlay(),
         this.renderResizeHandle(),
       ],
     );
@@ -536,28 +540,62 @@ export class EndgameRunPage extends BoardSettingsCore {
       },
     });
 
-  renderPromotionPicker = () =>
-    this.pendingPromotion
-      ? h('div.mt-3', [
-          h('p.mb-2', { attrs: { id: 'endgame-promotion-label' } }, 'Choose a promotion piece:'),
-          h(
-            'div.d-flex.flex-wrap.gap-2',
-            { attrs: { role: 'group', 'aria-labelledby': 'endgame-promotion-label' } },
-            PROMOTIONS.map(choice =>
-              h(
-                'button.btn.btn-outline-secondary',
-                { attrs: { type: 'button' }, on: { click: () => this.choosePromotion(choice.piece) } },
-                choice.label,
-              ),
-            ),
-          ),
-          h(
-            'button.btn.btn-link.p-0.mt-2',
-            { attrs: { type: 'button' }, on: { click: this.cancelPromotion } },
-            'Cancel promotion',
-          ),
-        ])
-      : undefined;
+  renderPromotionOverlay = () => {
+    const pending = this.pendingPromotion;
+    const game = this.chess;
+    if (!pending || !game) return undefined;
+
+    const file = pending.to.charCodeAt(0) - 97;
+    const rank = Number(pending.to[1]) - 1;
+    const x = this.orientation === 'white' ? file : 7 - file;
+    const y = this.orientation === 'white' ? 7 - rank : rank;
+    const color = game.turn() === 'w' ? 'white' : 'black';
+    const step = (color === 'white') === (this.orientation === 'white') ? 1 : -1;
+
+    return h(
+      'div.cg-wrap.promotion-overlay',
+      {
+        key: 'endgame-promotion-overlay',
+        attrs: {
+          role: 'group',
+          'aria-label': 'Choose a promotion piece. Press Escape to cancel.',
+          style: 'position: absolute; inset: 0; z-index: 12;',
+        },
+        on: {
+          click: (event: MouseEvent) => {
+            if (event.target === event.currentTarget) this.cancelPromotion();
+          },
+          keydown: (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              this.cancelPromotion();
+            }
+          },
+        },
+      },
+      PROMOTION_PIECES.map(([role, name], index) => {
+        const backdrop = (file + rank + index) % 2 === 0 ? '#b58863' : '#f0d9b5';
+        const label = `${name[0]!.toUpperCase()}${name.slice(1)}`;
+        return h(`piece.${name}.${color}`, {
+          attrs: {
+            role: 'button',
+            tabindex: '0',
+            'aria-label': `Promote to ${label}`,
+            style: `transform: translate(${x * 100}%, ${(y + step * index) * 100}%); background-color: ${backdrop}; pointer-events: auto; cursor: pointer;`,
+          },
+          on: {
+            click: () => this.choosePromotion(role),
+            keydown: (event: KeyboardEvent) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                this.choosePromotion(role);
+              }
+            },
+          },
+        });
+      }),
+    );
+  };
 
   renderMoves = () => {
     const history = this.chess?.history({ verbose: true }) ?? [];
@@ -635,10 +673,12 @@ export class EndgameRunPage extends BoardSettingsCore {
       h('div', { hook: { destroy: this.destroy } }, [
         breadcrumbs([
           { label: 'Home', path: '/' },
-          { label: 'Endgame training', path: '/endpoint/endgame' },
+          this.dailyPlanDate
+            ? { label: 'Daily plan', path: '/endpoint/daily-plan' }
+            : { label: 'Endgame training', path: '/endpoint/endgame' },
           { label: 'Run' },
         ]),
-        h('h1.mt-3', 'Endgame training'),
+        h('h1.mt-3', this.dailyPlanDate ? 'Weekly endgame challenge' : 'Endgame training'),
         this.loading
           ? h('div.alert.alert-info', { attrs: { role: 'status', 'aria-live': 'polite' } }, [
               h('span.spinner-border.spinner-border-sm.me-2', { attrs: { 'aria-hidden': 'true' } }),
@@ -706,7 +746,6 @@ export class EndgameRunPage extends BoardSettingsCore {
                   this.renderBoard(),
                   this.renderBoardSettingsButton(),
                   this.renderBoardSettings(),
-                  this.renderPromotionPicker(),
                   h(
                     'div.text-body-secondary.endgame-tablebase-status',
                     { attrs: { role: 'status', 'aria-live': 'polite' } },
@@ -723,11 +762,17 @@ export class EndgameRunPage extends BoardSettingsCore {
                       h('h2.h5', 'Move list'),
                       this.renderMoves(),
                       this.renderActions(),
-                      h(
-                        'a.btn.btn-link.px-0.mt-2',
-                        { attrs: href('/endpoint/endgame') },
-                        'Choose another challenge',
-                      ),
+                      this.dailyPlanDate
+                        ? h(
+                            'a.btn.btn-primary.mt-2',
+                            { attrs: href('/endpoint/daily-plan/run') },
+                            'Continue daily plan',
+                          )
+                        : h(
+                            'a.btn.btn-link.px-0.mt-2',
+                            { attrs: href('/endpoint/endgame') },
+                            'Choose another challenge',
+                          ),
                     ]),
                   ],
                 ),

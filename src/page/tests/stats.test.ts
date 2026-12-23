@@ -6,10 +6,12 @@ import type { App } from '../../app';
 import type { Me } from '../../auth';
 import type { PuzzleDashboard, StatsDashboard } from '../../../shared/lichess';
 import type { AppRatingOverview } from '../../../shared/rating';
+import type { EndgameProgressResponse } from '../../../shared/endgame';
 import type { WoodpeckerSet } from '../../../shared/woodpecker';
 import { apiPost } from '../../woodpecker/api';
 import { fetchStatsDashboard, StatsApiError } from '../../stats/api';
 import { fetchAppRatingOverview } from '../../rating/api';
+import { fetchEndgameProgress } from '../../endgame/api';
 import { StatsPage } from '../stats';
 
 vi.mock('page', () => ({ default: vi.fn() }));
@@ -19,6 +21,7 @@ vi.mock('../../stats/api', async importOriginal => {
   return { ...actual, fetchStatsDashboard: vi.fn() };
 });
 vi.mock('../../rating/api', () => ({ fetchAppRatingOverview: vi.fn() }));
+vi.mock('../../endgame/api', () => ({ fetchEndgameProgress: vi.fn() }));
 
 const me: Me = { id: 'u1', username: 'User' } as Me;
 
@@ -59,6 +62,50 @@ const sampleAppRating: AppRatingOverview = {
   ],
 };
 
+const sampleEndgameProgress: EndgameProgressResponse = {
+  families: [
+    { materialFamily: 'KPvK', positionsAttempted: 2, positionsSolved: 1, attempts: 3, solved: 2 },
+    { materialFamily: 'KQvK', positionsAttempted: 1, positionsSolved: 1, attempts: 1, solved: 1 },
+  ],
+  positions: [],
+  recentAttempts: [
+    {
+      id: 'attempt-2',
+      challenge: {
+        challengeId: 'challenge-2',
+        materialFamily: 'KPvK',
+        normalizedFen: '4k3/8/8/8/8/8/P7/4K3 w - - 0 1',
+        objective: 'draw',
+        sideToTrain: 'white',
+        tablebase: { source: 'syzygy', wdl: 0, dtz: 0 },
+      },
+      result: 'solved',
+      startedAt: Date.UTC(2026, 0, 2),
+      durationMs: 20_000,
+      trainingMoveCount: 2,
+      optimalMoveCount: 2,
+      moves: ['a2a3'],
+    },
+    {
+      id: 'attempt-1',
+      challenge: {
+        challengeId: 'challenge-1',
+        materialFamily: 'KPvK',
+        normalizedFen: '4k3/8/8/8/8/8/P7/4K3 w - - 0 1',
+        objective: 'win',
+        sideToTrain: 'white',
+        tablebase: { source: 'syzygy', wdl: 2, dtz: 4 },
+      },
+      result: 'failed',
+      startedAt: Date.UTC(2026, 0, 1),
+      durationMs: 5_000,
+      trainingMoveCount: 1,
+      optimalMoveCount: 2,
+      moves: ['a2a4'],
+    },
+  ],
+};
+
 describe('Stats page', () => {
   let vnode: VNode;
   let patch: ReturnType<typeof init>;
@@ -85,6 +132,11 @@ describe('Stats page', () => {
     vnode = patch(document.getElementById('app')!, h('div'));
     vi.mocked(fetchStatsDashboard).mockReset();
     vi.mocked(fetchAppRatingOverview).mockReset().mockResolvedValue(sampleAppRating);
+    vi.mocked(fetchEndgameProgress).mockReset().mockResolvedValue({
+      families: [],
+      positions: [],
+      recentAttempts: [],
+    });
     vi.mocked(apiPost).mockReset();
     vi.mocked(navigate).mockReset();
   });
@@ -119,6 +171,44 @@ describe('Stats page', () => {
     expect(document.querySelectorAll('.progress-bar.bg-primary')).toHaveLength(2);
     expect(text).toContain('Fork');
     expect(text).toContain('Pin');
+  });
+
+  it('shows endgame summary cards and family/recent-attempt graphs', async () => {
+    vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats());
+    vi.mocked(fetchEndgameProgress).mockResolvedValueOnce(sampleEndgameProgress);
+    await render();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Recent attempt time'));
+    expect(fetchEndgameProgress).toHaveBeenCalledOnce();
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('Endgame training');
+    expect(text).toContain('Attempts');
+    expect(text).toContain('4');
+    expect(text).toContain('Solved');
+    expect(text).toContain('3 / 4');
+    expect(text).toContain('Solve rate');
+    expect(text).toContain('75%');
+    expect(text).toContain('Positions solved');
+    expect(text).toContain('2 / 3');
+    expect(text).toContain('Solve rate by material family');
+    expect(text).toContain('KPvK');
+    expect(text).toContain('KQvK');
+    expect(document.querySelectorAll('[aria-label^="Attempt "]')).toHaveLength(2);
+    expect(document.querySelector('.bg-success')).toBeTruthy();
+    expect(document.querySelector('.bg-danger')).toBeTruthy();
+  });
+
+  it('offers retry if endgame progress fails to load', async () => {
+    vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats());
+    vi.mocked(fetchEndgameProgress)
+      .mockRejectedValueOnce(new Error('Could not load endgame progress.'))
+      .mockResolvedValueOnce(sampleEndgameProgress);
+    await render();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Could not load endgame progress.'));
+    document.querySelector<HTMLButtonElement>('.alert-warning button')!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Recent attempt time'));
+    expect(fetchEndgameProgress).toHaveBeenCalledTimes(2);
   });
 
   it('refreshes on demand and changes the lookback period', async () => {

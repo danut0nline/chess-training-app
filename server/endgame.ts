@@ -3,25 +3,29 @@ import { Chess } from 'chess.js';
 import { Hono } from 'hono';
 import type { Context, Next } from 'hono';
 import {
-  ENDGAME_GENERATED_MATERIAL_FAMILIES,
   ENDGAME_MAX_ATTEMPT_MOVES,
+  isGeneratedMaterialFamily,
   validateEndgameChallenge,
   type EndgameAttemptSubmission,
   type EndgameChallenge,
-  type GeneratedMaterialFamily,
   type EndgameGenerationRequest,
 } from '../shared/endgame.ts';
+import { isValidPlanDate } from '../shared/dailyPlan.ts';
 import type { Db } from './db.ts';
 import { generateEndgameChallenge } from './endgameGenerator.ts';
+import { optimalTraineeMoveCount, terminalAttemptResult } from './endgameLine.ts';
 import {
   getEndgameAttemptReceipt,
   getEndgameChallenge,
+  getEndgameOptimalMoveCount,
   getEndgameOverview,
   recordEndgameAttempt,
   saveEndgameChallenge,
+  setEndgameOptimalMoveCount,
 } from './endgameRepository.ts';
 import { requireUser, type Env } from './middleware.ts';
 import { createSyzygyClient } from './syzygy.ts';
+import { completeWeeklyEndgame } from './dailyPlan/endgame.ts';
 
 const MAX_FEN_LENGTH = 128;
 const MAX_ATTEMPT_ID_LENGTH = 128;
@@ -57,10 +61,6 @@ function endgameUserRateLimit(maxRequests = 60) {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isGeneratedMaterialFamily(value: unknown): value is GeneratedMaterialFamily {
-  return ENDGAME_GENERATED_MATERIAL_FAMILIES.some(family => family === value);
 }
 
 function materialFamily(chess: Chess): string {
@@ -127,20 +127,11 @@ function validateAttemptSubmission(value: unknown): EndgameAttemptSubmission | u
 }
 
 type AttemptReplayResult =
-  | { ok: true; result: 'solved' | 'failed' | 'abandoned' }
+  | { ok: true; result: 'solved' | 'failed' | 'abandoned'; optimal: boolean }
   | { ok: false; status: 409 | 422 | 502 | 504; error: string; message: string };
 
 function isObjectiveStillPossible(objective: EndgameChallenge['objective'], userWdl: number): boolean {
   return objective === 'win' ? userWdl === 2 : userWdl >= -1;
-}
-
-function terminalAttemptResult(chess: Chess, challenge: EndgameChallenge): 'solved' | 'failed' | undefined {
-  if (!chess.isGameOver()) return undefined;
-  if (chess.isCheckmate()) {
-    const winner = chess.turn() === 'w' ? 'black' : 'white';
-    return winner === challenge.sideToTrain ? 'solved' : 'failed';
-  }
-  return chess.isDraw() && challenge.objective === 'draw' ? 'solved' : 'failed';
 }
 
 async function replayEndgameAttempt(
@@ -213,30 +204,34 @@ async function replayEndgameAttempt(
     };
   }
 
+  let userPositionEvaluation = root.evaluation;
+  let optimalLine = true;
   let moveIndex = 0;
   while (true) {
     const terminal = terminalAttemptResult(game, challenge);
     if (terminal) {
       return moveIndex === submission.moves.length
-        ? { ok: true, result: terminal }
+        ? { ok: true, result: terminal, optimal: terminal === 'solved' && optimalLine }
         : invalid('The submitted line continues after the game has ended.');
     }
     if (moveIndex >= submission.moves.length) {
       return submission.abandoned
-        ? { ok: true, result: 'abandoned' }
+        ? { ok: true, result: 'abandoned', optimal: false }
         : invalid('The submitted line is incomplete; mark the attempt as abandoned to save it.');
     }
 
     const userTurn = challenge.sideToTrain === 'white' ? 'w' : 'b';
     if (game.turn() !== userTurn) return invalid('The submitted line is out of turn.');
-    if (!applyUci(game, submission.moves[moveIndex++]!)) {
+    const userMove = submission.moves[moveIndex++]!;
+    if (userPositionEvaluation.bestMove?.uci !== userMove) optimalLine = false;
+    if (!applyUci(game, userMove)) {
       return invalid('The submitted line contains an illegal user move.');
     }
 
     const afterUserMove = terminalAttemptResult(game, challenge);
     if (afterUserMove) {
       return moveIndex === submission.moves.length
-        ? { ok: true, result: afterUserMove }
+        ? { ok: true, result: afterUserMove, optimal: afterUserMove === 'solved' && optimalLine }
         : invalid('The submitted line continues after the game has ended.');
     }
 
@@ -245,13 +240,13 @@ async function replayEndgameAttempt(
     const userWdl = -opponentPosition.evaluation.wdl;
     if (!isObjectiveStillPossible(challenge.objective, userWdl)) {
       return moveIndex === submission.moves.length
-        ? { ok: true, result: 'failed' }
+        ? { ok: true, result: 'failed', optimal: false }
         : invalid('The submitted line continues after the objective became impossible.');
     }
 
     if (moveIndex >= submission.moves.length) {
       return submission.abandoned
-        ? { ok: true, result: 'abandoned' }
+        ? { ok: true, result: 'abandoned', optimal: false }
         : invalid('The submitted line is incomplete; mark the attempt as abandoned to save it.');
     }
 
@@ -264,17 +259,25 @@ async function replayEndgameAttempt(
     const afterOpponentMove = terminalAttemptResult(game, challenge);
     if (afterOpponentMove) {
       return moveIndex === submission.moves.length
-        ? { ok: true, result: afterOpponentMove }
+        ? { ok: true, result: afterOpponentMove, optimal: afterOpponentMove === 'solved' && optimalLine }
         : invalid('The submitted line continues after the game has ended.');
     }
 
     if (moveIndex >= submission.moves.length) {
-      if (submission.abandoned) return { ok: true, result: 'abandoned' };
-      const userPosition = await evaluate(game.fen());
-      if (!userPosition.ok) return userPosition;
-      return !isObjectiveStillPossible(challenge.objective, userPosition.evaluation.wdl)
-        ? { ok: true, result: 'failed' }
+      if (submission.abandoned) return { ok: true, result: 'abandoned', optimal: false };
+    }
+
+    const nextUserPosition = await evaluate(game.fen());
+    if (!nextUserPosition.ok) return nextUserPosition;
+    userPositionEvaluation = nextUserPosition.evaluation;
+    if (!isObjectiveStillPossible(challenge.objective, userPositionEvaluation.wdl)) {
+      return moveIndex === submission.moves.length
+        ? submission.abandoned
+          ? { ok: true, result: 'abandoned', optimal: false }
+          : { ok: true, result: 'failed', optimal: false }
         : invalid('The submitted line is incomplete; mark the attempt as abandoned to save it.');
+    } else if (moveIndex >= submission.moves.length && !submission.abandoned) {
+      return invalid('The submitted line is incomplete; mark the attempt as abandoned to save it.');
     }
   }
 }
@@ -301,12 +304,24 @@ export function endgameRoutes({ db, fetch }: EndgameRouteDeps): Hono<Env> {
         404,
       );
     }
+    // Backfill older challenges the first time they are opened, so the
+    // canonical Syzygy line length never depends on someone solving optimally.
+    if ((await getEndgameOptimalMoveCount(db, challenge.challengeId)) === undefined) {
+      const optimalMoveCount = await optimalTraineeMoveCount(challenge, querySyzygy);
+      if (optimalMoveCount !== undefined) {
+        await setEndgameOptimalMoveCount(db, challenge.challengeId, optimalMoveCount);
+      }
+    }
     return c.json({ challenge });
   });
 
   app.get('/progress', async c => c.json(await getEndgameOverview(db, c.get('user').id)));
 
   app.post('/attempts', async c => {
+    const dailyPlanDate = c.req.query('dailyPlanDate');
+    if (dailyPlanDate !== undefined && !isValidPlanDate(dailyPlanDate)) {
+      return c.json({ error: 'invalid-request', message: 'dailyPlanDate must be YYYY-MM-DD.' }, 422);
+    }
     let body: unknown;
     try {
       body = await c.req.json();
@@ -336,7 +351,13 @@ export function endgameRoutes({ db, fetch }: EndgameRouteDeps): Hono<Env> {
       );
     }
     if (receipt.kind === 'duplicate') {
-      return c.json({ attemptId: submission.id, result: receipt.result, duplicate: true }, 200);
+      if (dailyPlanDate && receipt.result === 'solved' && receipt.optimal) {
+        await completeWeeklyEndgame(db, c.get('user').id, dailyPlanDate, submission.challengeId, Date.now());
+      }
+      return c.json(
+        { attemptId: submission.id, result: receipt.result, optimal: receipt.optimal, duplicate: true },
+        200,
+      );
     }
 
     const challenge = await getEndgameChallenge(db, submission.challengeId);
@@ -356,6 +377,7 @@ export function endgameRoutes({ db, fetch }: EndgameRouteDeps): Hono<Env> {
       userId,
       challengeId: challenge.challengeId,
       result: replay.result,
+      optimal: replay.optimal,
       startedAt: Date.now() - submission.durationMs,
       durationMs: submission.durationMs,
       moves: submission.moves,
@@ -376,10 +398,16 @@ export function endgameRoutes({ db, fetch }: EndgameRouteDeps): Hono<Env> {
         409,
       );
     }
+    const result = recorded.kind === 'duplicate' ? recorded.result : replay.result;
+    const optimal = recorded.kind === 'duplicate' ? recorded.optimal : replay.optimal;
+    if (dailyPlanDate && result === 'solved' && optimal) {
+      await completeWeeklyEndgame(db, userId, dailyPlanDate, challenge.challengeId, Date.now());
+    }
     return c.json(
       {
         attemptId: submission.id,
-        result: recorded.kind === 'duplicate' ? recorded.result : replay.result,
+        result,
+        optimal,
         duplicate: recorded.kind === 'duplicate',
       },
       recorded.kind === 'duplicate' ? 200 : 201,
@@ -503,8 +531,14 @@ export function endgameRoutes({ db, fetch }: EndgameRouteDeps): Hono<Env> {
       );
     }
 
+    let optimalMoveCount: number | undefined;
     try {
-      await saveEndgameChallenge(db, generation.challenge);
+      optimalMoveCount = await optimalTraineeMoveCount(generation.challenge, querySyzygy);
+    } catch {
+      optimalMoveCount = undefined;
+    }
+    try {
+      await saveEndgameChallenge(db, generation.challenge, Date.now(), optimalMoveCount);
     } catch {
       return c.json(
         { error: 'challenge-save-failed', message: 'The challenge could not be saved. Please try again.' },

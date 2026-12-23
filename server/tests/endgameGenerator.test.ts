@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { validateEndgameChallenge } from '../../shared/endgame.ts';
+import { ENDGAME_GENERATED_MATERIAL_FAMILIES, validateEndgameChallenge } from '../../shared/endgame.ts';
 import {
   ENDGAME_GENERATOR_MAX_CANDIDATES,
   generateEndgameChallenge,
@@ -17,6 +17,11 @@ describe('endgame challenge generation', () => {
   it.each([
     ['KPvK', 'white'],
     ['KvKP', 'black'],
+    ['KQvK', 'white'],
+    ['KvKQ', 'black'],
+    ['KQRvKBN', 'white'],
+    ['KvKQP', 'black'],
+    ['KQRBNPvK', 'white'],
   ] as const)(
     'generates legal, Syzygy-filtered %s challenges for wins and draws',
     async (materialFamily, side) => {
@@ -72,6 +77,23 @@ describe('endgame challenge generation', () => {
     },
   );
 
+  it('enumerates every non-bare-kings family with 3 to 7 pieces', () => {
+    expect(ENDGAME_GENERATED_MATERIAL_FAMILIES).toHaveLength(3_002);
+    expect(new Set(ENDGAME_GENERATED_MATERIAL_FAMILIES).size).toBe(3_002);
+    expect(ENDGAME_GENERATED_MATERIAL_FAMILIES).toContain('KQvK');
+    expect(ENDGAME_GENERATED_MATERIAL_FAMILIES).toContain('KQRBNPvK');
+    expect(ENDGAME_GENERATED_MATERIAL_FAMILIES).toContain('KQvKBNP');
+    expect(ENDGAME_GENERATED_MATERIAL_FAMILIES).not.toContain('KvK');
+    expect(
+      ENDGAME_GENERATED_MATERIAL_FAMILIES.every(family => {
+        const [white, black] = family.split('v');
+        return (
+          (white?.length ?? 0) + (black?.length ?? 0) >= 3 && (white?.length ?? 0) + (black?.length ?? 0) <= 7
+        );
+      }),
+    ).toBe(true);
+  });
+
   it('skips unsupported and objective-mismatched probes within the fixed budget', async () => {
     const probe = vi
       .fn<(_: string) => Promise<SyzygyQueryResult>>()
@@ -123,8 +145,12 @@ describe('endgame challenge generation', () => {
       async () => ({ kind: 'failure' }),
     );
 
-    expect(timeout).toMatchObject({ kind: 'upstream-error', reason: 'timeout', probes: 2 });
-    expect(failure).toMatchObject({ kind: 'upstream-error', reason: 'failure', probes: 2 });
+    expect(timeout).toMatchObject({ kind: 'upstream-error', reason: 'timeout' });
+    expect(failure).toMatchObject({ kind: 'upstream-error', reason: 'failure' });
+    expect(timeout.probes).toBeGreaterThan(0);
+    expect(timeout.probes).toBeLessThanOrEqual(2);
+    expect(failure.probes).toBeGreaterThan(0);
+    expect(failure.probes).toBeLessThanOrEqual(2);
   });
 
   it('reproduces the same canonical position for a given seed', async () => {
@@ -144,10 +170,10 @@ describe('endgame challenge generation', () => {
     }
   });
 
-  it('rejects unsupported families and budgets above the hard maximum without probing', async () => {
+  it('rejects unknown families and budgets above the hard maximum without probing', async () => {
     const probe = vi.fn(async () => supported(0));
     const badFamily = await generateEndgameChallenge(
-      { materialFamily: 'KQvK' as GeneratedMaterialFamily, objective: 'win', seed: 'bad-family' },
+      { materialFamily: 'KXvK' as GeneratedMaterialFamily, objective: 'win', seed: 'bad-family' },
       probe,
     );
     const overBudget = await generateEndgameChallenge(

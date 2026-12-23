@@ -1,4 +1,5 @@
 import {
+  isGeneratedMaterialFamily,
   validateEndgameChallenge,
   type EndgameChallenge,
   type GeneratedMaterialFamily,
@@ -44,10 +45,6 @@ export type EndgameGenerationResult =
 
 export type EndgameProbe = (fen: string) => Promise<SyzygyQueryResult>;
 
-const MATERIAL_OWNER: Record<GeneratedMaterialFamily, EndgameSide> = {
-  KPvK: 'white',
-  KvKP: 'black',
-};
 const defaultProbe = createSyzygyClient(globalThis.fetch);
 
 function hashSeed(seed: string): number {
@@ -70,22 +67,37 @@ function randomGenerator(seed: string): () => number {
   };
 }
 
+function defaultTrainingSide(family: GeneratedMaterialFamily): EndgameSide {
+  const [white, black] = family.split('v');
+  const whiteExtras = (white?.length ?? 1) - 1;
+  const blackExtras = (black?.length ?? 1) - 1;
+  return whiteExtras >= blackExtras ? 'white' : 'black';
+}
+
+function randomSquare(piece: string, occupied: Set<number>, random: () => number): number {
+  const available: number[] = [];
+  for (let square = 0; square < 64; square++) {
+    const rank = Math.floor(square / 8);
+    if (occupied.has(square) || (piece.toLowerCase() === 'p' && (rank === 0 || rank === 7))) continue;
+    available.push(square);
+  }
+  return available[Math.floor(random() * available.length)]!;
+}
+
 function fenFor(family: GeneratedMaterialFamily, turn: EndgameSide, random: () => number): string {
-  const whiteKing = Math.floor(random() * 64);
-  let pawn = Math.floor(random() * 48) + 8;
-  let blackKing = Math.floor(random() * 64);
+  const [white, black] = family.split('v') as [string, string];
+  const pieces = new Map<number, string>();
+  const occupied = new Set<number>();
+  const placeSide = (material: string, color: 'w' | 'b') => {
+    for (const piece of material) {
+      const square = randomSquare(piece, occupied, random);
+      occupied.add(square);
+      pieces.set(square, color === 'w' ? piece : piece.toLowerCase());
+    }
+  };
+  placeSide(white, 'w');
+  placeSide(black, 'b');
 
-  // Pawns cannot start on the first or eighth rank. The other pieces must
-  // occupy distinct squares; invalid king/check states are filtered below.
-  while (pawn === whiteKing) pawn = Math.floor(random() * 48) + 8;
-  while (blackKing === whiteKing || blackKing === pawn) blackKing = Math.floor(random() * 64);
-
-  const whiteHasPawn = family === 'KPvK';
-  const pieces = new Map<number, string>([
-    [whiteKing, 'K'],
-    [blackKing, 'k'],
-    [pawn, whiteHasPawn ? 'P' : 'p'],
-  ]);
   const ranks: string[] = [];
   for (let rank = 7; rank >= 0; rank--) {
     let row = '';
@@ -108,7 +120,7 @@ function fenFor(family: GeneratedMaterialFamily, turn: EndgameSide, random: () =
 
 function validRequest(options: EndgameGeneratorOptions): boolean {
   return (
-    (options.materialFamily === 'KPvK' || options.materialFamily === 'KvKP') &&
+    isGeneratedMaterialFamily(options.materialFamily) &&
     (options.objective === 'win' || options.objective === 'draw') &&
     (options.sideToTrain === undefined ||
       options.sideToTrain === 'white' ||
@@ -142,7 +154,7 @@ export async function generateEndgameChallenge(
   }
 
   const budget = options.maxCandidates ?? ENDGAME_GENERATOR_DEFAULT_CANDIDATES;
-  const sideToTrain = options.sideToTrain ?? MATERIAL_OWNER[options.materialFamily];
+  const sideToTrain = options.sideToTrain ?? defaultTrainingSide(options.materialFamily);
   const random = randomGenerator(options.seed);
   const seen = new Set<string>();
   let probes = 0;

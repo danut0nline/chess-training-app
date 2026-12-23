@@ -189,18 +189,22 @@ describe('EndgameRunPage', () => {
     vi.mocked(submitEndgameAttempt).mockResolvedValue({
       attemptId: 'attempt-1',
       result: 'solved',
+      optimal: true,
       duplicate: false,
     });
     const runPage = createPage(promotionMateChallenge);
     await vi.waitFor(() => expect(runPage.positionEvaluation?.bestMove?.uci).toBe('c7c8q'));
 
     runPage.onMove('c7', 'c8');
-    expect(document.body.textContent).toContain('Choose a promotion piece');
-    runPage.choosePromotion('q');
+    const queen = document.querySelector<HTMLElement>('.promotion-overlay piece.queen.white');
+    expect(document.querySelectorAll('.promotion-overlay piece')).toHaveLength(4);
+    expect(queen?.getAttribute('aria-label')).toBe('Promote to Queen');
+    queen?.click();
 
     expect(runPage.chess?.isCheckmate()).toBe(true);
     expect(runPage.result?.kind).toBe('solved');
     expect(runPage.feedback?.text).toContain('Checkmate');
+    expect(document.querySelector('.promotion-overlay')).toBeNull();
     await vi.waitFor(() => expect(runPage.submissionSaved).toBe(true));
     expect(submitEndgameAttempt).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -208,6 +212,7 @@ describe('EndgameRunPage', () => {
         moves: ['c7c8q'],
         abandoned: false,
       }),
+      undefined,
     );
   });
 
@@ -249,7 +254,12 @@ describe('EndgameRunPage', () => {
     vi.mocked(evaluateEndgamePosition).mockResolvedValue(evaluation(2, { uci: 'e4e5', san: 'e5' }));
     vi.mocked(submitEndgameAttempt)
       .mockRejectedValueOnce(new Error('Network unavailable'))
-      .mockResolvedValueOnce({ attemptId: 'attempt-1', result: 'abandoned', duplicate: true });
+      .mockResolvedValueOnce({
+        attemptId: 'attempt-1',
+        result: 'abandoned',
+        optimal: false,
+        duplicate: true,
+      });
     const runPage = createPage();
     await vi.waitFor(() => expect(runPage.positionEvaluation?.bestMove?.uci).toBe('e4e5'));
 

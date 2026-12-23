@@ -82,8 +82,10 @@ export async function evaluateEndgamePosition(fen: string): Promise<EndgamePosit
 
 export async function submitEndgameAttempt(
   submission: EndgameAttemptSubmission,
+  dailyPlanDate?: string,
 ): Promise<EndgameAttemptResponse> {
-  const response = await apiFetch('/api/endgame/attempts', {
+  const query = dailyPlanDate ? `?dailyPlanDate=${encodeURIComponent(dailyPlanDate)}` : '';
+  const response = await apiFetch(`/api/endgame/attempts${query}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(submission),

@@ -7,9 +7,10 @@ import { createDb, migrate } from '../db.ts';
 import { createSession } from '../sessions.ts';
 import { createSyzygyClient, mapSyzygyResponse } from '../syzygy.ts';
 import { validateEndgameChallenge, type EndgameChallenge } from '../../shared/endgame.ts';
-import { saveEndgameChallenge } from '../endgameRepository.ts';
+import { getEndgameChallenge, saveEndgameChallenge } from '../endgameRepository.ts';
 
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
+const DAILY_DATE = '2026-12-19';
 const FEN = '7k/8/5KQ1/8/8/8/8/8 w - - 0 1';
 const UPSTREAM = {
   category: 'win',
@@ -65,16 +66,24 @@ const requestGeneration = (app: ReturnType<typeof createApp>, cookie: string, bo
     body: JSON.stringify(body),
   });
 
-const requestAttempt = (app: ReturnType<typeof createApp>, cookie: string, body: unknown) =>
-  app.request('http://localhost/api/endgame/attempts', {
-    method: 'POST',
-    headers: {
-      Cookie: cookie,
-      'X-Requested-With': 'fetch',
-      'Content-Type': 'application/json',
+const requestAttempt = (
+  app: ReturnType<typeof createApp>,
+  cookie: string,
+  body: unknown,
+  dailyPlanDate?: string,
+) =>
+  app.request(
+    `http://localhost/api/endgame/attempts${dailyPlanDate ? `?dailyPlanDate=${dailyPlanDate}` : ''}`,
+    {
+      method: 'POST',
+      headers: {
+        Cookie: cookie,
+        'X-Requested-With': 'fetch',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
     },
-    body: JSON.stringify(body),
-  });
+  );
 
 const makeChallenge = (
   fen: string,
@@ -288,7 +297,7 @@ describe('authenticated endgame API', () => {
 
     for (const invalid of [
       { ...request, seed: 'client-controlled' },
-      { ...request, materialFamily: 'KQvK' },
+      { ...request, materialFamily: 'KXvK' },
       { ...request, sideToTrain: 'both' },
       { ...request, objective: 'mate' },
     ]) {
@@ -333,6 +342,52 @@ describe('authenticated endgame API', () => {
     });
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ error: 'challenge-not-found' });
+  });
+
+  it('derives the optimal reference from the Syzygy line when a saved challenge is opened', async () => {
+    const challenge = makeChallenge('k7/2P5/1K6/8/8/8/8/8 w - - 0 1');
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const fen = new URL(String(input)).searchParams.get('fen')!;
+      const legalMoves = new Chess(fen).moves({ verbose: true }).map(move => ({
+        uci: `${move.from}${move.to}${move.promotion ?? ''}`,
+        san: move.san,
+        category: 'win',
+        dtz: 1,
+      }));
+      legalMoves.sort((left, right) => Number(right.uci === 'c7c8q') - Number(left.uci === 'c7c8q'));
+      return Response.json({ category: 'win', dtz: 1, moves: legalMoves });
+    });
+    const { app, cookie, db } = await setup(fetchMock as unknown as typeof fetch);
+    await saveEndgameChallenge(db, challenge);
+
+    const loaded = await app.request(
+      `http://localhost/api/endgame/challenges/${encodeURIComponent(challenge.challengeId)}`,
+      { headers: { Cookie: cookie } },
+    );
+
+    expect(loaded.status).toBe(200);
+    expect(await loaded.json()).toEqual({ challenge });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const stored = await db.execute({
+      sql: 'SELECT optimal_move_count FROM endgame_challenges WHERE challenge_id = ?',
+      args: [challenge.challengeId],
+    });
+    expect(Number(stored.rows[0]?.optimal_move_count)).toBe(1);
+  });
+
+  it('generates and persists a non-pawn material family', async () => {
+    const fetchMock = vi.fn(async () => Response.json({ category: 'draw', dtz: 0, moves: [] }));
+    const { app, cookie, db } = await setup(fetchMock as unknown as typeof fetch);
+    const response = await requestGeneration(app, cookie, {
+      materialFamily: 'KQvK',
+      sideToTrain: 'white',
+      objective: 'draw',
+    });
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { challenge: EndgameChallenge };
+    expect(body.challenge.materialFamily).toBe('KQvK');
+    expect(await getEndgameChallenge(db, body.challenge.challengeId)).toEqual(body.challenge);
   });
 
   it('returns a retryable no-candidate response when no sampled position is supported', async () => {
@@ -401,6 +456,7 @@ describe('authenticated endgame API', () => {
     expect(await response.json()).toEqual({
       attemptId: submission.id,
       result: 'solved',
+      optimal: false,
       duplicate: false,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -419,6 +475,7 @@ describe('authenticated endgame API', () => {
     expect(await retry.json()).toEqual({
       attemptId: submission.id,
       result: 'solved',
+      optimal: false,
       duplicate: true,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -432,6 +489,78 @@ describe('authenticated endgame API', () => {
       families: [{ materialFamily: 'KPvK', attempts: 1, solved: 1 }],
       positions: [{ challenge: { challengeId: challenge.challengeId }, attempts: 1, solved: 1 }],
     });
+  });
+
+  it('credits a daily weekly endgame only after an optimal Syzygy line', async () => {
+    const challenge = makeChallenge('k7/2P5/1K6/8/8/8/8/8 w - - 0 1');
+    const mateMove = 'c7c8q';
+    const game = new Chess(challenge.normalizedFen);
+    const alternateMove = game
+      .moves({ verbose: true })
+      .map(move => `${move.from}${move.to}${move.promotion ?? ''}`)
+      .find(move => move !== mateMove)!;
+
+    for (const [index, isOptimal] of [false, true].entries()) {
+      let bestMove = isOptimal ? mateMove : alternateMove;
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        const fen = new URL(String(input)).searchParams.get('fen')!;
+        const legalMoves = new Chess(fen).moves({ verbose: true }).map(move => ({
+          uci: `${move.from}${move.to}${move.promotion ?? ''}`,
+          san: move.san,
+          category: 'win',
+          dtz: 1,
+        }));
+        legalMoves.sort((left, right) => Number(right.uci === bestMove) - Number(left.uci === bestMove));
+        return Response.json({ category: 'win', dtz: 1, moves: legalMoves });
+      });
+      const { app, cookie, db } = await setup(fetchMock as unknown as typeof fetch);
+      await saveEndgameChallenge(db, challenge);
+      await db.execute({
+        sql: `INSERT INTO daily_plans (user_id, plan_date, created_at, updated_at) VALUES ('alice', ?, 1, 1)`,
+        args: [DAILY_DATE],
+      });
+      await db.execute({
+        sql: `INSERT INTO daily_plan_weekly_endgame (user_id, challenge_id, week_key)
+              VALUES ('alice', ?, '2026-12-14')`,
+        args: [challenge.challengeId],
+      });
+      await db.execute({
+        sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
+              VALUES ('alice', ?, 0, 'endgame', ?)`,
+        args: [DAILY_DATE, challenge.challengeId],
+      });
+
+      const submission = {
+        id: `daily-terminal-${index}`,
+        challengeId: challenge.challengeId,
+        moves: [mateMove],
+        durationMs: 1_000,
+        abandoned: false,
+      };
+      const response = await requestAttempt(app, cookie, submission, DAILY_DATE);
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({
+        result: 'solved',
+        optimal: isOptimal,
+      });
+      const weeklyState = await db.execute({
+        sql: 'SELECT completed_at FROM daily_plan_weekly_endgame WHERE user_id = ?',
+        args: ['alice'],
+      });
+      const item = await db.execute({
+        sql: `SELECT completed_at FROM daily_plan_items
+              WHERE user_id = ? AND plan_date = ? AND kind = 'endgame'`,
+        args: ['alice', DAILY_DATE],
+      });
+      const challengeReference = await db.execute({
+        sql: 'SELECT optimal_move_count FROM endgame_challenges WHERE challenge_id = ?',
+        args: [challenge.challengeId],
+      });
+      expect(weeklyState.rows[0]?.completed_at != null).toBe(isOptimal);
+      expect(item.rows[0]?.completed_at != null).toBe(isOptimal);
+      expect(challengeReference.rows[0]?.optimal_move_count != null).toBe(isOptimal);
+      if (isOptimal) expect(Number(challengeReference.rows[0]?.optimal_move_count)).toBe(1);
+    }
   });
 
   it('counts a checkmate win as solved for a draw-or-better objective', async () => {

@@ -56,6 +56,10 @@ export class Help {
               h('strong', 'Hanging pieces: '),
               'five randomly selected exercises in a randomized order to spot and punish hanging pieces.',
             ]),
+            h('li', [
+              h('strong', 'Weekly endgame: '),
+              'one Syzygy-generated challenge, configurable by material family, side, and objective. It stays in daily training until you complete the optimal Syzygy line; after that, a new challenge starts the following week.',
+            ]),
           ]),
           h(
             'p.text-body-secondary',
@@ -99,7 +103,7 @@ export class Help {
         section('Endgame training', '/endpoint/endgame', [
           h(
             'p',
-            'Practice generated king-and-pawn endings in the KPvK and KvKP material families. Choose which side to train and whether to aim for a win or a draw-or-better result.',
+            'Practice generated endgames in every non-bare-kings material family from 3 to 7 total pieces. Families can include queens, rooks, bishops, knights, and pawns. Choose which side to train and whether to aim for a win or a draw-or-better result.',
           ),
           h('ul', [
             h('li', [
@@ -113,6 +117,10 @@ export class Help {
             h('li', [
               h('strong', 'Results: '),
               'attempts are replayed and validated by the server before they are saved. Your position progress and recent sessions are kept with your account.',
+            ]),
+            h('li', [
+              h('strong', 'Optimal move reference: '),
+              'the canonical Syzygy line establishes the move count for that position when the challenge is created or opened; later sessions show your move count beside it.',
             ]),
             h('li', [
               h('strong', 'Move limit: '),

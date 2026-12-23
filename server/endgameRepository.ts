@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   ENDGAME_MAX_ATTEMPT_MOVES,
+  isGeneratedMaterialFamily,
   type EndgameChallenge,
   type EndgameObjective,
   type EndgameSide,
@@ -41,9 +42,14 @@ const MAX_ID_LENGTH = 512;
 export const MAX_RETAINED_ENDGAME_ATTEMPTS_PER_USER = 1_000;
 export const MAX_ENDGAME_ATTEMPT_MOVES = ENDGAME_MAX_ATTEMPT_MOVES;
 
+function trainingMoveCount(moves: string[]): number {
+  // Attempts start on the trainee's turn and alternate with Syzygy replies.
+  return Math.ceil(moves.length / 2);
+}
+
 export type RecordEndgameAttemptResult =
   | { kind: 'recorded' }
-  | { kind: 'duplicate'; result: EndgameAttemptResult }
+  | { kind: 'duplicate'; result: EndgameAttemptResult; optimal: boolean }
   | { kind: 'conflict' }
   | { kind: 'missing-challenge' };
 
@@ -57,9 +63,8 @@ function isAttemptResult(value: unknown): value is EndgameAttemptResult {
 
 function isGeneratedMaterialPosition(family: unknown, fen: unknown, side: unknown): boolean {
   if (
-    typeof family !== 'string' ||
+    !isGeneratedMaterialFamily(family) ||
     typeof fen !== 'string' ||
-    (family !== 'KPvK' && family !== 'KvKP') ||
     (side !== 'white' && side !== 'black')
   ) {
     return false;
@@ -101,8 +106,13 @@ export async function saveEndgameChallenge(
   db: Db,
   challenge: EndgameChallenge,
   createdAt = Date.now(),
+  optimalMoveCount?: number,
 ): Promise<void> {
-  if (!validId(challenge.challengeId) || !Number.isSafeInteger(createdAt)) {
+  if (
+    !validId(challenge.challengeId) ||
+    !Number.isSafeInteger(createdAt) ||
+    (optimalMoveCount !== undefined && (!Number.isSafeInteger(optimalMoveCount) || optimalMoveCount < 0))
+  ) {
     throw new Error('Invalid endgame challenge.');
   }
   if (
@@ -123,9 +133,10 @@ export async function saveEndgameChallenge(
 
   await db.execute({
     sql: `INSERT INTO endgame_challenges
-          (challenge_id, material_family, normalized_fen, objective, side_to_train, wdl, dtz, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(challenge_id) DO NOTHING`,
+          (challenge_id, material_family, normalized_fen, objective, side_to_train, wdl, dtz, optimal_move_count, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(challenge_id) DO UPDATE SET
+            optimal_move_count = COALESCE(endgame_challenges.optimal_move_count, excluded.optimal_move_count)`,
     args: [
       validated.value.challengeId,
       validated.value.materialFamily,
@@ -134,8 +145,39 @@ export async function saveEndgameChallenge(
       validated.value.sideToTrain,
       validated.value.tablebase.wdl,
       validated.value.tablebase.dtz,
+      optimalMoveCount ?? null,
       createdAt,
     ],
+  });
+}
+
+/** Read the canonical Syzygy line length, when one has been established. */
+export async function getEndgameOptimalMoveCount(db: Db, challengeId: string): Promise<number | undefined> {
+  if (!validId(challengeId)) return undefined;
+  const result = await db.execute({
+    sql: 'SELECT optimal_move_count FROM endgame_challenges WHERE challenge_id = ?',
+    args: [challengeId],
+  });
+  const value = result.rows[0]?.optimal_move_count;
+  if (value == null) return undefined;
+  const count = Number(value);
+  return Number.isSafeInteger(count) && count >= 0 ? count : undefined;
+}
+
+/** Store the canonical Syzygy line length without overwriting an existing one. */
+export async function setEndgameOptimalMoveCount(
+  db: Db,
+  challengeId: string,
+  optimalMoveCount: number,
+): Promise<void> {
+  if (!validId(challengeId) || !Number.isSafeInteger(optimalMoveCount) || optimalMoveCount < 0) {
+    throw new Error('Invalid endgame optimal move count.');
+  }
+  await db.execute({
+    sql: `UPDATE endgame_challenges
+          SET optimal_move_count = COALESCE(optimal_move_count, ?)
+          WHERE challenge_id = ?`,
+    args: [optimalMoveCount, challengeId],
   });
 }
 
@@ -171,10 +213,14 @@ export async function getEndgameAttemptReceipt(
   db: Db,
   userId: string,
   submission: EndgameAttemptSubmission,
-): Promise<{ kind: 'absent' } | { kind: 'duplicate'; result: EndgameAttemptResult } | { kind: 'conflict' }> {
+): Promise<
+  | { kind: 'absent' }
+  | { kind: 'duplicate'; result: EndgameAttemptResult; optimal: boolean }
+  | { kind: 'conflict' }
+> {
   if (!validId(userId) || !validId(submission.id)) return { kind: 'conflict' };
   const receipt = await db.execute({
-    sql: `SELECT request_hash, result FROM endgame_attempt_receipts
+    sql: `SELECT request_hash, result, optimal FROM endgame_attempt_receipts
           WHERE user_id = ? AND id = ?`,
     args: [userId, submission.id],
   });
@@ -183,7 +229,7 @@ export async function getEndgameAttemptReceipt(
   if (row.request_hash !== attemptRequestHash(submission) || !isAttemptResult(row.result)) {
     return { kind: 'conflict' };
   }
-  return { kind: 'duplicate', result: row.result };
+  return { kind: 'duplicate', result: row.result, optimal: Number(row.optimal) !== 0 };
 }
 
 /**
@@ -197,6 +243,7 @@ export async function recordEndgameAttempt(
   input: Omit<EndgameAttemptInput, 'moves'> & {
     moves: string[];
     submission: EndgameAttemptSubmission;
+    optimal: boolean;
   },
 ): Promise<RecordEndgameAttemptResult> {
   if (
@@ -214,6 +261,7 @@ export async function recordEndgameAttempt(
     input.submission.challengeId !== input.challengeId ||
     input.submission.durationMs !== input.durationMs ||
     (input.submission.abandoned !== true && input.submission.abandoned !== false) ||
+    typeof input.optimal !== 'boolean' ||
     JSON.stringify(input.submission.moves) !== JSON.stringify(input.moves) ||
     (input.result === 'abandoned' && !input.submission.abandoned)
   ) {
@@ -225,20 +273,33 @@ export async function recordEndgameAttempt(
   try {
     const receipt = await tx.execute({
       sql: `INSERT INTO endgame_attempt_receipts
-            (user_id, id, challenge_id, result, request_hash, started_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id, id) DO NOTHING`,
-      args: [input.userId, input.id, input.challengeId, input.result, requestHash, input.startedAt],
+          (user_id, id, challenge_id, result, request_hash, started_at, training_move_count, optimal)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(user_id, id) DO NOTHING`,
+      args: [
+        input.userId,
+        input.id,
+        input.challengeId,
+        input.result,
+        requestHash,
+        input.startedAt,
+        trainingMoveCount(input.moves),
+        input.optimal ? 1 : 0,
+      ],
     });
     if (Number(receipt.rowsAffected) === 0) {
       const previous = await tx.execute({
-        sql: `SELECT request_hash, result FROM endgame_attempt_receipts
+        sql: `SELECT request_hash, result, optimal FROM endgame_attempt_receipts
               WHERE user_id = ? AND id = ?`,
         args: [input.userId, input.id],
       });
       await tx.commit();
       return previous.rows[0]?.request_hash === requestHash && isAttemptResult(previous.rows[0]?.result)
-        ? { kind: 'duplicate', result: previous.rows[0].result }
+        ? {
+            kind: 'duplicate',
+            result: previous.rows[0].result,
+            optimal: Number(previous.rows[0]?.optimal) !== 0,
+          }
         : { kind: 'conflict' };
     }
 
@@ -293,6 +354,16 @@ export async function recordEndgameAttempt(
         input.result,
       ],
     });
+    // The first fully replayed optimal solve follows the canonical Syzygy line
+    // and establishes its trainee-move count for this shared challenge.
+    if (input.result === 'solved' && input.optimal) {
+      await tx.execute({
+        sql: `UPDATE endgame_challenges
+              SET optimal_move_count = COALESCE(optimal_move_count, ?)
+              WHERE challenge_id = ?`,
+        args: [trainingMoveCount(input.moves), input.challengeId],
+      });
+    }
     await tx.execute({
       sql: `DELETE FROM endgame_attempts
             WHERE user_id = ? AND id IN (
@@ -413,9 +484,10 @@ export async function getEndgameOverview(db: Db, userId: string): Promise<Endgam
     }),
     db.execute({
       sql: `SELECT a.id, a.challenge_id, a.result, a.started_at, a.duration_ms,
-                   a.moves_json, c.material_family, c.normalized_fen, c.objective,
-                   c.side_to_train, c.wdl, c.dtz
+                    a.moves_json, r.training_move_count, c.material_family, c.normalized_fen, c.objective,
+                    c.side_to_train, c.wdl, c.dtz, c.optimal_move_count
             FROM endgame_attempts a
+            JOIN endgame_attempt_receipts r ON r.user_id = a.user_id AND r.id = a.id
             JOIN endgame_challenges c ON c.challenge_id = a.challenge_id
             WHERE a.user_id = ?
             ORDER BY a.started_at DESC, a.id DESC
@@ -425,7 +497,7 @@ export async function getEndgameOverview(db: Db, userId: string): Promise<Endgam
   ]);
 
   const families: EndgameFamilyProgress[] = familyRows.rows.flatMap(row => {
-    if (row.material_family !== 'KPvK' && row.material_family !== 'KvKP') return [];
+    if (!isGeneratedMaterialFamily(row.material_family)) return [];
     return [
       {
         materialFamily: row.material_family,
@@ -456,6 +528,7 @@ export async function getEndgameOverview(db: Db, userId: string): Promise<Endgam
     const challenge = challengeFromRow(row as Record<string, unknown>);
     const moves = parseMoves(row.moves_json);
     if (!challenge || !moves || !isAttemptResult(row.result)) return [];
+    const rawOptimalMoveCount = row.optimal_move_count == null ? undefined : Number(row.optimal_move_count);
     return [
       {
         id: String(row.id),
@@ -463,6 +536,12 @@ export async function getEndgameOverview(db: Db, userId: string): Promise<Endgam
         result: row.result,
         startedAt: Number(row.started_at),
         durationMs: Number(row.duration_ms),
+        trainingMoveCount: Number(row.training_move_count),
+        ...(rawOptimalMoveCount !== undefined &&
+        Number.isSafeInteger(rawOptimalMoveCount) &&
+        rawOptimalMoveCount >= 0
+          ? { optimalMoveCount: rawOptimalMoveCount }
+          : {}),
         moves,
       },
     ];
