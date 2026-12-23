@@ -10,7 +10,7 @@ import {
 } from '../shared/endgame.ts';
 import type { Db } from './db.ts';
 import { generateEndgameChallenge } from './endgameGenerator.ts';
-import { saveEndgameChallenge } from './endgameRepository.ts';
+import { getEndgameChallenge, saveEndgameChallenge } from './endgameRepository.ts';
 import { requireUser, type Env } from './middleware.ts';
 import { createSyzygyClient } from './syzygy.ts';
 
@@ -99,6 +99,17 @@ export function endgameRoutes({ db, fetch }: EndgameRouteDeps): Hono<Env> {
   app.use('*', requireUser(db));
   app.use('*', endgameUserRateLimit());
   app.use('/generate', endgameUserRateLimit(5));
+
+  app.get('/challenges/:id', async c => {
+    const challenge = await getEndgameChallenge(db, c.req.param('id'));
+    if (!challenge) {
+      return c.json(
+        { error: 'challenge-not-found', message: 'This endgame challenge could not be found.' },
+        404,
+      );
+    }
+    return c.json({ challenge });
+  });
 
   app.post('/evaluate', async c => {
     let body: unknown;

@@ -112,6 +112,14 @@ export default function (app: App) {
   page('/endpoint/endgame', _ =>
     withAuth(() => void load(import('./page/endgame'), ({ EndgamePage }) => new EndgamePage(app).redraw())),
   );
+  page('/endpoint/endgame/runs/:id', ctx =>
+    withAuth(
+      () =>
+        void load(import('./page/endgameRun'), ({ EndgameRunPage }) =>
+          new EndgameRunPage(app, ctx.params.id).redraw(),
+        ),
+    ),
+  );
   page('/endpoint/stats', _ =>
     withAuth(() => void load(import('./page/stats'), ({ StatsPage }) => new StatsPage(app).redraw())),
   );

@@ -1,14 +1,47 @@
-import type { EndgameGenerationRequest, EndgameGenerationResponse } from '../../shared/endgame';
+import type {
+  EndgameChallenge,
+  EndgameGenerationRequest,
+  EndgameGenerationResponse,
+  EndgamePositionEvaluation,
+} from '../../shared/endgame';
 import { apiFetch } from '../auth';
 
-export class EndgameGenerationError extends Error {
+export class EndgameApiError extends Error {
   readonly code: string;
 
   constructor(code: string, message: string) {
     super(message);
-    this.name = 'EndgameGenerationError';
+    this.name = 'EndgameApiError';
     this.code = code;
   }
+}
+
+export class EndgameGenerationError extends EndgameApiError {
+  constructor(code: string, message: string) {
+    super(code, message);
+    this.name = 'EndgameGenerationError';
+  }
+}
+
+async function readResponse<T>(response: Response): Promise<T> {
+  let result: unknown;
+  try {
+    result = await response.json();
+  } catch {
+    throw new EndgameApiError('invalid-response', 'The endgame service returned an invalid response.');
+  }
+
+  if (!response.ok) {
+    const body =
+      typeof result === 'object' && result !== null && !Array.isArray(result)
+        ? (result as { error?: unknown; message?: unknown })
+        : {};
+    throw new EndgameApiError(
+      typeof body.error === 'string' ? body.error : 'request-failed',
+      typeof body.message === 'string' ? body.message : 'The endgame service could not complete the request.',
+    );
+  }
+  return result as T;
 }
 
 export async function generateEndgameChallenge(
@@ -19,22 +52,27 @@ export async function generateEndgameChallenge(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   });
-  let result: unknown;
   try {
-    result = await response.json();
-  } catch {
-    throw new EndgameGenerationError('invalid-response', 'The endgame service returned an invalid response.');
+    return await readResponse<EndgameGenerationResponse>(response);
+  } catch (error) {
+    if (error instanceof EndgameApiError) {
+      throw new EndgameGenerationError(error.code, error.message);
+    }
+    throw error;
   }
+}
 
-  if (!response.ok) {
-    const body =
-      typeof result === 'object' && result !== null && !Array.isArray(result)
-        ? (result as { error?: unknown; message?: unknown })
-        : {};
-    throw new EndgameGenerationError(
-      typeof body.error === 'string' ? body.error : 'generation-failed',
-      typeof body.message === 'string' ? body.message : 'Could not generate an endgame challenge. Try again.',
-    );
-  }
-  return result as EndgameGenerationResponse;
+export async function fetchEndgameChallenge(challengeId: string): Promise<EndgameChallenge> {
+  const response = await apiFetch(`/api/endgame/challenges/${encodeURIComponent(challengeId)}`);
+  const result = await readResponse<{ challenge: EndgameChallenge }>(response);
+  return result.challenge;
+}
+
+export async function evaluateEndgamePosition(fen: string): Promise<EndgamePositionEvaluation> {
+  const response = await apiFetch('/api/endgame/evaluate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fen }),
+  });
+  return readResponse<EndgamePositionEvaluation>(response);
 }

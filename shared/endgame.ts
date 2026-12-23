@@ -21,6 +21,18 @@ export interface SyzygyResult {
   dtz: number;
 }
 
+export interface EndgameSyzygyMove {
+  uci: string;
+  san: string;
+  wdl: SyzygyWdl;
+  dtz: number;
+}
+
+export interface EndgamePositionEvaluation extends SyzygyResult {
+  bestMove: EndgameSyzygyMove | null;
+  moves: EndgameSyzygyMove[];
+}
+
 /** Canonical, validated challenge data suitable for persistence and attempt checks. */
 export interface EndgameChallenge {
   challengeId: string;

@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import type { SyzygyWdl } from '../shared/endgame.ts';
+import type { EndgamePositionEvaluation, EndgameSyzygyMove, SyzygyWdl } from '../shared/endgame.ts';
 
 const SYZYGY_ENDPOINT = 'https://tablebase.lichess.ovh/standard';
 const MAX_RESPONSE_BYTES = 64 * 1024;
@@ -16,20 +16,8 @@ const WDL_BY_CATEGORY: Record<string, SyzygyWdl> = {
   loss: -2,
 };
 
-export interface SyzygyMove {
-  uci: string;
-  san: string;
-  wdl: SyzygyWdl;
-  dtz: number;
-}
-
-export interface SyzygyEvaluation {
-  source: 'syzygy';
-  wdl: SyzygyWdl;
-  dtz: number;
-  bestMove: SyzygyMove | null;
-  moves: SyzygyMove[];
-}
+export type SyzygyMove = EndgameSyzygyMove;
+export type SyzygyEvaluation = EndgamePositionEvaluation;
 
 export type SyzygyQueryResult =
   | { kind: 'supported'; evaluation: SyzygyEvaluation }

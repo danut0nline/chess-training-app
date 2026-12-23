@@ -274,6 +274,20 @@ describe('authenticated endgame API', () => {
       args: [body.challenge.challengeId],
     });
     expect(saved.rows).toHaveLength(1);
+
+    const challengeUrl = `http://localhost/api/endgame/challenges/${encodeURIComponent(body.challenge.challengeId)}`;
+    const loaded = await app.request(challengeUrl, { headers: { Cookie: cookie } });
+    expect(loaded.status).toBe(200);
+    expect(await loaded.json()).toEqual({ challenge: body.challenge });
+
+    const anonymous = await app.request(challengeUrl);
+    expect(anonymous.status).toBe(401);
+
+    const missing = await app.request('http://localhost/api/endgame/challenges/not-a-challenge', {
+      headers: { Cookie: cookie },
+    });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ error: 'challenge-not-found' });
   });
 
   it('returns a retryable no-candidate response when no sampled position is supported', async () => {
