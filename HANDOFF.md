@@ -416,3 +416,94 @@ was added. Attempt persistence and progress remain for #85.
 
 - Implementation commit: `879957f` (`feat: add Syzygy endgame runner`).
 - No push, branch switch, PR, or merge was performed.
+
+---
+
+# Issue #85 handoff
+
+## Summary
+
+Added authenticated endgame attempt submission with server-side line replay,
+durable idempotency receipts, per-user progress aggregates, and recent-session
+history. The runner now submits terminal, failed, and abandoned attempts and
+reuses the exact same payload when retrying a save. Attempt results are derived
+from legal chess replay and Syzygy, never trusted from the browser.
+
+## Changed paths
+
+- `server/endgame.ts` — strict attempt request validation, Syzygy-backed replay
+  and objective verification, authenticated progress and submission routes.
+- `server/endgameRepository.ts` — durable receipt hashing, transactional attempt
+  and progress writes, bounded recent history, per-user overview queries, and
+  move persistence.
+- `server/schema.ts`, `server/db.ts` — receipt schema, moves storage, and
+  migration/backfill for older attempt rows.
+- `shared/endgame.ts`, `src/endgame/api.ts` — attempt and progress DTOs and API
+  clients.
+- `src/page/endgameRun.ts`, `src/page/endgame.ts` — submit/retry UI, move-cap
+  feedback, progress summaries, position history, and recent sessions.
+- `server/tests/endgame.test.ts`,
+  `server/tests/endgameRepository.test.ts`,
+  `src/page/tests/endgameRun.test.ts`,
+  `src/page/tests/endgame.test.ts` — replay, authorization, idempotency,
+  migration, ownership, failure/abandonment, retry, and progress coverage.
+
+## API and persistence decisions
+
+- `POST /api/endgame/attempts` accepts only an attempt ID, challenge ID, UCI
+  move list, duration, and `abandoned` flag. It rejects more than 32 plies,
+  malformed UCI, IDs over 128 characters, and durations outside 0–1 hour.
+- The route gets `userId` only from the authenticated session. It replays
+  against the saved challenge, checks user moves for legality, checks every
+  recorded opponent move against Syzygy's best legal reply, and derives
+  solved/failed/abandoned server-side. Checkmate by the trained side also
+  satisfies a draw-or-better objective.
+- The same transaction records the result and moves, updates aggregate
+  progress, and prunes detailed history to the newest 1,000 attempts per user.
+  A compact SHA-256 receipt remains after history pruning, so a retry remains
+  idempotent and reuse of the ID with a changed payload conflicts.
+- `GET /api/endgame/progress` returns per-family and recent-position summaries
+  plus the latest 20 saved attempts. All attempt and progress queries are
+  session-user scoped.
+
+## Verification
+
+- Focused endgame API, persistence, setup, and runner tests — passed, 4 files /
+  38 tests.
+- Full regression suite on the #85 implementation plus #82 documentation/test
+  working changes — passed, 47 files / 336 tests.
+- `corepack pnpm tsc` — passed for frontend and server.
+- `corepack pnpm build` — passed.
+- `corepack pnpm exec prettier --check --end-of-line auto .` — passed.
+- `git diff --check` — passed.
+- `corepack pnpm audit --prod` — no known vulnerabilities.
+- Plain `pnpm check-format` flags CRLF normalization in many untouched baseline
+  files; repository-wide Prettier with `--end-of-line auto` passes.
+
+## Code and security review
+
+- Reviewed implementation ref: `047c20a` on `feature/endgame-training`.
+- Static source-to-sink review covered the attempt and progress routes,
+  repository, migration, DTOs, and runner submission/retry path. The global
+  mutating-request CSRF header guard and `requireUser` precede user-owned work;
+  JSON bodies are capped at 2 KiB, request shape and move counts are bounded,
+  the replay uses chess.js and the fixed Syzygy client, and all SQL values are
+  parameterized. Attempt IDs cannot select another user's rows, progress reads
+  use the authenticated user ID, and frontend output is rendered as Snabbdom
+  text. No Critical/High or required code-review findings remain.
+- Review fixed a result mismatch where a checkmate win was counted as failure
+  for a draw-or-better challenge; a regression test now covers it.
+- Medium operational risk accepted for the MVP: receipt rows are retained
+  indefinitely to preserve idempotency after attempt-history pruning. Auth,
+  rate limits, and bounded request size mitigate abuse but do not cap long-term
+  database growth. Owner: integrator; follow-up is to evaluate a product
+  retention/quota policy without silently weakening the retry contract.
+- Per-process rate limits are not global across serverless instances. Syzygy
+  requests remain sequential and can delay replay when the upstream is slow.
+  No live Syzygy query, production database exercise, or formal Checkmarx scan
+  was performed.
+
+## Commit
+
+- Implementation commit: `047c20a` (`feat: validate endgame attempts and track progress`).
+- No push, branch switch, PR, or merge was performed.
