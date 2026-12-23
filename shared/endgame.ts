@@ -1,6 +1,7 @@
 import { Chess, validateFen, type Square } from 'chess.js';
 
 export const ENDGAME_MAX_PIECES = 7;
+export const ENDGAME_MAX_ATTEMPT_MOVES = 32;
 export const ENDGAME_GENERATED_MATERIAL_FAMILIES = ['KPvK', 'KvKP'] as const;
 export type GeneratedMaterialFamily = (typeof ENDGAME_GENERATED_MATERIAL_FAMILIES)[number];
 
@@ -51,6 +52,54 @@ export interface EndgameGenerationRequest {
 
 export interface EndgameGenerationResponse {
   challenge: EndgameChallenge;
+}
+
+export type EndgameAttemptResult = 'solved' | 'failed' | 'abandoned';
+
+export interface EndgameAttemptSubmission {
+  id: string;
+  challengeId: string;
+  moves: string[];
+  durationMs: number;
+  abandoned: boolean;
+}
+
+export interface EndgameAttemptResponse {
+  attemptId: string;
+  result: EndgameAttemptResult;
+  duplicate: boolean;
+}
+
+export interface EndgameFamilyProgress {
+  materialFamily: GeneratedMaterialFamily;
+  positionsAttempted: number;
+  positionsSolved: number;
+  attempts: number;
+  solved: number;
+}
+
+export interface EndgamePositionProgress {
+  challenge: EndgameChallenge;
+  attempts: number;
+  solved: number;
+  firstAttemptedAt: number;
+  lastAttemptedAt: number;
+  lastResult: EndgameAttemptResult;
+}
+
+export interface EndgameRecentAttempt {
+  id: string;
+  challenge: EndgameChallenge;
+  result: EndgameAttemptResult;
+  startedAt: number;
+  durationMs: number;
+  moves: string[];
+}
+
+export interface EndgameProgressResponse {
+  families: EndgameFamilyProgress[];
+  positions: EndgamePositionProgress[];
+  recentAttempts: EndgameRecentAttempt[];
 }
 
 export interface EndgameChallengeInput {

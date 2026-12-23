@@ -4,8 +4,19 @@ import type { Api } from '@lichess-org/chessground/api';
 import type { Config } from '@lichess-org/chessground/config';
 import type { Dests, Key } from '@lichess-org/chessground/types';
 import { h } from 'snabbdom';
-import type { EndgameChallenge, EndgamePositionEvaluation, SyzygyWdl } from '../../shared/endgame';
-import { EndgameApiError, evaluateEndgamePosition, fetchEndgameChallenge } from '../endgame/api';
+import type {
+  EndgameAttemptSubmission,
+  EndgameChallenge,
+  EndgamePositionEvaluation,
+  SyzygyWdl,
+} from '../../shared/endgame';
+import { ENDGAME_MAX_ATTEMPT_MOVES } from '../../shared/endgame';
+import {
+  EndgameApiError,
+  evaluateEndgamePosition,
+  fetchEndgameChallenge,
+  submitEndgameAttempt,
+} from '../endgame/api';
 import { boardAppearanceStyle } from '../board/themes';
 import { playBoardSound, setSoundEnabled } from '../board/sounds';
 import type { App } from '../app';
@@ -30,6 +41,9 @@ const negateWdl = (wdl: SyzygyWdl): SyzygyWdl => -wdl as SyzygyWdl;
 const uciOf = (move: { from: string; to: string; promotion?: string }): string =>
   `${move.from}${move.to}${move.promotion ?? ''}`;
 
+const newAttemptId = (): string =>
+  globalThis.crypto?.randomUUID?.() ?? `endgame-${Date.now()}-${Math.random().toString(36).slice(2, 14)}`;
+
 export class EndgameRunPage extends BoardSettingsCore {
   readonly app: App;
   readonly challengeId: string;
@@ -47,6 +61,12 @@ export class EndgameRunPage extends BoardSettingsCore {
   result?: ChallengeResult;
   pendingStep: PendingStep;
   pendingPromotion?: { from: string; to: string };
+  attemptId = newAttemptId();
+  attemptStartedAt = Date.now();
+  pendingSubmission?: EndgameAttemptSubmission;
+  submissionBusy = false;
+  submissionSaved = false;
+  submissionError?: string;
   isActive = true;
 
   constructor(app: App, challengeId: string) {
@@ -112,7 +132,13 @@ export class EndgameRunPage extends BoardSettingsCore {
   boardConfig = (): Config => {
     const game = this.chess!;
     const userTurn = game.turn() === (this.challenge?.sideToTrain === 'white' ? 'w' : 'b');
-    const canMove = userTurn && !this.busy && !this.pendingStep && !this.result && !this.error;
+    const canMove =
+      userTurn &&
+      game.history().length < ENDGAME_MAX_ATTEMPT_MOVES &&
+      !this.busy &&
+      !this.pendingStep &&
+      !this.result &&
+      !this.error;
     const history = game.history({ verbose: true });
     const lastMove = history.at(-1);
     return {
@@ -142,6 +168,15 @@ export class EndgameRunPage extends BoardSettingsCore {
     const game = this.chess;
     if (!game || this.busy || this.pendingStep || this.pendingPromotion || this.result || this.error) return;
     if (game.turn() !== (this.challenge?.sideToTrain === 'white' ? 'w' : 'b')) return;
+    if (game.history().length >= ENDGAME_MAX_ATTEMPT_MOVES) {
+      this.feedback = {
+        kind: 'info',
+        text: `This attempt reached the ${ENDGAME_MAX_ATTEMPT_MOVES}-move limit. Give up to save it, or restart.`,
+      };
+      this.syncBoard();
+      this.redraw();
+      return;
+    }
 
     const needsPromotion = game
       .moves({ verbose: true })
@@ -225,6 +260,7 @@ export class EndgameRunPage extends BoardSettingsCore {
       };
       this.feedback = { kind: 'danger', text: this.result.message };
       this.syncBoard();
+      void this.submitResult();
       return;
     }
 
@@ -290,6 +326,7 @@ export class EndgameRunPage extends BoardSettingsCore {
       };
       this.feedback = { kind: 'danger', text: this.result.message };
       this.syncBoard();
+      void this.submitResult();
       return;
     }
     if (game.moves().length > 0 && !evaluation.bestMove) {
@@ -338,6 +375,7 @@ export class EndgameRunPage extends BoardSettingsCore {
       text: this.result.message,
     };
     this.syncBoard();
+    void this.submitResult();
     return true;
   };
 
@@ -358,9 +396,17 @@ export class EndgameRunPage extends BoardSettingsCore {
   restart = () => {
     const challenge = this.challenge;
     const evaluation = this.rootEvaluation;
-    if (!challenge || !evaluation || this.busy) return;
+    if (
+      !challenge ||
+      !evaluation ||
+      this.busy ||
+      this.submissionBusy ||
+      (this.result && !this.submissionSaved)
+    )
+      return;
     const game = new Chess(challenge.normalizedFen);
     this.chess = game;
+    this.startNewAttempt();
     this.error = undefined;
     this.result = undefined;
     this.feedback = undefined;
@@ -378,6 +424,54 @@ export class EndgameRunPage extends BoardSettingsCore {
     this.result = { kind: 'abandoned', message: 'Challenge abandoned.' };
     this.feedback = { kind: 'info', text: this.result.message };
     this.syncBoard();
+    void this.submitResult();
+    this.redraw();
+  };
+
+  startNewAttempt = () => {
+    this.attemptId = newAttemptId();
+    this.attemptStartedAt = Date.now();
+    this.pendingSubmission = undefined;
+    this.submissionBusy = false;
+    this.submissionSaved = false;
+    this.submissionError = undefined;
+  };
+
+  submitResult = async () => {
+    if (!this.result || this.submissionBusy || this.submissionSaved) return;
+    if (!this.pendingSubmission) {
+      const moves = this.chess?.history({ verbose: true }) ?? [];
+      this.pendingSubmission = {
+        id: this.attemptId,
+        challengeId: this.challengeId,
+        moves: moves.map(uciOf),
+        durationMs: Math.min(Math.max(0, Date.now() - this.attemptStartedAt), 60 * 60 * 1000),
+        abandoned: this.result.kind === 'abandoned',
+      };
+    }
+    this.submissionBusy = true;
+    this.submissionError = undefined;
+    this.redraw();
+    try {
+      const response = await submitEndgameAttempt(this.pendingSubmission);
+      if (response.result !== this.result.kind) {
+        const messages = {
+          solved: 'Syzygy-verified objective achieved.',
+          failed: 'Syzygy confirms the objective was not achieved.',
+          abandoned: 'Challenge abandoned.',
+        } as const;
+        this.result = { kind: response.result, message: messages[response.result] };
+        this.feedback = {
+          kind: response.result === 'solved' ? 'success' : response.result === 'failed' ? 'danger' : 'info',
+          text: messages[response.result],
+        };
+      }
+      this.submissionSaved = true;
+    } catch (error) {
+      this.submissionError =
+        error instanceof Error ? error.message : 'The attempt could not be saved. Please retry.';
+    }
+    this.submissionBusy = false;
     this.redraw();
   };
 
@@ -487,7 +581,12 @@ export class EndgameRunPage extends BoardSettingsCore {
         {
           attrs: {
             type: 'button',
-            ...(this.busy || !this.rootEvaluation ? { disabled: 'disabled' } : {}),
+            ...(this.busy ||
+            this.submissionBusy ||
+            (this.result && !this.submissionSaved) ||
+            !this.rootEvaluation
+              ? { disabled: 'disabled' }
+              : {}),
           },
           on: { click: this.restart },
         },
@@ -563,6 +662,40 @@ export class EndgameRunPage extends BoardSettingsCore {
                       },
                     },
                     this.feedback.text,
+                  )
+                : undefined,
+              this.submissionBusy
+                ? h(
+                    'div.text-body-secondary.mb-2',
+                    { attrs: { role: 'status', 'aria-live': 'polite' } },
+                    'Saving this attempt and verifying its result…',
+                  )
+                : undefined,
+              this.submissionSaved
+                ? h(
+                    'div.alert.alert-success',
+                    { attrs: { role: 'status' } },
+                    'Attempt saved to your progress.',
+                  )
+                : undefined,
+              this.submissionError
+                ? h('div.alert.alert-warning', { attrs: { role: 'alert' } }, [
+                    h('p.mb-2', `Attempt could not be saved: ${this.submissionError}`),
+                    h(
+                      'button.btn.btn-warning.btn-sm',
+                      {
+                        attrs: { type: 'button', ...(this.submissionBusy ? { disabled: 'disabled' } : {}) },
+                        on: { click: this.submitResult },
+                      },
+                      'Retry saving attempt',
+                    ),
+                  ])
+                : undefined,
+              this.chess && this.chess.history().length >= ENDGAME_MAX_ATTEMPT_MOVES && !this.result
+                ? h(
+                    'div.alert.alert-warning',
+                    { attrs: { role: 'status' } },
+                    `This attempt reached the ${ENDGAME_MAX_ATTEMPT_MOVES}-move limit. Give up to save it, or restart.`,
                   )
                 : undefined,
               this.busy

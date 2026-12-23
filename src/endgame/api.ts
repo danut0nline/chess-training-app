@@ -1,8 +1,11 @@
 import type {
   EndgameChallenge,
+  EndgameAttemptResponse,
+  EndgameAttemptSubmission,
   EndgameGenerationRequest,
   EndgameGenerationResponse,
   EndgamePositionEvaluation,
+  EndgameProgressResponse,
 } from '../../shared/endgame';
 import { apiFetch } from '../auth';
 
@@ -75,4 +78,20 @@ export async function evaluateEndgamePosition(fen: string): Promise<EndgamePosit
     body: JSON.stringify({ fen }),
   });
   return readResponse<EndgamePositionEvaluation>(response);
+}
+
+export async function submitEndgameAttempt(
+  submission: EndgameAttemptSubmission,
+): Promise<EndgameAttemptResponse> {
+  const response = await apiFetch('/api/endgame/attempts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(submission),
+  });
+  return readResponse<EndgameAttemptResponse>(response);
+}
+
+export async function fetchEndgameProgress(): Promise<EndgameProgressResponse> {
+  const response = await apiFetch('/api/endgame/progress');
+  return readResponse<EndgameProgressResponse>(response);
 }

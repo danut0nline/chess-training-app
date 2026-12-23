@@ -1,11 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import { Chess } from 'chess.js';
 import { createApp } from '../app.ts';
 import { loadConfig } from '../config.ts';
 import { createDb, migrate } from '../db.ts';
 import { createSession } from '../sessions.ts';
 import { createSyzygyClient, mapSyzygyResponse } from '../syzygy.ts';
-import type { EndgameChallenge } from '../../shared/endgame.ts';
+import { validateEndgameChallenge, type EndgameChallenge } from '../../shared/endgame.ts';
+import { saveEndgameChallenge } from '../endgameRepository.ts';
 
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 const FEN = '7k/8/5KQ1/8/8/8/8/8 w - - 0 1';
@@ -62,6 +64,49 @@ const requestGeneration = (app: ReturnType<typeof createApp>, cookie: string, bo
     },
     body: JSON.stringify(body),
   });
+
+const requestAttempt = (app: ReturnType<typeof createApp>, cookie: string, body: unknown) =>
+  app.request('http://localhost/api/endgame/attempts', {
+    method: 'POST',
+    headers: {
+      Cookie: cookie,
+      'X-Requested-With': 'fetch',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+
+const makeChallenge = (
+  fen: string,
+  dtz = 1,
+  objective: 'win' | 'draw' = 'win',
+  wdl: -2 | -1 | 0 | 1 | 2 = 2,
+): EndgameChallenge => {
+  const game = new Chess(fen);
+  const result = validateEndgameChallenge({
+    materialFamily: 'KPvK',
+    fen,
+    objective,
+    sideToTrain: game.turn() === 'w' ? 'white' : 'black',
+    tablebase: { source: 'syzygy', wdl, dtz },
+  });
+  if (!result.ok) throw new Error('Invalid endgame challenge fixture.');
+  return result.value;
+};
+
+const evaluationResponse = (fen: string, category: string, dtz = 1): Response => {
+  const game = new Chess(fen);
+  const moves = game
+    .moves({ verbose: true })
+    .slice(0, 4)
+    .map(move => ({
+      uci: `${move.from}${move.to}${move.promotion ?? ''}`,
+      san: move.san,
+      category,
+      dtz,
+    }));
+  return Response.json({ category, dtz, moves });
+};
 
 describe('Syzygy response mapping', () => {
   it('normalizes root and candidate WDL/DTZ values and selects the first move', () => {
@@ -331,5 +376,147 @@ describe('authenticated endgame API', () => {
     expect(failureResponse.status).toBe(502);
     expect(await failureResponse.json()).toMatchObject({ error: 'tablebase-unavailable' });
     expect(failedFetch.mock.calls.length).toBeLessThanOrEqual(8);
+  });
+
+  it('replays a legal terminal win, persists it once, and survives attempt-history pruning', async () => {
+    const challenge = makeChallenge('k7/2P5/1K6/8/8/8/8/8 w - - 0 1');
+    const fetchMock = vi.fn(async () => evaluationResponse(challenge.normalizedFen, 'win', 1));
+    const { app, cookie, db } = await setup(fetchMock as unknown as typeof fetch);
+    await saveEndgameChallenge(db, challenge);
+    const submission = {
+      id: 'terminal-win-1',
+      challengeId: challenge.challengeId,
+      moves: ['c7c8q'],
+      durationMs: 1_500,
+      abandoned: false,
+    };
+
+    const anonymous = await requestAttempt(app, '', submission);
+    expect(anonymous.status).toBe(401);
+    const claimed = await requestAttempt(app, cookie, { ...submission, result: 'solved' });
+    expect(claimed.status).toBe(422);
+
+    const response = await requestAttempt(app, cookie, submission);
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({
+      attemptId: submission.id,
+      result: 'solved',
+      duplicate: false,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const stored = await db.execute({
+      sql: 'SELECT result, moves_json FROM endgame_attempts WHERE user_id = ? AND id = ?',
+      args: ['alice', submission.id],
+    });
+    expect(stored.rows[0]).toMatchObject({ result: 'solved', moves_json: '["c7c8q"]' });
+
+    await db.execute({
+      sql: 'DELETE FROM endgame_attempts WHERE user_id = ? AND id = ?',
+      args: ['alice', submission.id],
+    });
+    const retry = await requestAttempt(app, cookie, submission);
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual({
+      attemptId: submission.id,
+      result: 'solved',
+      duplicate: true,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const conflict = await requestAttempt(app, cookie, { ...submission, durationMs: 1_501 });
+    expect(conflict.status).toBe(409);
+    const progress = await app.request('http://localhost/api/endgame/progress', {
+      headers: { Cookie: cookie },
+    });
+    expect(await progress.json()).toMatchObject({
+      families: [{ materialFamily: 'KPvK', attempts: 1, solved: 1 }],
+      positions: [{ challenge: { challengeId: challenge.challengeId }, attempts: 1, solved: 1 }],
+    });
+  });
+
+  it('counts a checkmate win as solved for a draw-or-better objective', async () => {
+    const challenge = makeChallenge('k7/2P5/1K6/8/8/8/8/8 w - - 0 1', 1, 'draw', 1);
+    const fetchMock = vi.fn(async () => evaluationResponse(challenge.normalizedFen, 'cursed-win', 1));
+    const { app, cookie, db } = await setup(fetchMock as unknown as typeof fetch);
+    await saveEndgameChallenge(db, challenge);
+
+    const response = await requestAttempt(app, cookie, {
+      id: 'draw-or-better-mate-1',
+      challengeId: challenge.challengeId,
+      moves: ['c7c8q'],
+      durationMs: 1_000,
+      abandoned: false,
+    });
+
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ result: 'solved', duplicate: false });
+  });
+
+  it('rejects a submitted opponent move that differs from Syzygy best play', async () => {
+    const challenge = makeChallenge('7k/8/5K2/8/4P3/8/8/8 w - - 0 1');
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const fen = new URL(String(input)).searchParams.get('fen')!;
+      return evaluationResponse(fen, fen === challenge.normalizedFen ? 'win' : 'loss', 1);
+    });
+    const { app, cookie, db } = await setup(fetchMock as unknown as typeof fetch);
+    await saveEndgameChallenge(db, challenge);
+    const afterUserMove = new Chess(challenge.normalizedFen);
+    afterUserMove.move('e5');
+    const legalOpponentMoves = afterUserMove.moves({ verbose: true });
+    const wrongReply = legalOpponentMoves[1]!;
+
+    const response = await requestAttempt(app, cookie, {
+      id: 'wrong-reply-1',
+      challengeId: challenge.challengeId,
+      moves: ['e4e5', `${wrongReply.from}${wrongReply.to}${wrongReply.promotion ?? ''}`],
+      durationMs: 2_000,
+      abandoned: true,
+    });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ error: 'invalid-attempt' });
+    const attempts = await db.execute('SELECT COUNT(*) AS count FROM endgame_attempts WHERE user_id = ?', [
+      'alice',
+    ]);
+    expect(Number(attempts.rows[0].count)).toBe(0);
+  });
+
+  it('derives failure from Syzygy, records abandonment, and scopes progress by user', async () => {
+    const challenge = makeChallenge('7k/8/5K2/8/4P3/8/8/8 w - - 0 1');
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const fen = new URL(String(input)).searchParams.get('fen')!;
+      return evaluationResponse(fen, fen === challenge.normalizedFen ? 'win' : 'win', 1);
+    });
+    const { app, cookie, db } = await setup(fetchMock as unknown as typeof fetch);
+    await saveEndgameChallenge(db, challenge);
+    const submission = {
+      id: 'failed-line-1',
+      challengeId: challenge.challengeId,
+      moves: ['e4e5'],
+      durationMs: 3_000,
+      abandoned: false,
+    };
+    const response = await requestAttempt(app, cookie, submission);
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ result: 'failed', duplicate: false });
+
+    const abandoned = await requestAttempt(app, cookie, {
+      id: 'abandoned-line-1',
+      challengeId: challenge.challengeId,
+      moves: [],
+      durationMs: 1_000,
+      abandoned: true,
+    });
+    expect(abandoned.status).toBe(201);
+    expect(await abandoned.json()).toMatchObject({ result: 'abandoned', duplicate: false });
+
+    await db.execute({
+      sql: 'INSERT INTO users (id, username, created_at, updated_at) VALUES (?, ?, ?, ?)',
+      args: ['bob', 'Bob', Date.now(), Date.now()],
+    });
+    const bobCookie = `liu_session=${await createSession(db, 'bob', 60_000)}`;
+    const bobProgress = await app.request('http://localhost/api/endgame/progress', {
+      headers: { Cookie: bobCookie },
+    });
+    expect(await bobProgress.json()).toEqual({ families: [], positions: [], recentAttempts: [] });
   });
 });

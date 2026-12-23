@@ -41,4 +41,8 @@ export async function migrate(db: Db): Promise<void> {
   if (!hangingColumns.rows.some(row => String(row.name) === 'puzzle_deviation')) {
     await db.execute(`ALTER TABLE hanging_exercises ADD COLUMN puzzle_deviation REAL NOT NULL DEFAULT 0`);
   }
+  const endgameAttemptColumns = await db.execute(`PRAGMA table_info('endgame_attempts')`);
+  if (!endgameAttemptColumns.rows.some(row => String(row.name) === 'moves_json')) {
+    await db.execute(`ALTER TABLE endgame_attempts ADD COLUMN moves_json TEXT NOT NULL DEFAULT '[]'`);
+  }
 }

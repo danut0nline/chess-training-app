@@ -3,7 +3,12 @@ import { attributesModule, classModule, eventListenersModule, h, init, type VNod
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { App } from '../../app';
 import type { EndgameChallenge, EndgamePositionEvaluation, SyzygyWdl } from '../../../shared/endgame';
-import { EndgameApiError, evaluateEndgamePosition, fetchEndgameChallenge } from '../../endgame/api';
+import {
+  EndgameApiError,
+  evaluateEndgamePosition,
+  fetchEndgameChallenge,
+  submitEndgameAttempt,
+} from '../../endgame/api';
 import { EndgameRunPage } from '../endgameRun';
 
 const boardHarness = vi.hoisted(() => ({
@@ -30,6 +35,7 @@ vi.mock('../../endgame/api', () => ({
   },
   evaluateEndgamePosition: vi.fn(),
   fetchEndgameChallenge: vi.fn(),
+  submitEndgameAttempt: vi.fn(),
 }));
 
 const winChallenge: EndgameChallenge = {
@@ -95,6 +101,8 @@ describe('EndgameRunPage', () => {
     vnode = patch(document.getElementById('app')!, h('div'));
     vi.mocked(fetchEndgameChallenge).mockReset();
     vi.mocked(evaluateEndgamePosition).mockReset();
+    vi.mocked(submitEndgameAttempt).mockReset();
+    vi.mocked(submitEndgameAttempt).mockImplementation(() => new Promise(() => undefined));
     vi.mocked(boardHarness.create).mockReset();
     vi.mocked(boardHarness.destroy).mockReset();
     vi.mocked(boardHarness.set).mockReset();
@@ -140,6 +148,11 @@ describe('EndgameRunPage', () => {
 
   it('offers promotion choices and recognizes a checkmate win from game state', async () => {
     vi.mocked(evaluateEndgamePosition).mockResolvedValue(evaluation(2, { uci: 'c7c8q', san: 'c8=Q#' }));
+    vi.mocked(submitEndgameAttempt).mockResolvedValue({
+      attemptId: 'attempt-1',
+      result: 'solved',
+      duplicate: false,
+    });
     const runPage = createPage(promotionMateChallenge);
     await vi.waitFor(() => expect(runPage.positionEvaluation?.bestMove?.uci).toBe('c7c8q'));
 
@@ -150,6 +163,14 @@ describe('EndgameRunPage', () => {
     expect(runPage.chess?.isCheckmate()).toBe(true);
     expect(runPage.result?.kind).toBe('solved');
     expect(runPage.feedback?.text).toContain('Checkmate');
+    await vi.waitFor(() => expect(runPage.submissionSaved).toBe(true));
+    expect(submitEndgameAttempt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        challengeId: promotionMateChallenge.challengeId,
+        moves: ['c7c8q'],
+        abandoned: false,
+      }),
+    );
   });
 
   it('reports an unsupported position without making an engine fallback move', async () => {
@@ -186,8 +207,11 @@ describe('EndgameRunPage', () => {
     expect(runPage.feedback?.text).toContain('no longer achievable');
   });
 
-  it('allows the user to give up without accepting further moves', async () => {
+  it('saves an abandoned attempt and retries with the same idempotency payload', async () => {
     vi.mocked(evaluateEndgamePosition).mockResolvedValue(evaluation(2, { uci: 'e4e5', san: 'e5' }));
+    vi.mocked(submitEndgameAttempt)
+      .mockRejectedValueOnce(new Error('Network unavailable'))
+      .mockResolvedValueOnce({ attemptId: 'attempt-1', result: 'abandoned', duplicate: true });
     const runPage = createPage();
     await vi.waitFor(() => expect(runPage.positionEvaluation?.bestMove?.uci).toBe('e4e5'));
 
@@ -196,6 +220,18 @@ describe('EndgameRunPage', () => {
     expect(runPage.result?.kind).toBe('abandoned');
     expect(runPage.chess?.history()).toEqual([]);
     expect(runPage.feedback?.text).toBe('Challenge abandoned.');
+    await vi.waitFor(() => expect(runPage.submissionError).toContain('Network unavailable'));
+    document.querySelector<HTMLButtonElement>('button.btn-warning')!.click();
+    await vi.waitFor(() => expect(runPage.submissionSaved).toBe(true));
+    expect(submitEndgameAttempt).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(submitEndgameAttempt).mock.calls[0]?.[0]).toEqual(
+      vi.mocked(submitEndgameAttempt).mock.calls[1]?.[0],
+    );
+    expect(vi.mocked(submitEndgameAttempt).mock.calls[0]?.[0]).toMatchObject({
+      challengeId: winChallenge.challengeId,
+      moves: [],
+      abandoned: true,
+    });
   });
 
   it('destroys the Chessground widget with the page lifecycle', async () => {

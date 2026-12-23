@@ -5,7 +5,7 @@ import page from 'page';
 import type { App } from '../../app';
 import type { Me } from '../../auth';
 import type { EndgameGenerationResponse } from '../../../shared/endgame';
-import { EndgameGenerationError, generateEndgameChallenge } from '../../endgame/api';
+import { EndgameGenerationError, fetchEndgameProgress, generateEndgameChallenge } from '../../endgame/api';
 import { EndgamePage } from '../endgame';
 
 vi.mock('../../endgame/api', () => ({
@@ -17,6 +17,7 @@ vi.mock('../../endgame/api', () => ({
       this.code = code;
     }
   },
+  fetchEndgameProgress: vi.fn(),
   generateEndgameChallenge: vi.fn(),
 }));
 vi.mock('page', () => ({ default: vi.fn() }));
@@ -51,6 +52,12 @@ describe('endgame challenge setup', () => {
     patch = init([attributesModule, eventListenersModule, classModule]);
     vnode = patch(document.getElementById('app')!, h('div'));
     vi.mocked(generateEndgameChallenge).mockReset();
+    vi.mocked(fetchEndgameProgress).mockReset();
+    vi.mocked(fetchEndgameProgress).mockResolvedValue({
+      families: [],
+      positions: [],
+      recentAttempts: [],
+    });
     vi.mocked(page).mockReset();
   });
 
@@ -166,5 +173,52 @@ describe('endgame challenge setup', () => {
       expect(document.querySelector('.alert-danger')?.textContent).toContain('Service unavailable'),
     );
     expect(document.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false);
+  });
+
+  it('shows per-family progress, positions, and recent session history', async () => {
+    vi.mocked(fetchEndgameProgress).mockResolvedValue({
+      families: [
+        {
+          materialFamily: 'KPvK',
+          positionsAttempted: 2,
+          positionsSolved: 1,
+          attempts: 3,
+          solved: 1,
+        },
+      ],
+      positions: [
+        {
+          challenge: response.challenge,
+          attempts: 2,
+          solved: 1,
+          firstAttemptedAt: 1_000,
+          lastAttemptedAt: 2_000,
+          lastResult: 'failed',
+        },
+      ],
+      recentAttempts: [
+        {
+          id: 'attempt-1',
+          challenge: response.challenge,
+          result: 'solved',
+          startedAt: 2_000,
+          durationMs: 8_000,
+          moves: ['a2a3'],
+        },
+      ],
+    });
+    const challengePage = new EndgamePage(app());
+    challengePage.redraw();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('1 of 2 positions solved'));
+    expect(document.body.textContent).toContain('Recent position progress');
+    expect(document.body.textContent).toContain('Recent sessions');
+    expect(document.body.textContent).toContain('last failed');
+    expect(document.body.textContent).toContain('0:08');
+    expect(
+      document.querySelector<HTMLAnchorElement>(
+        `a[href*="${encodeURIComponent(response.challenge.challengeId)}"]`,
+      ),
+    ).toBeTruthy();
   });
 });

@@ -309,8 +309,23 @@ export const SCHEMA: string[] = [
     result TEXT NOT NULL,
     started_at INTEGER NOT NULL,
     duration_ms INTEGER NOT NULL,
+    moves_json TEXT NOT NULL DEFAULT '[]',
     PRIMARY KEY (user_id, id)
   )`,
+  `CREATE TABLE IF NOT EXISTS endgame_attempt_receipts (
+    user_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    challenge_id TEXT NOT NULL,
+    result TEXT NOT NULL,
+    request_hash TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, id)
+  )`,
+  `INSERT OR IGNORE INTO endgame_attempt_receipts
+    (user_id, id, challenge_id, result, request_hash, started_at)
+    SELECT user_id, id, challenge_id, result, '', started_at FROM endgame_attempts`,
+  `CREATE INDEX IF NOT EXISTS idx_endgame_attempt_receipts_user
+    ON endgame_attempt_receipts(user_id, started_at)`,
   `CREATE INDEX IF NOT EXISTS idx_endgame_attempts_user
     ON endgame_attempts(user_id, started_at)`,
   `CREATE INDEX IF NOT EXISTS idx_endgame_attempts_challenge

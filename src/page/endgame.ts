@@ -3,9 +3,12 @@ import page from 'page';
 import type { EndgameGenerationRequest, GeneratedMaterialFamily } from '../../shared/endgame';
 import { ENDGAME_GENERATED_MATERIAL_FAMILIES } from '../../shared/endgame';
 import type { App } from '../app';
-import { EndgameGenerationError, generateEndgameChallenge } from '../endgame/api';
+import type { EndgameProgressResponse } from '../../shared/endgame';
+import { EndgameGenerationError, fetchEndgameProgress, generateEndgameChallenge } from '../endgame/api';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
+import { href, timeFormat } from '../view/util';
+import { formatDuration } from '../woodpecker/util';
 
 const FAMILY_LABELS: Record<GeneratedMaterialFamily, string> = {
   KPvK: 'King and pawn vs. king (pawn with White)',
@@ -21,12 +24,29 @@ export class EndgamePage {
   };
   busy = false;
   error?: { kind: 'no-candidate' | 'error'; message: string };
+  progress?: EndgameProgressResponse;
+  progressLoading = true;
+  progressError?: string;
+  isActive = true;
 
   constructor(app: App) {
     this.app = app;
+    void this.loadProgress();
   }
 
-  redraw = () => this.app.redraw(this.render());
+  redraw = () => {
+    if (this.isActive) this.app.redraw(this.render());
+  };
+
+  loadProgress = async () => {
+    try {
+      this.progress = await fetchEndgameProgress();
+    } catch (error) {
+      this.progressError = error instanceof Error ? error.message : 'Could not load endgame progress.';
+    }
+    this.progressLoading = false;
+    this.redraw();
+  };
 
   start = async () => {
     if (this.busy) return;
@@ -53,7 +73,7 @@ export class EndgamePage {
   render = () =>
     layout(
       this.app,
-      h('div', [
+      h('div', { hook: { destroy: () => (this.isActive = false) } }, [
         breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Endgame training' }]),
         h('h1.mt-3', 'Endgame training'),
         h(
@@ -209,6 +229,98 @@ export class EndgamePage {
               ],
             )
           : undefined,
+        this.renderProgress(),
       ]),
     );
+
+  renderProgress = () => {
+    if (this.progressLoading) return undefined;
+    if (this.progressError) {
+      return h('div.mt-4.alert.alert-warning', { attrs: { role: 'status' } }, [
+        h('p.mb-2', `Progress is temporarily unavailable: ${this.progressError}`),
+        h(
+          'button.btn.btn-outline-secondary.btn-sm',
+          { attrs: { type: 'button' }, on: { click: this.loadProgress } },
+          'Retry loading progress',
+        ),
+      ]);
+    }
+    if (!this.progress) return undefined;
+    const hasActivity = this.progress.families.length > 0;
+    return h('section.mt-4', [
+      h('h2.h4', 'Your progress'),
+      !hasActivity
+        ? h('p.text-body-secondary', 'Complete a challenge to see your progress and recent sessions here.')
+        : h(
+            'div.row.g-3.mb-3',
+            this.progress.families.map(family =>
+              h('div.col-12.col-md-6', [
+                h('div.card.h-100', [
+                  h('div.card-body', [
+                    h('h3.h6.card-title', FAMILY_LABELS[family.materialFamily]),
+                    h(
+                      'p.mb-0',
+                      `${family.positionsSolved} of ${family.positionsAttempted} positions solved · ${family.solved} solves in ${family.attempts} attempts`,
+                    ),
+                  ]),
+                ]),
+              ]),
+            ),
+          ),
+      this.progress.positions.length
+        ? h('div.card.mb-3', [
+            h('div.card-body', [
+              h('h3.h6', 'Recent position progress (up to 100 positions)'),
+              h(
+                'ul.list-group.list-group-flush',
+                this.progress.positions.map(position =>
+                  h('li.list-group-item.px-0', [
+                    h(
+                      'a',
+                      {
+                        attrs: href(
+                          `/endpoint/endgame/runs/${encodeURIComponent(position.challenge.challengeId)}`,
+                        ),
+                      },
+                      `${position.challenge.materialFamily} · ${position.challenge.objective === 'win' ? 'Win' : 'Draw'} · ${position.challenge.sideToTrain}`,
+                    ),
+                    h(
+                      'span.text-body-secondary.ms-2',
+                      `${position.solved > 0 ? 'Solved' : 'Not solved yet'} · ${position.attempts} attempt${position.attempts === 1 ? '' : 's'} · last ${position.lastResult}`,
+                    ),
+                  ]),
+                ),
+              ),
+            ]),
+          ])
+        : undefined,
+      this.progress.recentAttempts.length
+        ? h('div.card', [
+            h('div.card-body', [
+              h('h3.h6', 'Recent sessions (up to 20)'),
+              h(
+                'ul.list-group.list-group-flush',
+                this.progress.recentAttempts.map(attempt =>
+                  h('li.list-group-item.px-0', [
+                    h(
+                      'a',
+                      {
+                        attrs: href(
+                          `/endpoint/endgame/runs/${encodeURIComponent(attempt.challenge.challengeId)}`,
+                        ),
+                      },
+                      `${attempt.challenge.materialFamily} · ${attempt.challenge.objective} · ${attempt.result}`,
+                    ),
+                    h(
+                      'span.text-body-secondary.ms-2',
+                      `${timeFormat(new Date(attempt.startedAt))} · ${formatDuration(attempt.durationMs)} · ${attempt.moves.length} plies`,
+                    ),
+                  ]),
+                ),
+              ),
+            ]),
+          ])
+        : undefined,
+    ]);
+  };
 }
