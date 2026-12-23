@@ -569,21 +569,30 @@ Added a Help-page rendering test for the new section.
 Fixed the endgame runner's “This endgame challenge could not be found” error.
 The hashbang router decodes a run ID while the FEN portion of the canonical
 challenge ID is itself percent-encoded. The route now restores the canonical
-encoded FEN before passing the ID to the challenge lookup.
+encoded FEN before passing the ID to the challenge lookup. Follow-up browser
+verification found the runner's board was missing its shared sizing class; it
+now renders at the saved board size with squares and pieces visible.
 
 ## Changed paths
 
 - `src/routing.ts` — normalize a decoded endgame challenge ID before loading
   the runner.
 - `src/routing.test.ts` — cover raw, canonical, and fully encoded route IDs.
+- `src/page/endgameRun.ts` — apply the `.woodpecker-board` class required by
+  shared chessboard sizing and piece styles.
+- `src/page/tests/endgameRun.test.ts` — assert the runner board uses the shared
+  sizing wrapper.
 
 ## Verification
 
 - Browser repro: generating a challenge and opening its run now displays the
   runner instead of the not-found message. Challenge lookup and evaluation
   requests returned HTTP 200.
+- Browser screenshot follow-up: the board now renders as a full 720×720 board
+  with squares and pieces, rather than a collapsed row of coordinates.
 - `corepack pnpm test src/routing.test.ts` — passed, 3 tests.
-- `corepack pnpm test` — passed, 47 files / 337 tests.
+- `corepack pnpm test src/page/tests/endgameRun.test.ts` — passed, 7 tests.
+- `corepack pnpm test` — passed, 47 files / 337 tests after the board fix.
 - `corepack pnpm tsc` — passed for frontend and server.
 - `corepack pnpm build` — passed.
 - Repository-wide Prettier check with `--end-of-line auto` — passed.
@@ -591,7 +600,8 @@ encoded FEN before passing the ID to the challenge lookup.
 
 ## Review and status
 
-- Reviewed implementation ref: `9d7c3a0` on `feature/endgame-training`.
+- Reviewed implementation refs: `9d7c3a0` and `678c4be` on
+  `feature/endgame-training`.
 - The route remains behind the existing authenticated guard. The normalization
   only transforms the route parameter before the existing validated lookup; it
   introduces no new data source, query, or rendering sink.
@@ -601,3 +611,4 @@ encoded FEN before passing the ID to the challenge lookup.
 ## Commit
 
 - Fix commit: `9d7c3a0` (`fix: normalize endgame challenge route IDs`).
+- Board fix commit: `678c4be` (`fix: apply chessboard sizing to endgame runner`).
