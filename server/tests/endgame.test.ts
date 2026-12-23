@@ -491,7 +491,7 @@ describe('authenticated endgame API', () => {
     });
   });
 
-  it('credits a daily weekly endgame only after an optimal Syzygy line', async () => {
+  it('credits a daily weekly endgame after any solved line and records optimal quality separately', async () => {
     const challenge = makeChallenge('k7/2P5/1K6/8/8/8/8/8 w - - 0 1');
     const mateMove = 'c7c8q';
     const game = new Chess(challenge.normalizedFen);
@@ -556,8 +556,8 @@ describe('authenticated endgame API', () => {
         sql: 'SELECT optimal_move_count FROM endgame_challenges WHERE challenge_id = ?',
         args: [challenge.challengeId],
       });
-      expect(weeklyState.rows[0]?.completed_at != null).toBe(isOptimal);
-      expect(item.rows[0]?.completed_at != null).toBe(isOptimal);
+      expect(weeklyState.rows[0]?.completed_at != null).toBe(true);
+      expect(item.rows[0]?.completed_at != null).toBe(true);
       expect(challengeReference.rows[0]?.optimal_move_count != null).toBe(isOptimal);
       if (isOptimal) expect(Number(challengeReference.rows[0]?.optimal_move_count)).toBe(1);
     }

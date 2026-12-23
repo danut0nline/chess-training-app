@@ -351,7 +351,7 @@ export function endgameRoutes({ db, fetch }: EndgameRouteDeps): Hono<Env> {
       );
     }
     if (receipt.kind === 'duplicate') {
-      if (dailyPlanDate && receipt.result === 'solved' && receipt.optimal) {
+      if (dailyPlanDate && receipt.result === 'solved') {
         await completeWeeklyEndgame(db, c.get('user').id, dailyPlanDate, submission.challengeId, Date.now());
       }
       return c.json(
@@ -400,7 +400,7 @@ export function endgameRoutes({ db, fetch }: EndgameRouteDeps): Hono<Env> {
     }
     const result = recorded.kind === 'duplicate' ? recorded.result : replay.result;
     const optimal = recorded.kind === 'duplicate' ? recorded.optimal : replay.optimal;
-    if (dailyPlanDate && result === 'solved' && optimal) {
+    if (dailyPlanDate && result === 'solved') {
       await completeWeeklyEndgame(db, userId, dailyPlanDate, challenge.challengeId, Date.now());
     }
     return c.json(

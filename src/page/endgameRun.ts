@@ -465,7 +465,7 @@ export class EndgameRunPage extends BoardSettingsCore {
       if (this.dailyPlanDate && response.result === 'solved') {
         const message = response.optimal
           ? 'Optimal Syzygy line achieved — the weekly challenge is complete.'
-          : 'Objective achieved, but the line was not Syzygy-optimal. Repeat the challenge to complete the daily task.';
+          : 'Objective achieved — the weekly challenge is complete. The line was not Syzygy-optimal.';
         this.result = { kind: 'solved', message };
         this.feedback = { kind: response.optimal ? 'success' : 'info', text: message };
       }

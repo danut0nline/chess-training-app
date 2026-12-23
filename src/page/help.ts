@@ -58,7 +58,7 @@ export class Help {
             ]),
             h('li', [
               h('strong', 'Weekly endgame: '),
-              'one Syzygy-generated challenge, configurable by material family, side, and objective. It stays in daily training until you complete the optimal Syzygy line; after that, a new challenge starts the following week.',
+              'one Syzygy-generated challenge, configurable by material family, side, and objective. It stays in daily training until you achieve the objective; after that, a new challenge starts the following week.',
             ]),
           ]),
           h(

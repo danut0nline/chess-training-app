@@ -88,9 +88,9 @@ describe('EndgameRunPage', () => {
       redraw,
     }) as unknown as App;
 
-  const createPage = (challenge = winChallenge) => {
+  const createPage = (challenge = winChallenge, dailyPlanDate?: string) => {
     vi.mocked(fetchEndgameChallenge).mockResolvedValue(challenge);
-    const runPage = new EndgameRunPage(app(), challenge.challengeId);
+    const runPage = new EndgameRunPage(app(), challenge.challengeId, dailyPlanDate);
     runPage.redraw();
     return runPage;
   };
@@ -214,6 +214,30 @@ describe('EndgameRunPage', () => {
       }),
       undefined,
     );
+  });
+
+  it('reports the weekly challenge complete for a non-optimal solved daily line', async () => {
+    vi.mocked(evaluateEndgamePosition).mockResolvedValue(evaluation(2, { uci: 'c7c8q', san: 'c8=Q#' }));
+    vi.mocked(submitEndgameAttempt).mockResolvedValue({
+      attemptId: 'attempt-1',
+      result: 'solved',
+      optimal: false,
+      duplicate: false,
+    });
+    const runPage = createPage(promotionMateChallenge, '2026-12-16');
+    await vi.waitFor(() => expect(runPage.positionEvaluation?.bestMove?.uci).toBe('c7c8q'));
+
+    runPage.onMove('c7', 'c8');
+    document.querySelector<HTMLElement>('.promotion-overlay piece.queen.white')?.click();
+    await vi.waitFor(() => expect(runPage.submissionSaved).toBe(true));
+
+    expect(submitEndgameAttempt).toHaveBeenCalledWith(
+      expect.objectContaining({ moves: ['c7c8q'] }),
+      '2026-12-16',
+    );
+    expect(runPage.feedback?.text).toContain('weekly challenge is complete');
+    expect(runPage.feedback?.text).toContain('not Syzygy-optimal');
+    expect(runPage.feedback?.text).not.toContain('Repeat');
   });
 
   it('reports an unsupported position without making an engine fallback move', async () => {
