@@ -221,3 +221,101 @@ corpus, new evaluation source, route, frontend, or runner was added.
   (`feat: add bounded endgame challenge generator and persistence`).
 - This handoff update is committed separately. No push, branch switch, PR, or
   merge was performed.
+
+---
+
+# Issue #79 handoff
+
+## Summary
+
+Added authenticated endgame challenge generation and a setup page for the
+supported generated families, training side, and win/draw objective. The API
+validates the exact request shape, creates the seed on the server, probes only
+the fixed Syzygy adapter through the bounded generator, persists the canonical
+challenge, and returns the challenge without the seed or generator internals.
+The page exposes an accessible loading state, actionable no-candidate/retry and
+error states, then navigates to the planned runner URL. The runner, move
+handling, attempts, and progress remain out of scope.
+
+## Changed paths
+
+- `shared/endgame.ts` — shared generated-family list/type and generation DTOs.
+- `server/endgame.ts` — authenticated strict `POST /api/endgame/generate`,
+  server UUID seed, 5/minute per-user generation limiter, persisted challenge
+  response, and retryable no-candidate response. Generation uses the route's
+  fixed Syzygy client so configured/test fetch behavior remains bounded and
+  consistent.
+- `server/endgameGenerator.ts` — use the shared generated-family type.
+- `server/tests/endgame.test.ts` — auth, strict request validation, challenge
+  persistence/output, and no-candidate coverage.
+- `src/endpoints.ts`, `src/routing.ts`, `src/view/layout.ts` — setup page in
+  endpoint/home list, auth-gated route, and Training dropdown link.
+- `src/endgame/api.ts`, `src/page/endgame.ts` — generation API client and
+  selection/loading/error/retry UI.
+- `src/page/tests/endgame.test.ts`, `src/routing.test.ts`,
+  `src/view/tests/layout.test.ts` — page states/selections/navigation,
+  authentication redirect, home and dropdown entry links.
+- `HANDOFF.md` — this handoff.
+
+## API and navigation decisions
+
+- Request is `POST /api/endgame/generate` with exactly
+  `{ materialFamily, objective, sideToTrain }`; supported family values are
+  `KPvK` and `KvKP`. Unknown, missing, or extra fields are rejected before
+  generation. Client seeds and user IDs are not accepted.
+- `crypto.randomUUID()` creates each seed on the server. The generator is
+  bounded at eight candidate probes; its fixed Syzygy adapter retains the
+  3-second per-probe timeout. Generation is limited to five requests per
+  authenticated user per minute.
+- A found challenge is saved with `saveEndgameChallenge` before the response.
+  Success is `{ challenge }` with canonical challenge identity, normalized
+  FEN, selected goal, and Syzygy result; seed, candidate counts, and probe
+  counts are not exposed. No-candidate returns HTTP 422 with
+  `error: "no-candidate"` and a retryable message.
+- Entry page is `/endpoint/endgame`. The reserved navigation contract for the
+  follow-up runner is `/endpoint/endgame/runs/:id`, with the challenge ID
+  encoded as one path segment. It is intentionally not registered here; #83
+  owns the runner route and loading its persisted challenge.
+- Internal page links use the existing `href()` helper and route navigation
+  uses page.js under the configured `BASE_PATH`.
+
+## Checks
+
+- `corepack pnpm test server/tests/endgame.test.ts server/tests/endgameGenerator.test.ts src/page/tests/endgame.test.ts src/routing.test.ts src/view/tests/layout.test.ts`
+  — passed, 5 files / 32 tests.
+- `corepack pnpm test` — passed, 45 files / 319 tests.
+- `corepack pnpm tsc` — passed (frontend and server TypeScript projects).
+- `corepack pnpm build` — passed (`tsc && vite build`).
+- `corepack pnpm exec prettier --check --end-of-line auto` on all changed
+  source, test, and handoff files — passed.
+- `git diff --check` — passed.
+- `corepack pnpm audit --prod` — no known vulnerabilities reported.
+
+## Security review and risks
+
+- Static review of changed API/UI paths: session middleware runs before route
+  logic; all selection values and exact object keys are checked before
+  generation; no client-supplied seed, user ID, URL, or evaluator is trusted.
+  The generator uses only the fixed Syzygy adapter and validates legal
+  candidates via the shared contract; persistence revalidates the returned
+  challenge. The response is limited to the canonical challenge, and body,
+  generation probes, route rates, and upstream timeout remain bounded. No
+  Critical/High findings identified in the changed paths. The review traced
+  request JSON through validation/generation to the fixed Syzygy client and
+  challenge repository; there are no new SQL, shell, filesystem, redirect, or
+  dynamic HTML sinks.
+- A bounded search may return no candidate even when one exists outside its
+  sample. Syzygy outages and unsupported sampled positions also converge on
+  the retryable no-candidate result. Per-process rate limits are not global
+  across serverless instances.
+- No live Syzygy request or formal Checkmarx scan was run. The dependency
+  audit reported no known production dependency vulnerabilities.
+- No runner route exists until #83; navigating to a generated challenge is
+  therefore the documented handoff contract, not a runnable board in this
+  issue.
+
+## Commit
+
+- Implementation commit: `14b9cdc` (`feat: add endgame challenge setup flow`).
+- This handoff update is committed separately. No push, branch switch, PR, or
+  merge was performed.
