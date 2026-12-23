@@ -47,6 +47,7 @@ const oneMoveExercise: HangingExercise = {
   fen: START_FEN,
   orientation: 'white',
   prompt: { kind: 'oneMoveBlunder', san: 'e4' },
+  wrongAttempts: 0,
 };
 
 const variationExercise: HangingExercise = {
@@ -56,6 +57,7 @@ const variationExercise: HangingExercise = {
   fen: START_FEN,
   orientation: 'white',
   prompt: { kind: 'variationBlunder', lineSan: ['1. e4', '1... e5'], winningColor: 'white' },
+  wrongAttempts: 0,
 };
 
 const looseExercise: HangingExercise = {
@@ -65,6 +67,7 @@ const looseExercise: HangingExercise = {
   fen: LOOSE_FEN,
   orientation: 'white',
   prompt: { kind: 'loosePieces', color: 'white' },
+  wrongAttempts: 0,
 };
 
 const overview: HangingOverview = {
@@ -192,11 +195,13 @@ describe("Don't hang your pieces", () => {
         exerciseId: 'e1',
         answer: { kind: 'moves', moves: ['e2e4', 'e7e5'] },
       });
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Solution:'));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
       await vi.waitFor(() => expect(document.body.textContent).toContain('These moves were played'));
     });
 
     it('variationBlunder: marks two squares, keeps them on a wrong guess and toggles off', async () => {
-      vi.mocked(apiPost).mockResolvedValueOnce({ correct: false, run: makeRun() });
+      vi.mocked(apiPost).mockResolvedValueOnce({ correct: false, run: makeRun(), wrongAttempts: 1 });
       const runPage = await renderRun({ run: makeRun(), exercise: variationExercise });
       expect(document.body.textContent).toContain('These moves were played');
       expect(document.body.textContent).toContain('wins material for White');
@@ -210,7 +215,7 @@ describe("Don't hang your pieces", () => {
         exerciseId: 'v1',
         answer: { kind: 'squares', squares: ['g1', 'f3'] },
       });
-      await vi.waitFor(() => expect(document.body.textContent).toContain('Not the winning move'));
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Incorrect (1/3)'));
       expect(runPage.marks).toEqual(['g1', 'f3']);
       expect(runPage.board?.state.drawable.shapes.map(shape => shape.brush)).toEqual(['blue', 'blue']);
 
@@ -238,7 +243,49 @@ describe("Don't hang your pieces", () => {
         exerciseId: 'l1',
         answer: { kind: 'squares', squares: ['a2'] },
       });
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Solution:'));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
       await vi.waitFor(() => expect(document.body.textContent).toContain('What does the move'));
+    });
+
+    it('shows count-only wrong feedback, hint, streak, and reveals after the third miss', async () => {
+      vi.mocked(apiPost)
+        .mockResolvedValueOnce({ correct: false, run: makeRun(), wrongAttempts: 1 })
+        .mockResolvedValueOnce({ correct: false, run: makeRun(), wrongAttempts: 2 })
+        .mockResolvedValueOnce({
+          correct: false,
+          reveal: true,
+          wrongAttempts: 3,
+          answer: { kind: 'squares', squares: ['e2', 'e4'] },
+          run: makeRun(),
+          nextExercise: oneMoveExercise,
+        });
+      const runPage = await renderRun({ run: makeRun(), exercise: variationExercise });
+      expect(document.body.textContent).toContain('Streak 0');
+
+      const hintButton = [...document.querySelectorAll('button')].find(b => b.textContent === 'Hint');
+      expect(hintButton).toBeTruthy();
+      hintButton!.click();
+      await vi.waitFor(() => expect(document.body.textContent).toContain('winning capture or mate'));
+
+      runPage.onSelectSquare('g1' as Key);
+      runPage.onSelectSquare('f3' as Key);
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Incorrect (1/3)'));
+      expect(document.body.textContent).not.toContain('Not the winning move');
+
+      runPage.onSelectSquare('g1' as Key); // toggle off g1, leaves f3
+      runPage.onSelectSquare('g1' as Key); // adds g1 back -> submits [f3,g1]
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Incorrect (2/3)'));
+
+      runPage.onSelectSquare('f3' as Key); // toggle off f3
+      runPage.onSelectSquare('f3' as Key); // submits [g1,f3]
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Solution:'));
+      expect(document.body.textContent).toContain('Winning move: e2 → e4');
+      expect(document.body.textContent).toContain('Next (Enter)');
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      await vi.waitFor(() => expect(document.body.textContent).toContain('What does the move'));
+      expect(runPage.streak).toBe(0);
     });
 
     it('shows the end panel for a finished run, with a new-best note and play again', async () => {

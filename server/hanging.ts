@@ -8,7 +8,7 @@ import { requireUser, type Env } from './middleware.ts';
 import { answersMatch, parseHangType, readJsonBody } from './internal.ts';
 import { generateExercise } from './hangingExercises.ts';
 import { ratingEventStatements } from './rating.ts';
-import { HANG_PATTERN, HANG_POINTS, HANG_TIME_LIMIT_MS } from '../shared/hanging.ts';
+import { HANG_PATTERN, HANG_POINTS, HANG_TIME_LIMIT_MS, HANG_WRONG_LIMIT } from '../shared/hanging.ts';
 import type {
   HangingAnswer,
   HangingBestEntry,
@@ -40,6 +40,7 @@ const exerciseDto = (row: Row): HangingExercise => ({
   fen: String(row.fen),
   orientation: turnColor(String(row.fen)),
   prompt: JSON.parse(String(row.payload)) as HangingPrompt,
+  wrongAttempts: Number(row.wrong_attempts ?? 0),
 });
 
 const parseAnswer = (value: unknown): ParsedAnswer | { error: string } => {
@@ -212,6 +213,7 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
       fen: generated.fen,
       orientation: turnColor(generated.fen),
       prompt: generated.payload,
+      wrongAttempts: 0,
     };
   };
 
@@ -219,7 +221,7 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     const res = await db.execute({
       sql: `SELECT e.* FROM hanging_exercises e
             JOIN hanging_runs r ON r.id = e.run_id
-            WHERE e.run_id = ? AND r.user_id = ? AND e.solved_at IS NULL
+            WHERE e.run_id = ? AND r.user_id = ? AND e.solved_at IS NULL AND e.gave_up_at IS NULL
             ORDER BY e.position DESC LIMIT 1`,
       args: [runId, userId],
     });
@@ -319,7 +321,8 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     });
     const exercise = exerciseRes.rows[0];
     if (!exercise) return c.json({ error: 'Not found' }, 404);
-    if (exercise.solved_at != null) return c.json({ error: 'Exercise already solved' }, 409);
+    if (exercise.solved_at != null || exercise.gave_up_at != null)
+      return c.json({ error: 'Exercise already finished' }, 409);
 
     const parsed = parseAnswer(input.answer);
     if ('error' in parsed) return c.json({ error: parsed.error }, 422);
@@ -330,7 +333,8 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
       await db.batch(
         [
           {
-            sql: 'UPDATE hanging_exercises SET wrong_attempts = wrong_attempts + 1 WHERE id = ?',
+            sql: `UPDATE hanging_exercises SET wrong_attempts = wrong_attempts + 1
+                  WHERE id = ? AND solved_at IS NULL AND gave_up_at IS NULL`,
             args: [exerciseId],
           },
           ...(await ratingEventStatements(
@@ -346,8 +350,40 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
         ],
         'write',
       );
+      const updatedRes = await db.execute({
+        sql: 'SELECT wrong_attempts, gave_up_at, solved_at FROM hanging_exercises WHERE id = ?',
+        args: [exerciseId],
+      });
+      const updated = updatedRes.rows[0];
+      const wrongAttempts = Number(updated?.wrong_attempts ?? 0);
+      const reveal =
+        wrongAttempts >= HANG_WRONG_LIMIT && updated?.solved_at == null && updated?.gave_up_at == null;
+      if (reveal) {
+        const gaveUp = await db.execute({
+          sql: `UPDATE hanging_exercises SET gave_up_at = ?
+                WHERE id = ? AND solved_at IS NULL AND gave_up_at IS NULL`,
+          args: [now, exerciseId],
+        });
+        if (gaveUp.rowsAffected === 0) return c.json({ error: 'Exercise already finished' }, 409);
+        const run = await mapRun(userId, await reloadRun(userId, String(runRow.id)));
+        let nextExercise: HangingExercise | undefined;
+        try {
+          nextExercise = await serveNext(userId, await reloadRun(userId, String(runRow.id)));
+        } catch (err) {
+          console.warn('Failed to generate the next hanging exercise', err);
+        }
+        return c.json({
+          correct: false,
+          reveal: true,
+          answer: stored,
+          wrongAttempts,
+          run,
+          ...(nextExercise ? { nextExercise } : {}),
+        });
+      }
       return c.json({
         correct: false,
+        wrongAttempts,
         run: await mapRun(userId, await reloadRun(userId, String(runRow.id))),
       });
     }
@@ -357,10 +393,10 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     // race. A concurrent duplicate submission updates 0 rows, so one exercise
     // can never add points twice.
     const solved = await db.execute({
-      sql: 'UPDATE hanging_exercises SET solved_at = ? WHERE id = ? AND solved_at IS NULL',
+      sql: 'UPDATE hanging_exercises SET solved_at = ? WHERE id = ? AND solved_at IS NULL AND gave_up_at IS NULL',
       args: [Date.now(), exerciseId],
     });
-    if (solved.rowsAffected === 0) return c.json({ error: 'Exercise already solved' }, 409);
+    if (solved.rowsAffected === 0) return c.json({ error: 'Exercise already finished' }, 409);
     await db.batch(
       [
         {

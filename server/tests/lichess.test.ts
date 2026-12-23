@@ -450,9 +450,10 @@ describe('Lichess result sync', () => {
     });
 
     // The duplicate is never sent to Lichess twice: one solution per puzzle.
+    // The successful attempt wins when the queued outcomes disagree.
     const lastCall = state.batchCalls[state.batchCalls.length - 1];
     expect(JSON.parse(lastCall.body ?? '{}')).toEqual({
-      solutions: [{ id: puzzle.id, win: false, rated: true }],
+      solutions: [{ id: puzzle.id, win: true, rated: true }],
     });
     const rows = await db.execute({
       sql: 'SELECT status FROM lichess_submissions WHERE run_id = ?',

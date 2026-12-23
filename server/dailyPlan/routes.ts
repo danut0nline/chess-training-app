@@ -134,6 +134,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
         fen: String(exerciseRow.fen),
         orientation: String(exerciseRow.fen).split(' ')[1] === 'b' ? 'black' : 'white',
         prompt: JSON.parse(String(exerciseRow.payload)),
+        wrongAttempts: 0,
       };
       return c.json({
         done: false,

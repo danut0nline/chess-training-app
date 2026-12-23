@@ -92,8 +92,12 @@ export async function flushPendingSubmissions(
     const puzzleId = String(row.puzzle_id);
     const attemptId = String(row.attempt_id);
     const group = groups.get(puzzleId);
-    if (group) group.attemptIds.push(attemptId);
-    else groups.set(puzzleId, { puzzleId, win: String(row.result) === 'solved', attemptIds: [attemptId] });
+    if (group) {
+      group.attemptIds.push(attemptId);
+      // Lichess accepts one verdict per puzzle. If any queued attempt solved
+      // it, report the successful outcome regardless of row ordering.
+      group.win ||= String(row.result) === 'solved';
+    } else groups.set(puzzleId, { puzzleId, win: String(row.result) === 'solved', attemptIds: [attemptId] });
   }
   const solutions = [...groups.values()].map(group => ({
     id: group.puzzleId,

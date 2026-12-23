@@ -105,6 +105,7 @@ const nextHanging: DailyPlanNext = {
       fen: '7k/8/8/8/3N4/8/8/K7 w - - 0 1',
       orientation: 'white',
       prompt: { kind: 'loosePieces', color: 'white' },
+      wrongAttempts: 0,
     },
   },
 };

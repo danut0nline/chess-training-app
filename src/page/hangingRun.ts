@@ -16,7 +16,7 @@ import { sameSet, uciOf } from '../puzzle/ui';
 import { boardAppearanceStyle } from '../board/themes';
 import { playBoardSound, setSoundEnabled } from '../board/sounds';
 import { apiGet, apiPost } from '../hanging/api';
-import { HANG_EXERCISE_LABELS, HANG_TIME_LIMIT_MS } from '../../shared/hanging';
+import { HANG_EXERCISE_LABELS, HANG_TIME_LIMIT_MS, HANG_WRONG_LIMIT } from '../../shared/hanging';
 import type {
   HangingAnswer,
   HangingAnswerResult,
@@ -66,6 +66,13 @@ export class HangingRunPage extends BoardSettingsCore {
   bestsOpen = false;
   keyHandler?: (event: KeyboardEvent) => void;
   isActive = true;
+  wrongAttempts = 0;
+  streak = 0;
+  hintShown = false;
+  revealText?: string;
+  revealTimer?: number;
+  pendingNextExercise?: HangingExercise;
+  pendingFinish = false;
 
   constructor(app: App, runId: string) {
     super();
@@ -85,8 +92,14 @@ export class HangingRunPage extends BoardSettingsCore {
     this.isActive = false;
     this.stopTimer();
     this.stopBoardResize();
+    this.clearRevealTimer();
     if (this.keyHandler) document.removeEventListener('keydown', this.keyHandler);
     this.keyHandler = undefined;
+  };
+
+  clearRevealTimer = () => {
+    if (this.revealTimer !== undefined) window.clearTimeout(this.revealTimer);
+    this.revealTimer = undefined;
   };
 
   // --- loading -------------------------------------------------------------
@@ -119,6 +132,7 @@ export class HangingRunPage extends BoardSettingsCore {
   };
 
   beginExercise = (exercise: HangingExercise) => {
+    this.clearRevealTimer();
     this.exercise = exercise;
     this.chess = new Chess(exercise.fen);
     this.step = 'first';
@@ -128,16 +142,25 @@ export class HangingRunPage extends BoardSettingsCore {
     this.lastMove = undefined;
     this.feedback = undefined;
     this.busy = false;
+    this.wrongAttempts = exercise.wrongAttempts ?? 0;
+    this.hintShown = false;
+    this.revealText = undefined;
+    this.pendingNextExercise = undefined;
+    this.pendingFinish = false;
     this.syncBoard();
     if (this.run?.status === 'active' && this.run.mode === 'timed' && !this.timer) this.startTimer();
   };
 
   showFinished = () => {
     this.stopTimer();
+    this.clearRevealTimer();
     this.exercise = undefined;
     this.chess = undefined;
     this.marks = [];
     this.feedback = undefined;
+    this.revealText = undefined;
+    this.pendingNextExercise = undefined;
+    this.pendingFinish = false;
   };
 
   // --- board ---------------------------------------------------------------
@@ -165,6 +188,14 @@ export class HangingRunPage extends BoardSettingsCore {
       animation: { enabled: true, duration: 200 },
       highlight: { lastMove: true, check: true },
     };
+    if (this.revealText || this.busy) {
+      return {
+        ...base,
+        movable: { free: false, color: undefined, dests: new Map() },
+        draggable: { enabled: false },
+        selectable: { enabled: false },
+      };
+    }
     if (ex.type === 'oneMoveBlunder') {
       return {
         ...base,
@@ -200,6 +231,108 @@ export class HangingRunPage extends BoardSettingsCore {
 
   // --- solving -------------------------------------------------------------
 
+  hintText = (): string | undefined => {
+    const ex = this.exercise;
+    if (!ex) return undefined;
+    if (ex.type === 'oneMoveBlunder')
+      return this.step === 'first'
+        ? 'Play the blunder move shown above, then look for the most valuable reply capture.'
+        : 'Find the capture that wins the most material after that move.';
+    if (ex.type === 'variationBlunder')
+      return `Find a winning capture or mate for ${ex.prompt.kind === 'variationBlunder' ? colorLabel(ex.prompt.winningColor) : 'the side to move'}. Select its start and end square.`;
+    const loose = this.looseSquares().length;
+    return `There ${loose === 1 ? 'is' : 'are'} ${loose} undefended non-pawn piece${loose === 1 ? '' : 's'}.`;
+  };
+
+  solutionText = (answer?: HangingAnswer): string => {
+    const ex = this.exercise;
+    if (!ex) return 'Solution shown.';
+    if (ex.type === 'oneMoveBlunder') {
+      const ref = answer?.kind === 'moves' ? answer.moves[1] : undefined;
+      return ref
+        ? `Solution: after ${ex.prompt.kind === 'oneMoveBlunder' ? ex.prompt.san : 'the move'}, the refutation is ${ref}.`
+        : `Solution: play ${ex.prompt.kind === 'oneMoveBlunder' ? ex.prompt.san : 'the move'}, then the best refutation.`;
+    }
+    if (ex.type === 'variationBlunder') {
+      const squares = answer?.kind === 'squares' ? answer.squares : this.marks;
+      return `Winning move: ${squares.join(' → ')}.`;
+    }
+    const squares = answer?.kind === 'squares' ? answer.squares : this.looseSquares();
+    return `Undefended pieces: ${squares.join(', ') || 'none'}.`;
+  };
+
+  revealSolution = (
+    text: string,
+    nextExercise?: HangingExercise,
+    pendingFinish = false,
+    answer?: HangingAnswer,
+  ) => {
+    this.revealText = text;
+    this.pendingNextExercise = nextExercise;
+    this.pendingFinish = pendingFinish;
+    this.feedback = undefined;
+    this.busy = false;
+    this.applyRevealToBoard(answer);
+    this.clearRevealTimer();
+    this.revealTimer = window.setTimeout(() => this.advanceAfterReveal(), 1200);
+    this.redraw();
+  };
+
+  applyRevealToBoard = (answer?: HangingAnswer) => {
+    const ex = this.exercise;
+    if (!ex) return;
+    if (ex.type === 'oneMoveBlunder') {
+      if (answer?.kind === 'moves' && answer.moves[1]) {
+        const ref = answer.moves[1];
+        const from = ref.slice(0, 2) as Key;
+        const to = ref.slice(2, 4) as Key;
+        // Reset to the position after the blunder, then show the refutation.
+        if (this.afterFirstFen) {
+          this.chess = new Chess(this.afterFirstFen);
+          const move = this.tryMove(from, to);
+          if (move) this.lastMove = [move.from, move.to];
+          else this.lastMove = [from, to];
+        } else {
+          this.lastMove = [from, to];
+        }
+        this.syncBoard();
+      } else {
+        this.syncBoard();
+      }
+      return;
+    }
+    const squares =
+      answer?.kind === 'squares'
+        ? answer.squares
+        : ex.type === 'loosePieces'
+          ? this.looseSquares()
+          : this.marks;
+    this.marks = squares as Key[];
+    this.syncShapes();
+  };
+
+  advanceAfterReveal = () => {
+    if (!this.revealText || !this.isActive) return;
+    this.clearRevealTimer();
+    const next = this.pendingNextExercise;
+    const finish = this.pendingFinish;
+    this.revealText = undefined;
+    this.pendingNextExercise = undefined;
+    this.pendingFinish = false;
+    if (next) {
+      this.beginExercise(next);
+      this.redraw();
+      return;
+    }
+    if (finish) {
+      this.showFinished();
+      void this.loadBests();
+      this.redraw();
+      return;
+    }
+    void this.load();
+  };
+
   expectedFirstMove = () => {
     const ex = this.exercise;
     if (!ex || ex.prompt.kind !== 'oneMoveBlunder') return undefined;
@@ -221,7 +354,7 @@ export class HangingRunPage extends BoardSettingsCore {
 
   onBoardMove = (orig: Key, dest: Key) => {
     const ex = this.exercise;
-    if (!ex || ex.type !== 'oneMoveBlunder' || this.busy) return;
+    if (!ex || ex.type !== 'oneMoveBlunder' || this.busy || this.revealText) return;
     if (this.step === 'first') {
       const expected = this.expectedFirstMove();
       if (!expected || orig !== expected.from || dest !== expected.to) {
@@ -268,7 +401,7 @@ export class HangingRunPage extends BoardSettingsCore {
 
   onSelectSquare = (key: Key) => {
     const ex = this.exercise;
-    if (!ex || ex.type === 'oneMoveBlunder' || this.busy) return;
+    if (!ex || ex.type === 'oneMoveBlunder' || this.busy || this.revealText) return;
     const index = this.marks.indexOf(key);
     if (index >= 0) this.marks.splice(index, 1);
     else {
@@ -310,7 +443,7 @@ export class HangingRunPage extends BoardSettingsCore {
 
   submitAnswer = async (answer: HangingAnswer) => {
     const ex = this.exercise;
-    if (!ex || this.busy) return;
+    if (!ex || this.busy || this.revealText) return;
     this.busy = true;
     this.error = undefined;
     this.redraw();
@@ -322,17 +455,30 @@ export class HangingRunPage extends BoardSettingsCore {
       if (!this.isActive) return;
       this.run = result.run;
       if (result.correct) {
+        this.streak += 1;
         playBoardSound('success');
         this.feedback = { kind: 'success', text: 'Correct!' };
-        if (result.nextExercise) this.beginExercise(result.nextExercise);
-        else if (result.run.status === 'finished') {
-          this.showFinished();
-          void this.loadBests();
-        } else await this.load();
-      } else {
-        playBoardSound('wrong');
-        this.handleIncorrect();
+        this.revealSolution(
+          this.solutionText(answer),
+          result.nextExercise,
+          result.run.status === 'finished',
+          answer,
+        );
+        return;
       }
+      this.wrongAttempts = result.wrongAttempts ?? this.wrongAttempts + 1;
+      playBoardSound('wrong');
+      if (result.reveal) {
+        this.streak = 0;
+        this.revealSolution(
+          this.solutionText(result.answer),
+          result.nextExercise,
+          result.run.status === 'finished',
+          result.answer,
+        );
+        return;
+      }
+      this.handleIncorrect();
     } catch (err) {
       if (!this.isActive) return;
       this.error = errorMessage(err);
@@ -344,23 +490,18 @@ export class HangingRunPage extends BoardSettingsCore {
   handleIncorrect = () => {
     const ex = this.exercise;
     if (!ex) return;
+    const remaining = Math.max(0, HANG_WRONG_LIMIT - this.wrongAttempts);
+    const count = `Incorrect (${this.wrongAttempts}/${HANG_WRONG_LIMIT}).`;
+    const tail =
+      remaining > 0 ? ` ${remaining} ${remaining === 1 ? 'try' : 'tries'} left.` : ' No tries left.';
     if (ex.type === 'oneMoveBlunder') {
-      this.feedback = { kind: 'danger', text: 'Not the best reply - try again.' };
+      this.feedback = { kind: 'danger', text: `${count}${tail}` };
       this.chess = new Chess(this.afterFirstFen ?? ex.fen);
       this.step = 'reply';
       this.lastMove = undefined;
       this.syncBoard();
-    } else if (ex.type === 'variationBlunder') {
-      this.feedback = {
-        kind: 'danger',
-        text: 'Not the winning move - adjust your squares and try again.',
-      };
-      this.syncShapes();
     } else {
-      this.feedback = {
-        kind: 'danger',
-        text: 'Not all marked pieces are undefended - adjust your marks and try again.',
-      };
+      this.feedback = { kind: 'danger', text: `${count}${tail}` };
       this.syncShapes();
     }
   };
@@ -371,6 +512,8 @@ export class HangingRunPage extends BoardSettingsCore {
     if (this.finishing) return;
     this.finishing = true;
     this.stopTimer();
+    this.clearRevealTimer();
+    this.revealText = undefined;
     this.redraw();
     try {
       const run = await apiPost<HangingRun>(`/runs/${this.runId}/finish`);
@@ -489,7 +632,12 @@ export class HangingRunPage extends BoardSettingsCore {
     if (event.key === 'f' || event.key === 'F') {
       event.preventDefault();
       this.toggleBests();
-    } else if (event.key === 'Escape') this.closeBests();
+    } else if (event.key === 'Escape') {
+      this.closeBests();
+    } else if (event.key === 'Enter' && this.revealText) {
+      event.preventDefault();
+      this.advanceAfterReveal();
+    }
   };
 
   // --- rendering -----------------------------------------------------------
@@ -548,8 +696,13 @@ export class HangingRunPage extends BoardSettingsCore {
         h('h1.h4.mb-1', this.exercise ? HANG_EXERCISE_LABELS[this.exercise.type] : 'Run complete'),
         this.exercise ? h('div.text-body-secondary.small', `Position ${this.exercise.position}`) : undefined,
       ]),
-      h('div.d-flex.align-items-center.gap-3', [
+      h('div.d-flex.align-items-center.gap-3.flex-wrap', [
         h('span.badge.text-bg-primary.fs-6', `Score ${run.score}`),
+        h(
+          'span.badge.text-bg-secondary.fs-6',
+          { attrs: { title: 'Consecutive correct answers' } },
+          `Streak ${this.streak}`,
+        ),
         run.status === 'active'
           ? run.mode === 'timed'
             ? this.renderCountdown()
@@ -646,9 +799,52 @@ export class HangingRunPage extends BoardSettingsCore {
       h('div.card-body', [
         this.renderPrompt(),
         this.renderMarks(),
+        this.renderHint(),
         this.feedback ? h(`div.alert.alert-${this.feedback.kind}.mt-3.mb-0`, this.feedback.text) : undefined,
+        this.revealText ? this.renderReveal() : undefined,
+        this.renderActions(),
       ]),
     );
+
+  renderHint = () => {
+    if (!this.hintShown || this.revealText) return undefined;
+    const text = this.hintText();
+    if (!text) return undefined;
+    return h('div.alert.alert-secondary.mt-3.mb-0', text);
+  };
+
+  renderReveal = () =>
+    h('div.alert.alert-info.mt-3.mb-0.d-flex.align-items-start.justify-content-between.gap-2', [
+      h('div', [h('strong', 'Solution: '), this.revealText]),
+      h(
+        'button.btn.btn-sm.btn-outline-primary.flex-shrink-0',
+        { attrs: { type: 'button' }, on: { click: () => this.advanceAfterReveal() } },
+        'Next (Enter)',
+      ),
+    ]);
+
+  renderActions = () => {
+    if (this.revealText || !this.exercise) return undefined;
+    return h('div.d-flex.flex-wrap.gap-2.mt-3', [
+      h(
+        'button.btn.btn-outline-secondary.btn-sm',
+        {
+          attrs: { type: 'button', ...(this.busy ? { disabled: 'disabled' } : {}) },
+          on: {
+            click: () => {
+              this.hintShown = !this.hintShown;
+              this.redraw();
+            },
+          },
+        },
+        this.hintShown ? 'Hide hint' : 'Hint',
+      ),
+      h(
+        'span.text-body-secondary.small.align-self-center',
+        `Wrong attempts: ${this.wrongAttempts}/${HANG_WRONG_LIMIT}`,
+      ),
+    ]);
+  };
 
   renderPrompt = () => {
     const ex = this.exercise;
