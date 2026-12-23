@@ -292,4 +292,37 @@ export const SCHEMA: string[] = [
     last_event_id TEXT,
     updated_at INTEGER
   )`,
+  `CREATE TABLE IF NOT EXISTS endgame_challenges (
+    challenge_id TEXT PRIMARY KEY,
+    material_family TEXT NOT NULL,
+    normalized_fen TEXT NOT NULL,
+    objective TEXT NOT NULL,
+    side_to_train TEXT NOT NULL,
+    wdl INTEGER NOT NULL,
+    dtz INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS endgame_attempts (
+    id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    challenge_id TEXT NOT NULL,
+    result TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    PRIMARY KEY (user_id, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_endgame_attempts_user
+    ON endgame_attempts(user_id, started_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_endgame_attempts_challenge
+    ON endgame_attempts(user_id, challenge_id, started_at)`,
+  `CREATE TABLE IF NOT EXISTS endgame_progress (
+    user_id TEXT NOT NULL,
+    challenge_id TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    solved INTEGER NOT NULL DEFAULT 0,
+    first_attempted_at INTEGER NOT NULL,
+    last_attempted_at INTEGER NOT NULL,
+    last_result TEXT NOT NULL,
+    PRIMARY KEY (user_id, challenge_id)
+  )`,
 ];

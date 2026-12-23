@@ -1,0 +1,153 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import { validateEndgameChallenge } from '../../shared/endgame.ts';
+import {
+  ENDGAME_GENERATOR_MAX_CANDIDATES,
+  generateEndgameChallenge,
+  type GeneratedMaterialFamily,
+} from '../endgameGenerator.ts';
+import type { SyzygyQueryResult } from '../syzygy.ts';
+
+const supported = (wdl: -2 | -1 | 0 | 1 | 2): SyzygyQueryResult => ({
+  kind: 'supported',
+  evaluation: { source: 'syzygy', wdl, dtz: 0, bestMove: null, moves: [] },
+});
+
+describe('endgame challenge generation', () => {
+  it.each([
+    ['KPvK', 'white'],
+    ['KvKP', 'black'],
+  ] as const)(
+    'generates legal, Syzygy-filtered %s challenges for wins and draws',
+    async (materialFamily, side) => {
+      const calls: string[] = [];
+      const probe = vi.fn(async (fen: string) => {
+        calls.push(fen);
+        return supported(2);
+      });
+
+      const win = await generateEndgameChallenge(
+        { materialFamily, objective: 'win', seed: 'win-seed' },
+        probe,
+      );
+      expect(win.kind).toBe('found');
+      if (win.kind !== 'found') return;
+      expect(win.challenge).toMatchObject({
+        materialFamily,
+        objective: 'win',
+        sideToTrain: side,
+        tablebase: { source: 'syzygy', wdl: 2 },
+      });
+      expect(
+        validateEndgameChallenge({
+          materialFamily,
+          fen: win.challenge.normalizedFen,
+          objective: 'win',
+          sideToTrain: side,
+          tablebase: win.challenge.tablebase,
+        }).ok,
+      ).toBe(true);
+
+      const draw = await generateEndgameChallenge(
+        { materialFamily, objective: 'draw', seed: 'draw-seed' },
+        async () => supported(0),
+      );
+      expect(draw.kind).toBe('found');
+      if (draw.kind === 'found') {
+        expect(draw.challenge.objective).toBe('draw');
+        expect(draw.challenge.sideToTrain).toBe(side);
+        expect(draw.challenge.tablebase.wdl).toBe(0);
+      }
+
+      const defender = side === 'white' ? 'black' : 'white';
+      const defensiveDraw = await generateEndgameChallenge(
+        { materialFamily, objective: 'draw', sideToTrain: defender, seed: 'defensive-draw' },
+        async () => supported(0),
+      );
+      expect(defensiveDraw.kind).toBe('found');
+      if (defensiveDraw.kind === 'found') expect(defensiveDraw.challenge.sideToTrain).toBe(defender);
+
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls.length).toBeLessThanOrEqual(8);
+    },
+  );
+
+  it('skips unsupported and objective-mismatched probes within the fixed budget', async () => {
+    const probe = vi
+      .fn<(_: string) => Promise<SyzygyQueryResult>>()
+      .mockResolvedValueOnce({ kind: 'unsupported' })
+      .mockResolvedValueOnce(supported(0))
+      .mockResolvedValueOnce(supported(2));
+
+    const result = await generateEndgameChallenge(
+      { materialFamily: 'KPvK', objective: 'win', seed: 'filtering', maxCandidates: 8 },
+      probe,
+    );
+
+    expect(result.kind).toBe('found');
+    expect(probe).toHaveBeenCalledTimes(3);
+    if (result.kind === 'found') {
+      expect(result.probes).toBe(3);
+      expect(result.challenge.tablebase.wdl).toBe(2);
+    }
+  });
+
+  it('returns a clear no-candidate result when the bounded probe budget is exhausted', async () => {
+    const probe = vi.fn(async () => ({ kind: 'unsupported' as const }));
+    const result = await generateEndgameChallenge(
+      {
+        materialFamily: 'KPvK',
+        objective: 'draw',
+        seed: 'none',
+        maxCandidates: 4,
+      },
+      probe,
+    );
+
+    expect(result).toMatchObject({
+      kind: 'no-candidate',
+      reason: 'budget-exhausted',
+      candidatesGenerated: 4,
+    });
+    expect(result.probes).toBeLessThanOrEqual(4);
+    expect(probe).toHaveBeenCalledTimes(result.probes);
+  });
+
+  it('reproduces the same canonical position for a given seed', async () => {
+    const options = {
+      materialFamily: 'KPvK' as GeneratedMaterialFamily,
+      objective: 'draw' as const,
+      seed: 'repeatable',
+    };
+    const first = await generateEndgameChallenge(options, async () => supported(0));
+    const second = await generateEndgameChallenge(options, async () => supported(0));
+
+    expect(first.kind).toBe('found');
+    expect(second.kind).toBe('found');
+    if (first.kind === 'found' && second.kind === 'found') {
+      expect(second.challenge.challengeId).toBe(first.challenge.challengeId);
+      expect(second.challenge.normalizedFen).toBe(first.challenge.normalizedFen);
+    }
+  });
+
+  it('rejects unsupported families and budgets above the hard maximum without probing', async () => {
+    const probe = vi.fn(async () => supported(0));
+    const badFamily = await generateEndgameChallenge(
+      { materialFamily: 'KQvK' as GeneratedMaterialFamily, objective: 'win', seed: 'bad-family' },
+      probe,
+    );
+    const overBudget = await generateEndgameChallenge(
+      {
+        materialFamily: 'KPvK',
+        objective: 'win',
+        seed: 'over-budget',
+        maxCandidates: ENDGAME_GENERATOR_MAX_CANDIDATES + 1,
+      },
+      probe,
+    );
+
+    expect(badFamily).toMatchObject({ kind: 'no-candidate', reason: 'invalid-request' });
+    expect(overBudget).toMatchObject({ kind: 'no-candidate', reason: 'invalid-request' });
+    expect(probe).not.toHaveBeenCalled();
+  });
+});
