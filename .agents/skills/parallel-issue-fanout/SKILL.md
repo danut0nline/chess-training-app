@@ -1,0 +1,39 @@
+---
+name: parallel-issue-fanout
+description: 'Run a backlog of issues to merged PRs with parallel agents: one agent per issue in its own worktree and branch, while an integrator independently verifies each branch, opens PRs and resolves conflicts by rebasing. Use when asked to fix many issues in parallel or when several agent branches must converge on one mainline.'
+---
+
+# Parallel Issue Fan-Out
+
+Fan out one agent per issue, but keep a single integrator accountable for every merge.
+
+## Per-Task Orchestration
+
+Run every issue through the `team-orchestration` skill: each issue is a card with an owner, file scope, acceptance criteria, and a merge gate. Track it on the agent Kanban (Backlog → Ready → Running → Review → Blocked → Merged → Archived), require code review for every change and a security review when the change touches application code, dependencies, auth, data handling, APIs, rendering, or deployment config, and merge only through the gate recorded on the card. The fan-out below is the execution mode; `team-orchestration` is the operating model for each task.
+
+## When To Activate
+
+- A backlog of independent issues should be fixed in parallel.
+- Several agent branches must land on one mainline.
+
+## Flow
+
+1. **Preconditions**: read repo instructions; fetch open issues (the GitHub API works without `gh`); verify push and API credentials before fan-out.
+2. **Board**: shape each issue into a `team-orchestration` card (owner, scope, acceptance, merge gate) and track its branch, PR and Kanban state in a file outside the repo. Plan waves by file overlap, not fixed counts; size batches by machine capacity and conflict risk.
+3. **Worktrees**: one worktree outside the repo per issue (`git worktree add <dir> -b <branch> main`), dependencies installed before the agent starts; record the worktree on the card.
+4. **Agent contract** (self-contained prompt): worktree path and workdir rule; issue body verbatim; project conventions; the card's acceptance criteria and merge gate; verification commands; commit only (no push, branch or config changes); report format (state, summary, files, checks, risks).
+5. **Integrator loop** - process each issue as it returns, not per wave, following `team-orchestration`'s review sequence:
+   - move the card to Review, then independently verify against the exact reviewed ref: typecheck, full test suite (check the real exit code), per-file format check, code review, diff review, and security review when applicable
+   - resolve or disposition findings with an owner before merging; push, open a PR with evidence, squash-merge
+   - move the card to Merged, update the board, clean up the worktree and branch
+6. **Conflicts**: a failed merge means rebase onto main, combine both sides, re-verify, force-with-lease, retry. Delegate large rebases back to the owning agent.
+7. **Close out**: verify main, delete merged worktrees and branches, consolidate architecture notes into project memory, report.
+
+## Guardrails
+
+- Never trust an agent's "all green": re-run the gate yourself.
+- Always `git status` before pushing - uncommitted fixes are silently lost.
+- Pull main before branching follow-ups.
+- Treat a merge API "method not allowed" as conflict-or-still-computing: retry, then rebase.
+- On Windows/CRLF checkouts, check only changed files (`prettier --check <files> --end-of-line auto`) and read exit codes via `$LASTEXITCODE`, not pipelines.
+- Use UTF-8-safe tooling when rewriting source files.
