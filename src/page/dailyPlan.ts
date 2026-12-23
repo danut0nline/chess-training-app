@@ -224,7 +224,7 @@ export class DailyPlanPage {
         h('h2.h4', 'Daily plan configuration'),
         h(
           'p.text-body-secondary',
-          'Choose how many tasks of each type to include (0–50). The weekly endgame repeats until you solve it with optimal Syzygy moves; the next challenge begins in a later week.',
+          'Choose how many tasks of each type to include (0–50). The weekly endgame repeats until you solve it; the next challenge begins in a later week.',
         ),
         this.settingsNotice ? h('div.alert.alert-success.py-2', this.settingsNotice) : undefined,
         !plan.settingsAppliedToCurrentPlan && !this.settingsNotice
