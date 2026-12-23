@@ -1,8 +1,16 @@
+import { randomUUID } from 'node:crypto';
 import { Chess } from 'chess.js';
 import { Hono } from 'hono';
 import type { Context, Next } from 'hono';
-import { validateEndgameChallenge } from '../shared/endgame.ts';
+import {
+  ENDGAME_GENERATED_MATERIAL_FAMILIES,
+  validateEndgameChallenge,
+  type GeneratedMaterialFamily,
+  type EndgameGenerationRequest,
+} from '../shared/endgame.ts';
 import type { Db } from './db.ts';
+import { generateEndgameChallenge } from './endgameGenerator.ts';
+import { saveEndgameChallenge } from './endgameRepository.ts';
 import { requireUser, type Env } from './middleware.ts';
 import { createSyzygyClient } from './syzygy.ts';
 
@@ -10,7 +18,7 @@ const MAX_FEN_LENGTH = 128;
 const MAX_TRACKED_USERS = 10_000;
 const PIECE_ORDER = 'QRBNP';
 
-function endgameUserRateLimit() {
+function endgameUserRateLimit(maxRequests = 60) {
   const buckets = new Map<string, { count: number; resetAt: number }>();
 
   return async (c: Context<Env>, next: Next): Promise<Response | void> => {
@@ -29,7 +37,7 @@ function endgameUserRateLimit() {
       buckets.delete(userId);
       buckets.set(userId, entry);
       entry.count++;
-      if (entry.count > 60) return c.json({ error: 'Too many requests' }, 429);
+      if (entry.count > maxRequests) return c.json({ error: 'Too many requests' }, 429);
     }
 
     await next();
@@ -38,6 +46,10 @@ function endgameUserRateLimit() {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isGeneratedMaterialFamily(value: unknown): value is GeneratedMaterialFamily {
+  return ENDGAME_GENERATED_MATERIAL_FAMILIES.some(family => family === value);
 }
 
 function materialFamily(chess: Chess): string {
@@ -86,6 +98,7 @@ export function endgameRoutes({ db, fetch }: EndgameRouteDeps): Hono<Env> {
 
   app.use('*', requireUser(db));
   app.use('*', endgameUserRateLimit());
+  app.use('/generate', endgameUserRateLimit(5));
 
   app.post('/evaluate', async c => {
     let body: unknown;
@@ -124,6 +137,84 @@ export function endgameRoutes({ db, fetch }: EndgameRouteDeps): Hono<Env> {
       );
     }
     return c.json(result.evaluation);
+  });
+
+  app.post('/generate', async c => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'invalid-request', message: 'Request body must be valid JSON.' }, 400);
+    }
+
+    if (
+      !isRecord(body) ||
+      Object.keys(body).length !== 3 ||
+      !Object.hasOwn(body, 'materialFamily') ||
+      !Object.hasOwn(body, 'objective') ||
+      !Object.hasOwn(body, 'sideToTrain')
+    ) {
+      return c.json(
+        {
+          error: 'invalid-request',
+          message: 'Request must contain only materialFamily, objective, and sideToTrain.',
+        },
+        422,
+      );
+    }
+
+    const materialFamily = body.materialFamily;
+    const objective = body.objective;
+    const sideToTrain = body.sideToTrain;
+    if (
+      !isGeneratedMaterialFamily(materialFamily) ||
+      (objective !== 'win' && objective !== 'draw') ||
+      (sideToTrain !== 'white' && sideToTrain !== 'black')
+    ) {
+      return c.json(
+        {
+          error: 'invalid-request',
+          message: 'Choose a supported material family, a white or black side, and a win or draw objective.',
+        },
+        422,
+      );
+    }
+
+    const request: EndgameGenerationRequest = { materialFamily, objective, sideToTrain };
+    let generation;
+    try {
+      generation = await generateEndgameChallenge({ ...request, seed: randomUUID() }, querySyzygy);
+    } catch {
+      return c.json(
+        {
+          error: 'generation-unavailable',
+          message: 'Endgame generation is temporarily unavailable. Try again.',
+        },
+        502,
+      );
+    }
+
+    if (generation.kind !== 'found') {
+      return c.json(
+        {
+          error: 'no-candidate',
+          message:
+            'No matching Syzygy-supported position was found in this bounded search. Try again for a new sample.',
+        },
+        422,
+      );
+    }
+
+    try {
+      await saveEndgameChallenge(db, generation.challenge);
+    } catch {
+      return c.json(
+        { error: 'challenge-save-failed', message: 'The challenge could not be saved. Please try again.' },
+        500,
+      );
+    }
+
+    return c.json({ challenge: generation.challenge });
   });
 
   return app;

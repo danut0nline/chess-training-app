@@ -1,6 +1,8 @@
 import { Chess, validateFen, type Square } from 'chess.js';
 
 export const ENDGAME_MAX_PIECES = 7;
+export const ENDGAME_GENERATED_MATERIAL_FAMILIES = ['KPvK', 'KvKP'] as const;
+export type GeneratedMaterialFamily = (typeof ENDGAME_GENERATED_MATERIAL_FAMILIES)[number];
 
 const MAX_FEN_LENGTH = 128;
 
@@ -27,6 +29,16 @@ export interface EndgameChallenge {
   objective: EndgameObjective;
   sideToTrain: EndgameSide;
   tablebase: SyzygyResult;
+}
+
+export interface EndgameGenerationRequest {
+  materialFamily: GeneratedMaterialFamily;
+  objective: EndgameObjective;
+  sideToTrain: EndgameSide;
+}
+
+export interface EndgameGenerationResponse {
+  challenge: EndgameChallenge;
 }
 
 export interface EndgameChallengeInput {

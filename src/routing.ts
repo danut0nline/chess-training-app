@@ -109,6 +109,9 @@ export default function (app: App) {
         ),
     ),
   );
+  page('/endpoint/endgame', _ =>
+    withAuth(() => void load(import('./page/endgame'), ({ EndgamePage }) => new EndgamePage(app).redraw())),
+  );
   page('/endpoint/stats', _ =>
     withAuth(() => void load(import('./page/stats'), ({ StatsPage }) => new StatsPage(app).redraw())),
   );

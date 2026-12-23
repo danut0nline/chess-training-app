@@ -5,6 +5,7 @@ import { loadConfig } from '../config.ts';
 import { createDb, migrate } from '../db.ts';
 import { createSession } from '../sessions.ts';
 import { createSyzygyClient, mapSyzygyResponse } from '../syzygy.ts';
+import type { EndgameChallenge } from '../../shared/endgame.ts';
 
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 const FEN = '7k/8/5KQ1/8/8/8/8/8 w - - 0 1';
@@ -31,7 +32,7 @@ const setup = async (fetchMock: typeof fetch = vi.fn(async () => Response.json(U
     COOKIE_SECURE: 'false',
   });
   const app = createApp({ db, config, fetch: fetchMock });
-  return { app, cookie };
+  return { app, cookie, db };
 };
 
 const requestEvaluation = (
@@ -47,6 +48,17 @@ const requestEvaluation = (
       'X-Requested-With': 'fetch',
       'Content-Type': 'application/json',
       ...(forwardedIp ? { 'X-Forwarded-For': forwardedIp } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+
+const requestGeneration = (app: ReturnType<typeof createApp>, cookie: string, body: unknown) =>
+  app.request('http://localhost/api/endgame/generate', {
+    method: 'POST',
+    headers: {
+      Cookie: cookie,
+      'X-Requested-With': 'fetch',
+      'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
   });
@@ -215,5 +227,69 @@ describe('authenticated endgame API', () => {
       response = await requestEvaluation(app, cookie, { fen: FEN }, `198.51.100.${i + 1}`);
     }
     expect(response?.status).toBe(429);
+  });
+
+  it('requires authentication, validates generation choices, and persists the server-seeded challenge', async () => {
+    const fetchMock = vi.fn(async () => Response.json({ category: 'draw', dtz: 0, moves: [] }));
+    const { app, cookie, db } = await setup(fetchMock as unknown as typeof fetch);
+    const request = { materialFamily: 'KPvK', sideToTrain: 'white', objective: 'draw' };
+
+    const unauthorized = await app.request('http://localhost/api/endgame/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+      body: JSON.stringify(request),
+    });
+    expect(unauthorized.status).toBe(401);
+
+    for (const invalid of [
+      { ...request, seed: 'client-controlled' },
+      { ...request, materialFamily: 'KQvK' },
+      { ...request, sideToTrain: 'both' },
+      { ...request, objective: 'mate' },
+    ]) {
+      const response = await requestGeneration(app, cookie, invalid);
+      expect(response.status).toBe(422);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const response = await requestGeneration(app, cookie, request);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { challenge: EndgameChallenge };
+    expect(body).toHaveProperty('challenge');
+    expect(body).not.toHaveProperty('seed');
+    expect(body.challenge).toMatchObject({
+      materialFamily: 'KPvK',
+      objective: 'draw',
+      sideToTrain: 'white',
+      tablebase: { source: 'syzygy', wdl: 0 },
+    });
+    expect(Object.keys(body.challenge).sort()).toEqual(
+      ['challengeId', 'materialFamily', 'normalizedFen', 'objective', 'sideToTrain', 'tablebase'].sort(),
+    );
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(0);
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(8);
+
+    const saved = await db.execute({
+      sql: 'SELECT challenge_id FROM endgame_challenges WHERE challenge_id = ?',
+      args: [body.challenge.challengeId],
+    });
+    expect(saved.rows).toHaveLength(1);
+  });
+
+  it('returns a retryable no-candidate response when no sampled position is supported', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 404 }));
+    const { app, cookie } = await setup(fetchMock as unknown as typeof fetch);
+    const response = await requestGeneration(app, cookie, {
+      materialFamily: 'KvKP',
+      sideToTrain: 'black',
+      objective: 'win',
+    });
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({
+      error: 'no-candidate',
+      message: expect.stringContaining('Try again'),
+    });
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(8);
   });
 });

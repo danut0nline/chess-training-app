@@ -1,15 +1,15 @@
 import {
   validateEndgameChallenge,
   type EndgameChallenge,
+  type GeneratedMaterialFamily,
   type EndgameObjective,
   type EndgameSide,
 } from '../shared/endgame.ts';
 import { createSyzygyClient, type SyzygyQueryResult } from './syzygy.ts';
 
+export type { GeneratedMaterialFamily } from '../shared/endgame.ts';
 export const ENDGAME_GENERATOR_MAX_CANDIDATES = 8;
 export const ENDGAME_GENERATOR_DEFAULT_CANDIDATES = 8;
-
-export type GeneratedMaterialFamily = 'KPvK' | 'KvKP';
 
 export interface EndgameGeneratorOptions {
   materialFamily: GeneratedMaterialFamily;
