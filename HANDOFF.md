@@ -559,3 +559,45 @@ Added a Help-page rendering test for the new section.
 
 - Implementation commit: `cc9b832` (`docs: document endgame training MVP`).
 - No push, branch switch, PR, or merge was performed.
+
+---
+
+# Issue #76 integration verification
+
+## Summary
+
+Fixed the endgame runner's “This endgame challenge could not be found” error.
+The hashbang router decodes a run ID while the FEN portion of the canonical
+challenge ID is itself percent-encoded. The route now restores the canonical
+encoded FEN before passing the ID to the challenge lookup.
+
+## Changed paths
+
+- `src/routing.ts` — normalize a decoded endgame challenge ID before loading
+  the runner.
+- `src/routing.test.ts` — cover raw, canonical, and fully encoded route IDs.
+
+## Verification
+
+- Browser repro: generating a challenge and opening its run now displays the
+  runner instead of the not-found message. Challenge lookup and evaluation
+  requests returned HTTP 200.
+- `corepack pnpm test src/routing.test.ts` — passed, 3 tests.
+- `corepack pnpm test` — passed, 47 files / 337 tests.
+- `corepack pnpm tsc` — passed for frontend and server.
+- `corepack pnpm build` — passed.
+- Repository-wide Prettier check with `--end-of-line auto` — passed.
+- `git diff --check` — passed.
+
+## Review and status
+
+- Reviewed implementation ref: `9d7c3a0` on `feature/endgame-training`.
+- The route remains behind the existing authenticated guard. The normalization
+  only transforms the route parameter before the existing validated lookup; it
+  introduces no new data source, query, or rendering sink.
+- No push or merge was performed. The parent issue remains pending explicit
+  user approval to integrate the feature branch.
+
+## Commit
+
+- Fix commit: `9d7c3a0` (`fix: normalize endgame challenge route IDs`).
