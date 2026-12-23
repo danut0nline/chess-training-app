@@ -507,3 +507,55 @@ from legal chess replay and Syzygy, never trusted from the browser.
 
 - Implementation commit: `047c20a` (`feat: validate endgame attempts and track progress`).
 - No push, branch switch, PR, or merge was performed.
+
+---
+
+# Issue #82 handoff
+
+## Summary
+
+Completed the user-facing MVP guide for Endgame training in the in-app Help
+page and README. The guide explains the supported king-and-pawn families,
+session sampling, Syzygy-only evaluation and replies, draw semantics, controls,
+the 32-ply limit, server-validated attempts, and saved per-account progress.
+Added a Help-page rendering test for the new section.
+
+## Changed paths
+
+- `src/page/help.ts` — Endgame training help section and route link.
+- `README.md` — Endgame training feature documentation.
+- `src/page/tests/help.test.ts` — content/link regression test.
+- `HANDOFF.md` and the external `board.json` — issue status, evidence, and
+  review notes.
+
+## Verification
+
+- `corepack pnpm test` — passed, 47 files / 336 tests.
+- `corepack pnpm tsc` — passed for frontend and server.
+- `corepack pnpm build` — passed.
+- `corepack pnpm exec prettier --check --end-of-line auto .` — passed.
+- `git diff --check` — passed.
+- `corepack pnpm audit --prod` — no known vulnerabilities.
+- Plain `pnpm check-format` continues to flag baseline CRLF normalization in
+  untouched files; Prettier with `--end-of-line auto` passes repository-wide.
+
+## Review, limitations, and status
+
+- Reviewed ref: `cc9b832` on `feature/endgame-training`. This is a
+  documentation/test-only change; it adds no route, rendering sink, dependency,
+  configuration, or data handling. No separate code security review was
+  applicable. The #85 implementation review and its accepted database-growth
+  risk are recorded above.
+- The new copy was checked against the implemented API and UI behavior:
+  generated families are `KPvK` / `KvKP`, attempts cap at 32 plies, opponent
+  replies and replay verification use Syzygy, and progress is user-scoped.
+- No live Syzygy request, production database exercise, or formal Checkmarx
+  scan was performed.
+- Endgame MVP child issues #78, #84, #77, #79, #83, #85, and #82 are on the
+  local feature branch and pending integration. The parent #76 remains open
+  until the user approves the merge gate.
+
+## Commit
+
+- Implementation commit: `cc9b832` (`docs: document endgame training MVP`).
+- No push, branch switch, PR, or merge was performed.
