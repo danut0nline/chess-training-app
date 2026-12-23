@@ -571,7 +571,9 @@ The hashbang router decodes a run ID while the FEN portion of the canonical
 challenge ID is itself percent-encoded. The route now restores the canonical
 encoded FEN before passing the ID to the challenge lookup. Follow-up browser
 verification found the runner's board was missing its shared sizing class; it
-now renders at the saved board size with squares and pieces visible.
+now renders at the saved board size with squares and pieces visible. The
+temporary Syzygy checking message is now shown below the board in a reserved
+status slot, so appearing/disappearing text no longer shifts the board.
 
 ## Changed paths
 
@@ -579,9 +581,11 @@ now renders at the saved board size with squares and pieces visible.
   the runner.
 - `src/routing.test.ts` — cover raw, canonical, and fully encoded route IDs.
 - `src/page/endgameRun.ts` — apply the `.woodpecker-board` class required by
-  shared chessboard sizing and piece styles.
-- `src/page/tests/endgameRun.test.ts` — assert the runner board uses the shared
-  sizing wrapper.
+  shared chessboard sizing and piece styles; move progress status below the
+  board.
+- `scss/style.scss` — reserve a fixed-height slot for the progress message.
+- `src/page/tests/endgameRun.test.ts` — cover board sizing and status position
+  while tablebase requests are pending.
 
 ## Verification
 
@@ -590,9 +594,11 @@ now renders at the saved board size with squares and pieces visible.
   requests returned HTTP 200.
 - Browser screenshot follow-up: the board now renders as a full 720×720 board
   with squares and pieces, rather than a collapsed row of coordinates.
+- Browser verification: the empty status slot sits below the board; a focused
+  test verifies the message appears there during delayed Syzygy calls.
 - `corepack pnpm test src/routing.test.ts` — passed, 3 tests.
-- `corepack pnpm test src/page/tests/endgameRun.test.ts` — passed, 7 tests.
-- `corepack pnpm test` — passed, 47 files / 337 tests after the board fix.
+- `corepack pnpm test src/page/tests/endgameRun.test.ts` — passed, 8 tests.
+- `corepack pnpm test` — passed, 47 files / 338 tests.
 - `corepack pnpm tsc` — passed for frontend and server.
 - `corepack pnpm build` — passed.
 - Repository-wide Prettier check with `--end-of-line auto` — passed.
@@ -600,7 +606,7 @@ now renders at the saved board size with squares and pieces visible.
 
 ## Review and status
 
-- Reviewed implementation refs: `9d7c3a0` and `678c4be` on
+- Reviewed implementation refs: `9d7c3a0`, `678c4be`, and `b7186a0` on
   `feature/endgame-training`.
 - The route remains behind the existing authenticated guard. The normalization
   only transforms the route parameter before the existing validated lookup; it
@@ -612,3 +618,4 @@ now renders at the saved board size with squares and pieces visible.
 
 - Fix commit: `9d7c3a0` (`fix: normalize endgame challenge route IDs`).
 - Board fix commit: `678c4be` (`fix: apply chessboard sizing to endgame runner`).
+- Stable-status commit: `b7186a0` (`fix: keep Syzygy status below endgame board`).
