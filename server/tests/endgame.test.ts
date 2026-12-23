@@ -563,6 +563,74 @@ describe('authenticated endgame API', () => {
     }
   });
 
+  it('credits the daily plan from a duplicate solved receipt even when the line was not optimal', async () => {
+    const challenge = makeChallenge('k7/2P5/1K6/8/8/8/8/8 w - - 0 1');
+    const mateMove = 'c7c8q';
+    const game = new Chess(challenge.normalizedFen);
+    const alternateMove = game
+      .moves({ verbose: true })
+      .map(move => `${move.from}${move.to}${move.promotion ?? ''}`)
+      .find(move => move !== mateMove)!;
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const fen = new URL(String(input)).searchParams.get('fen')!;
+      const legalMoves = new Chess(fen).moves({ verbose: true }).map(move => ({
+        uci: `${move.from}${move.to}${move.promotion ?? ''}`,
+        san: move.san,
+        category: 'win',
+        dtz: 1,
+      }));
+      legalMoves.sort(
+        (left, right) => Number(right.uci === alternateMove) - Number(left.uci === alternateMove),
+      );
+      return Response.json({ category: 'win', dtz: 1, moves: legalMoves });
+    });
+    const { app, cookie, db } = await setup(fetchMock as unknown as typeof fetch);
+    await saveEndgameChallenge(db, challenge);
+    await db.execute({
+      sql: `INSERT INTO daily_plans (user_id, plan_date, created_at, updated_at) VALUES ('alice', ?, 1, 1)`,
+      args: [DAILY_DATE],
+    });
+    await db.execute({
+      sql: `INSERT INTO daily_plan_weekly_endgame (user_id, challenge_id, week_key)
+            VALUES ('alice', ?, '2026-12-14')`,
+      args: [challenge.challengeId],
+    });
+    await db.execute({
+      sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
+            VALUES ('alice', ?, 0, 'endgame', ?)`,
+      args: [DAILY_DATE, challenge.challengeId],
+    });
+    const submission = {
+      id: 'daily-duplicate-1',
+      challengeId: challenge.challengeId,
+      moves: [mateMove],
+      durationMs: 1_000,
+      abandoned: false,
+    };
+
+    // Save the receipt without a plan date, so nothing is completed yet.
+    const first = await requestAttempt(app, cookie, submission);
+    expect(first.status).toBe(201);
+    expect(await first.json()).toMatchObject({ result: 'solved', optimal: false });
+
+    // Retrying the same attempt with the plan date must complete it through the duplicate branch.
+    const retry = await requestAttempt(app, cookie, submission, DAILY_DATE);
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject({ result: 'solved', optimal: false, duplicate: true });
+
+    const weeklyState = await db.execute({
+      sql: 'SELECT completed_at FROM daily_plan_weekly_endgame WHERE user_id = ?',
+      args: ['alice'],
+    });
+    const item = await db.execute({
+      sql: `SELECT completed_at FROM daily_plan_items
+            WHERE user_id = ? AND plan_date = ? AND kind = 'endgame'`,
+      args: ['alice', DAILY_DATE],
+    });
+    expect(weeklyState.rows[0]?.completed_at != null).toBe(true);
+    expect(item.rows[0]?.completed_at != null).toBe(true);
+  });
+
   it('counts a checkmate win as solved for a draw-or-better objective', async () => {
     const challenge = makeChallenge('k7/2P5/1K6/8/8/8/8/8 w - - 0 1', 1, 'draw', 1);
     const fetchMock = vi.fn(async () => evaluationResponse(challenge.normalizedFen, 'cursed-win', 1));
