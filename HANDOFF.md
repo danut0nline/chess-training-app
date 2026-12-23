@@ -136,3 +136,88 @@ progress implementation.
   enforce per-user throttling).
 - This handoff update is committed separately after the implementation commit.
   No push, branch switch, PR, or merge was performed.
+
+---
+
+# Issue #77 handoff
+
+## Summary
+
+Added reproducible, bounded generation of legal pawn-versus-king challenges
+and idempotent challenge/progress persistence with a bounded per-user attempt
+history. Positions are generated locally, checked with the shared endgame
+contract before probing, and returned only when the fixed Syzygy client
+confirms support and its WDL meets the requested objective. No position
+corpus, new evaluation source, route, frontend, or runner was added.
+
+## Changed paths
+
+- `server/endgameGenerator.ts` — seeded candidate sampler for `KPvK` and
+  `KvKP`, optional side-to-train selection, shared contract validation, fixed
+  Syzygy client by default, injectable probe for tests, and explicit
+  `no-candidate` result.
+- `server/endgameRepository.ts` — canonical challenge persistence and
+  user-scoped attempt/progress reads and writes in a transaction.
+- `server/schema.ts` — idempotent challenge, attempt, and progress tables and
+  indexes.
+- `server/tests/endgameGenerator.test.ts` — legal generation, both material
+  orientations, objective filtering, deterministic seed, bounded exhaustion,
+  and invalid budgets/families.
+- `server/tests/endgameRepository.test.ts` — repeated migration, canonical
+  persistence, deduplication, user scoping, unknown challenges, and attempt
+  retention bound.
+- `HANDOFF.md` — this handoff.
+
+## Decisions and constraints
+
+- Supported generated families are `KPvK` and `KvKP` only. Side to train may
+  be supplied; by default it is the side with the pawn. The shared validator
+  enforces legality, side-to-move consistency, and the seven-piece limit.
+- The seed drives a deterministic local PRNG. A generation call considers at
+  most eight candidates/probes; Syzygy requests use the adapter's 3-second
+  timeout, so upstream wait is bounded to at most 24 seconds. Unsupported,
+  failed, timed-out, and objective-mismatched probes are skipped. Exhaustion
+  returns `no-candidate`; there is no evaluation fallback.
+- Persisted challenges retain challenge ID, normalized FEN, objective, side,
+  material family, WDL, and DTZ. Repository writes revalidate the contract and
+  accept only the two generated families and their fixed generated FEN state.
+- Attempt insert and progress aggregation are atomic. Attempts are keyed by
+  user and ID; retries deduplicate while an attempt is retained. Progress is
+  keyed by user and stable challenge ID. Progress aggregates are retained for
+  life; only the newest 1,000 attempt details per user are kept, bounding
+  history size.
+
+## Tests and checks
+
+- `corepack pnpm test server/tests/endgameGenerator.test.ts server/tests/endgameRepository.test.ts`
+  — passed, 2 files / 10 tests.
+- `corepack pnpm test server/tests` — passed, 22 files / 169 tests.
+- `corepack pnpm tsc` — passed (frontend and server TypeScript projects).
+- `corepack pnpm exec prettier --check --end-of-line auto server/schema.ts server/endgameGenerator.ts server/endgameRepository.ts server/tests/endgameGenerator.test.ts server/tests/endgameRepository.test.ts`
+  — passed.
+- `git diff --cached --check` — passed before implementation commit.
+- No live Syzygy request was made; generator filtering uses an injectable
+  deterministic test probe.
+
+## Review, risks, and blockers
+
+- Focused code/security review of the changed generator, repository, and schema
+  found no required findings. Generated FENs are validated before outbound
+  probing; the generator uses only the fixed Syzygy adapter. SQL values are
+  parameterized, writes are transactional, and user-owned reads/writes include
+  `user_id`. No new route was added; a future route must pass the authenticated
+  server-session user ID, never a client-supplied ID. No dependencies or
+  deployment configuration changed; no dependency audit or formal Checkmarx
+  scan was run.
+- No live upstream availability or real-position success rate was measured.
+  The deliberately small eight-probe budget can report no candidate even when
+  a suitable position exists outside that seed's sampled budget.
+- Route registration, server runner/result validation, and UI integration
+  remain for their owning issues. No other blocker.
+
+## Commit
+
+- Implementation commit: `67d7f8f600a1ce2e492ffc8a71ea60a13e27044a`
+  (`feat: add bounded endgame challenge generator and persistence`).
+- This handoff update is committed separately. No push, branch switch, PR, or
+  merge was performed.
