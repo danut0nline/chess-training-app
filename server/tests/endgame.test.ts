@@ -1,0 +1,199 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import { createApp } from '../app.ts';
+import { loadConfig } from '../config.ts';
+import { createDb, migrate } from '../db.ts';
+import { createSession } from '../sessions.ts';
+import { createSyzygyClient, mapSyzygyResponse } from '../syzygy.ts';
+
+const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
+const FEN = '7k/8/5KQ1/8/8/8/8/8 w - - 0 1';
+const UPSTREAM = {
+  category: 'win',
+  dtz: 3,
+  moves: [
+    { uci: 'g6g7', san: 'Qg7+', category: 'win', dtz: 3 },
+    { uci: 'g6g8', san: 'Qg8', category: 'win', dtz: 5 },
+  ],
+};
+
+const setup = async (fetchMock: typeof fetch = vi.fn(async () => Response.json(UPSTREAM))) => {
+  const db = createDb('file::memory:');
+  await migrate(db);
+  await db.execute({
+    sql: 'INSERT INTO users (id, username, created_at, updated_at) VALUES (?, ?, ?, ?)',
+    args: ['alice', 'Alice', Date.now(), Date.now()],
+  });
+  const cookie = `liu_session=${await createSession(db, 'alice', 60_000)}`;
+  const config = loadConfig({
+    APP_URL: 'http://localhost:8080',
+    TOKEN_ENCRYPTION_KEY: KEY,
+    COOKIE_SECURE: 'false',
+  });
+  const app = createApp({ db, config, fetch: fetchMock });
+  return { app, cookie };
+};
+
+const requestEvaluation = (app: ReturnType<typeof createApp>, cookie: string, body: unknown) =>
+  app.request('http://localhost/api/endgame/evaluate', {
+    method: 'POST',
+    headers: {
+      Cookie: cookie,
+      'X-Requested-With': 'fetch',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+
+describe('Syzygy response mapping', () => {
+  it('normalizes root and candidate WDL/DTZ values and selects the first move', () => {
+    expect(mapSyzygyResponse(UPSTREAM, FEN)).toEqual({
+      source: 'syzygy',
+      wdl: 2,
+      dtz: 3,
+      bestMove: { uci: 'g6g7', san: 'Qg7#', wdl: 2, dtz: 3 },
+      moves: [
+        { uci: 'g6g7', san: 'Qg7#', wdl: 2, dtz: 3 },
+        { uci: 'g6g8', san: 'Qg8+', wdl: 2, dtz: 5 },
+      ],
+    });
+  });
+
+  it('maps all five Syzygy WDL categories and rejects malformed candidate data', () => {
+    const categories = [
+      ['win', 2],
+      ['cursed-win', 1],
+      ['draw', 0],
+      ['blessed-loss', -1],
+      ['loss', -2],
+    ] as const;
+    for (const [category, wdl] of categories) {
+      expect(mapSyzygyResponse({ category, dtz: -2, moves: [] }, FEN)?.wdl).toBe(wdl);
+    }
+    expect(
+      mapSyzygyResponse({ ...UPSTREAM, moves: [{ ...UPSTREAM.moves[0], uci: 'https://evil.test' }] }, FEN),
+    ).toBe(undefined);
+    expect(mapSyzygyResponse({ ...UPSTREAM, dtz: 1.5 }, FEN)).toBeUndefined();
+    expect(
+      mapSyzygyResponse({ ...UPSTREAM, moves: [{ ...UPSTREAM.moves[0], uci: 'a1a2' }] }, FEN),
+    ).toBeUndefined();
+  });
+});
+
+describe('bounded Syzygy client', () => {
+  it('uses only the fixed tablebase endpoint and caches successful positions', async () => {
+    const fetchMock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
+      Response.json(UPSTREAM),
+    );
+    const query = createSyzygyClient(fetchMock as unknown as typeof fetch);
+    const first = await query(FEN);
+    const second = await query(FEN);
+    expect(first.kind).toBe('supported');
+    expect(second).toEqual(first);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [calledUrl, init] = fetchMock.mock.calls[0]!;
+    const url = new URL(String(calledUrl));
+    expect(url.origin).toBe('https://tablebase.lichess.ovh');
+    expect(url.pathname).toBe('/standard');
+    expect(url.searchParams.get('fen')).toBe(FEN);
+    expect(init?.redirect).toBe('error');
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('maps unsupported responses, network failures, invalid payloads, and timeouts safely', async () => {
+    const unsupported = createSyzygyClient(async () => new Response(null, { status: 404 }));
+    expect(await unsupported(FEN)).toEqual({ kind: 'unsupported' });
+
+    const failed = createSyzygyClient(async () => new Response('unavailable', { status: 503 }));
+    expect(await failed(FEN)).toEqual({ kind: 'failure' });
+
+    const invalid = createSyzygyClient(async () => Response.json({ category: 'win', dtz: 'bad', moves: [] }));
+    expect(await invalid(FEN)).toEqual({ kind: 'failure' });
+
+    const timeout = createSyzygyClient(async () => {
+      throw new DOMException('Timed out', 'TimeoutError');
+    });
+    expect(await timeout(FEN)).toEqual({ kind: 'timeout' });
+  });
+
+  it('rejects oversized upstream JSON before parsing it', async () => {
+    const oversized = createSyzygyClient(
+      async () => new Response('{}', { headers: { 'Content-Length': '65537' } }),
+    );
+    expect(await oversized(FEN)).toEqual({ kind: 'failure' });
+  });
+});
+
+describe('authenticated endgame API', () => {
+  it('requires a session and returns normalized tablebase data to an authenticated caller', async () => {
+    const fetchMock = vi.fn(async () => Response.json(UPSTREAM));
+    const { app, cookie } = await setup(fetchMock as unknown as typeof fetch);
+
+    const unauthenticated = await app.request('http://localhost/api/endgame/evaluate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+      body: JSON.stringify({ fen: FEN }),
+    });
+    expect(unauthenticated.status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const response = await requestEvaluation(app, cookie, { fen: FEN });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      source: 'syzygy',
+      wdl: 2,
+      dtz: 3,
+      bestMove: { uci: 'g6g7' },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects malformed, oversized, and extra URL-like input without upstream calls', async () => {
+    const fetchMock = vi.fn(async () => Response.json(UPSTREAM));
+    const { app, cookie } = await setup(fetchMock as unknown as typeof fetch);
+
+    const malformed = await requestEvaluation(app, cookie, { fen: 'not a FEN' });
+    expect(malformed.status).toBe(422);
+    const extraField = await requestEvaluation(app, cookie, { fen: FEN, url: 'https://evil.test' });
+    expect(extraField.status).toBe(422);
+    const oversizedFen = await requestEvaluation(app, cookie, { fen: 'x'.repeat(129) });
+    expect(oversizedFen.status).toBe(422);
+    const oversizedBody = await app.request('http://localhost/api/endgame/evaluate', {
+      method: 'POST',
+      headers: {
+        Cookie: cookie,
+        'X-Requested-With': 'fetch',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ fen: FEN, padding: 'x'.repeat(3000) }),
+    });
+    expect(oversizedBody.status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('returns clear unsupported and upstream-timeout responses', async () => {
+    const unsupportedFetch = vi.fn(async () => new Response(null, { status: 404 }));
+    const unsupported = await setup(unsupportedFetch as unknown as typeof fetch);
+    const notFound = await requestEvaluation(unsupported.app, unsupported.cookie, { fen: FEN });
+    expect(notFound.status).toBe(422);
+    expect(await notFound.json()).toMatchObject({ error: 'unsupported-position' });
+
+    const timeoutFetch = vi.fn(async () => {
+      throw new DOMException('Timed out', 'TimeoutError');
+    });
+    const timeout = await setup(timeoutFetch as unknown as typeof fetch);
+    const response = await requestEvaluation(timeout.app, timeout.cookie, { fen: FEN });
+    expect(response.status).toBe(504);
+    expect(await response.json()).toMatchObject({ error: 'tablebase-timeout' });
+  });
+
+  it('rate limits repeated evaluation requests', async () => {
+    const fetchMock = vi.fn(async () => Response.json(UPSTREAM));
+    const { app, cookie } = await setup(fetchMock as unknown as typeof fetch);
+    let response: Response | undefined;
+    for (let i = 0; i < 61; i++) {
+      response = await requestEvaluation(app, cookie, { fen: FEN });
+    }
+    expect(response?.status).toBe(429);
+  });
+});
