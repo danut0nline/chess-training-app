@@ -328,3 +328,91 @@ handling, attempts, and progress remain out of scope.
   bounded no-candidate results; focused and full checks passed.
 - This handoff update and review fix are committed separately. No push, branch
   switch, PR, or merge was performed.
+
+---
+
+# Issue #83 handoff
+
+## Summary
+
+Added the authenticated endgame runner at `/endpoint/endgame/runs/:id`. It
+loads and revalidates the saved challenge, uses chess.js for legal play and
+terminal game state, requests every opponent reply and position evaluation
+from the existing Syzygy API, and validates the returned UCI move against the
+current legal move set before applying it. The page supports either board
+orientation, a SAN move list, promotions, restart, best-move reveal, give-up,
+and explicit retry/error states. No Stockfish or other position/move source
+was added. Attempt persistence and progress remain for #85.
+
+## Changed paths
+
+- `shared/endgame.ts` — shared position-evaluation and move response DTOs.
+- `server/syzygy.ts` — use the shared Syzygy response types.
+- `server/endgame.ts` — authenticated challenge lookup at
+  `GET /api/endgame/challenges/:id`.
+- `server/tests/endgame.test.ts` — encoded challenge lookup, authentication,
+  missing-challenge coverage.
+- `src/endgame/api.ts` — challenge lookup and position-evaluation clients with
+  common API error handling.
+- `src/page/endgameRun.ts` — Chessground/chess.js runner, Syzygy-only replies,
+  objective checks, accessible loading/error feedback, move list, promotions,
+  restart/reveal/give-up controls, and widget cleanup.
+- `src/page/tests/endgameRun.test.ts` — win/draw objective handling, legal
+  progression, promotion/checkmate, unsupported position, give-up/restart/
+  reveal, and board lifecycle tests.
+- `src/routing.ts`, `src/routing.test.ts` — authenticated run route.
+- `HANDOFF.md` — this handoff.
+
+## API and runner decisions
+
+- Runner URL remains `/endpoint/endgame/runs/:id`; the challenge ID is encoded
+  as one path segment by the setup page. Its corresponding authenticated
+  lookup is `GET /api/endgame/challenges/:id`, returning `{ challenge }` or a 404. Persisted challenges are generated position data shared across users;
+  no user-owned attempt or progress data is exposed by this read.
+- On load, the runner requests the root evaluation and checks its WDL/DTZ
+  against the saved challenge. After a user move it evaluates the opponent's
+  position, checks that the configured objective remains achievable, then
+  applies only Syzygy's best move after matching that UCI against chess.js
+  legal moves. It evaluates again after the reply before enabling user input.
+- Win remains achievable only at user-perspective WDL `2`; draw remains
+  achievable at user-perspective WDL `-1` through `2` (a win is at least a
+  draw). A checkmate or draw is resolved from actual chess.js game state.
+  A position that no longer meets the target ends as a tablebase-verified
+  failure; the browser never submits a success flag.
+- Restart restores the saved FEN and initial verified evaluation. Reveal
+  displays the current Syzygy best move. Give-up is local until #85 adds
+  attempt submission.
+
+## Checks
+
+- Focused API/runner/routing tests — passed, 4 files / 32 tests.
+- `corepack pnpm test` — passed, 46 files / 329 tests.
+- `corepack pnpm tsc` — passed (frontend and server TypeScript projects).
+- `corepack pnpm build` — passed (`tsc && vite build`).
+- Prettier changed-file check (`--end-of-line auto`) — passed.
+- `git diff --check` — passed.
+- `corepack pnpm audit --prod` — no known vulnerabilities reported.
+
+## Security review and risks
+
+- Read-only review at implementation ref `879957f`: no required findings.
+  Challenge lookup runs behind `requireUser`; the bounded challenge ID flows
+  through the repository's parameterized SQL and row-level canonical
+  validation. Move input is locally checked by chess.js; tablebase UCI is
+  matched to legal moves before use. UI text is rendered through Snabbdom text
+  nodes and internal links use the app URL helper. No new outbound host,
+  dynamic HTML sink, or client-supplied evaluator was introduced.
+- The app and per-user endgame limit bound evaluation requests. Each complete
+  player turn can require two sequential Syzygy requests, each with the
+  adapter's 3-second timeout, so slow tablebase responses can delay a move by
+  up to roughly six seconds. Failures are shown with retry and never switch
+  evaluators.
+- Production dependency audit reported no known vulnerabilities. No live
+  Syzygy request or formal Checkmarx scan was run.
+- #85 still owns server-validated attempt submission and progress; no result is
+  persisted by this runner yet.
+
+## Commit
+
+- Implementation commit: `879957f` (`feat: add Syzygy endgame runner`).
+- No push, branch switch, PR, or merge was performed.
