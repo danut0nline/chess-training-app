@@ -195,6 +195,18 @@ export function endgameRoutes({ db, fetch }: EndgameRouteDeps): Hono<Env> {
     }
 
     if (generation.kind !== 'found') {
+      if (generation.kind === 'upstream-error') {
+        return c.json(
+          {
+            error: generation.reason === 'timeout' ? 'tablebase-timeout' : 'tablebase-unavailable',
+            message:
+              generation.reason === 'timeout'
+                ? 'The Syzygy tablebase service timed out during generation. Please try again.'
+                : 'The Syzygy tablebase service is unavailable. Please try again.',
+          },
+          generation.reason === 'timeout' ? 504 : 502,
+        );
+      }
       return c.json(
         {
           error: 'no-candidate',

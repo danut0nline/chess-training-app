@@ -33,6 +33,13 @@ export type EndgameGenerationResult =
       seed: string;
       candidatesGenerated: number;
       probes: number;
+    }
+  | {
+      kind: 'upstream-error';
+      reason: 'timeout' | 'failure';
+      seed: string;
+      candidatesGenerated: number;
+      probes: number;
     };
 
 export type EndgameProbe = (fen: string) => Promise<SyzygyQueryResult>;
@@ -139,6 +146,8 @@ export async function generateEndgameChallenge(
   const random = randomGenerator(options.seed);
   const seen = new Set<string>();
   let probes = 0;
+  let sawTimeout = false;
+  let sawFailure = false;
 
   for (let candidatesGenerated = 1; candidatesGenerated <= budget; candidatesGenerated++) {
     const fen = fenFor(options.materialFamily, sideToTrain, random);
@@ -159,7 +168,15 @@ export async function generateEndgameChallenge(
 
     probes++;
     const result = await probe(structurallyValid.value.normalizedFen);
-    if (result.kind !== 'supported') continue;
+    if (result.kind === 'timeout') {
+      sawTimeout = true;
+      continue;
+    }
+    if (result.kind === 'failure') {
+      sawFailure = true;
+      continue;
+    }
+    if (result.kind === 'unsupported') continue;
 
     const challenge = validateEndgameChallenge({
       materialFamily: options.materialFamily,
@@ -179,6 +196,16 @@ export async function generateEndgameChallenge(
       challenge: challenge.value,
       seed: options.seed,
       candidatesGenerated,
+      probes,
+    };
+  }
+
+  if (sawTimeout || sawFailure) {
+    return {
+      kind: 'upstream-error',
+      reason: sawTimeout ? 'timeout' : 'failure',
+      seed: options.seed,
+      candidatesGenerated: budget,
       probes,
     };
   }

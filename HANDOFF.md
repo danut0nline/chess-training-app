@@ -242,12 +242,15 @@ handling, attempts, and progress remain out of scope.
 - `shared/endgame.ts` — shared generated-family list/type and generation DTOs.
 - `server/endgame.ts` — authenticated strict `POST /api/endgame/generate`,
   server UUID seed, 5/minute per-user generation limiter, persisted challenge
-  response, and retryable no-candidate response. Generation uses the route's
-  fixed Syzygy client so configured/test fetch behavior remains bounded and
-  consistent.
-- `server/endgameGenerator.ts` — use the shared generated-family type.
+  response, retryable no-candidate response, and explicit timeout/upstream
+  failure responses. Generation uses the route's fixed Syzygy client so
+  configured/test fetch behavior remains bounded and consistent.
+- `server/endgameGenerator.ts` — use the shared generated-family type and
+  distinguish Syzygy timeouts/upstream failures from genuine search exhaustion.
 - `server/tests/endgame.test.ts` — auth, strict request validation, challenge
-  persistence/output, and no-candidate coverage.
+  persistence/output, no-candidate, timeout, and upstream-failure coverage.
+- `server/tests/endgameGenerator.test.ts` — bounded upstream-error result
+  coverage.
 - `src/endpoints.ts`, `src/routing.ts`, `src/view/layout.ts` — setup page in
   endpoint/home list, auth-gated route, and Training dropdown link.
 - `src/endgame/api.ts`, `src/page/endgame.ts` — generation API client and
@@ -270,8 +273,11 @@ handling, attempts, and progress remain out of scope.
 - A found challenge is saved with `saveEndgameChallenge` before the response.
   Success is `{ challenge }` with canonical challenge identity, normalized
   FEN, selected goal, and Syzygy result; seed, candidate counts, and probe
-  counts are not exposed. No-candidate returns HTTP 422 with
-  `error: "no-candidate"` and a retryable message.
+  counts are not exposed. If all bounded probes are unsupported, no-candidate
+  returns HTTP 422 with `error: "no-candidate"` and a retryable message. If no
+  challenge is found and any probe timed out or failed upstream, the API
+  returns HTTP 504 (`tablebase-timeout`) or 502 (`tablebase-unavailable`)
+  instead of misreporting a tablebase outage as search exhaustion.
 - Entry page is `/endpoint/endgame`. The reserved navigation contract for the
   follow-up runner is `/endpoint/endgame/runs/:id`, with the challenge ID
   encoded as one path segment. It is intentionally not registered here; #83
@@ -282,8 +288,8 @@ handling, attempts, and progress remain out of scope.
 ## Checks
 
 - `corepack pnpm test server/tests/endgame.test.ts server/tests/endgameGenerator.test.ts src/page/tests/endgame.test.ts src/routing.test.ts src/view/tests/layout.test.ts`
-  — passed, 5 files / 32 tests.
-- `corepack pnpm test` — passed, 45 files / 319 tests.
+  — passed, 5 files / 34 tests after review fixes.
+- `corepack pnpm test` — passed, 45 files / 321 tests after review fixes.
 - `corepack pnpm tsc` — passed (frontend and server TypeScript projects).
 - `corepack pnpm build` — passed (`tsc && vite build`).
 - `corepack pnpm exec prettier --check --end-of-line auto` on all changed
@@ -305,9 +311,10 @@ handling, attempts, and progress remain out of scope.
   challenge repository; there are no new SQL, shell, filesystem, redirect, or
   dynamic HTML sinks.
 - A bounded search may return no candidate even when one exists outside its
-  sample. Syzygy outages and unsupported sampled positions also converge on
-  the retryable no-candidate result. Per-process rate limits are not global
-  across serverless instances.
+  sample. Unsupported sampled positions can exhaust the sample and return the
+  retryable no-candidate result. Timeouts and upstream failures now have
+  distinct retryable API errors. Per-process rate limits are not global across
+  serverless instances.
 - No live Syzygy request or formal Checkmarx scan was run. The dependency
   audit reported no known production dependency vulnerabilities.
 - No runner route exists until #83; navigating to a generated challenge is
@@ -317,5 +324,7 @@ handling, attempts, and progress remain out of scope.
 ## Commit
 
 - Implementation commit: `14b9cdc` (`feat: add endgame challenge setup flow`).
-- This handoff update is committed separately. No push, branch switch, PR, or
-  merge was performed.
+- Integrator review fix: distinguish Syzygy timeout/upstream failures from
+  bounded no-candidate results; focused and full checks passed.
+- This handoff update and review fix are committed separately. No push, branch
+  switch, PR, or merge was performed.

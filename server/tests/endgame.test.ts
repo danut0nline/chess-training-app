@@ -292,4 +292,30 @@ describe('authenticated endgame API', () => {
     });
     expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(8);
   });
+
+  it('reports Syzygy timeouts and upstream failures separately from no-candidate', async () => {
+    const timeoutFetch = vi.fn(async () => {
+      throw new DOMException('Timed out', 'TimeoutError');
+    });
+    const timeout = await setup(timeoutFetch as unknown as typeof fetch);
+    const timeoutResponse = await requestGeneration(timeout.app, timeout.cookie, {
+      materialFamily: 'KPvK',
+      sideToTrain: 'white',
+      objective: 'win',
+    });
+    expect(timeoutResponse.status).toBe(504);
+    expect(await timeoutResponse.json()).toMatchObject({ error: 'tablebase-timeout' });
+    expect(timeoutFetch.mock.calls.length).toBeLessThanOrEqual(8);
+
+    const failedFetch = vi.fn(async () => new Response('unavailable', { status: 503 }));
+    const failure = await setup(failedFetch as unknown as typeof fetch);
+    const failureResponse = await requestGeneration(failure.app, failure.cookie, {
+      materialFamily: 'KPvK',
+      sideToTrain: 'white',
+      objective: 'win',
+    });
+    expect(failureResponse.status).toBe(502);
+    expect(await failureResponse.json()).toMatchObject({ error: 'tablebase-unavailable' });
+    expect(failedFetch.mock.calls.length).toBeLessThanOrEqual(8);
+  });
 });

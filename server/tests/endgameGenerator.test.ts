@@ -113,6 +113,20 @@ describe('endgame challenge generation', () => {
     expect(probe).toHaveBeenCalledTimes(result.probes);
   });
 
+  it('distinguishes upstream timeouts and failures from a no-candidate result', async () => {
+    const timeout = await generateEndgameChallenge(
+      { materialFamily: 'KPvK', objective: 'draw', seed: 'timeout', maxCandidates: 2 },
+      async () => ({ kind: 'timeout' }),
+    );
+    const failure = await generateEndgameChallenge(
+      { materialFamily: 'KPvK', objective: 'draw', seed: 'failure', maxCandidates: 2 },
+      async () => ({ kind: 'failure' }),
+    );
+
+    expect(timeout).toMatchObject({ kind: 'upstream-error', reason: 'timeout', probes: 2 });
+    expect(failure).toMatchObject({ kind: 'upstream-error', reason: 'failure', probes: 2 });
+  });
+
   it('reproduces the same canonical position for a given seed', async () => {
     const options = {
       materialFamily: 'KPvK' as GeneratedMaterialFamily,
