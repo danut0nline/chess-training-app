@@ -3,6 +3,24 @@ import page from 'page';
 import { BASE_PATH } from './util';
 import { loadingBody } from './view/util';
 
+export function normalizeEndgameChallengeRouteId(routeId: string): string {
+  let decodedId: string;
+  try {
+    decodedId = decodeURIComponent(routeId);
+  } catch {
+    return routeId;
+  }
+
+  const match = decodedId.match(/^(eg1:[^:]+:[^:]+:[^:]+:)(.+)$/);
+  if (!match) return decodedId;
+
+  try {
+    return `${match[1]}${encodeURIComponent(decodeURIComponent(match[2]!))}`;
+  } catch {
+    return decodedId;
+  }
+}
+
 export default function (app: App) {
   const withAuth = (f: () => void) => {
     if (app.auth.me) f();
@@ -116,7 +134,7 @@ export default function (app: App) {
     withAuth(
       () =>
         void load(import('./page/endgameRun'), ({ EndgameRunPage }) =>
-          new EndgameRunPage(app, ctx.params.id).redraw(),
+          new EndgameRunPage(app, normalizeEndgameChallengeRouteId(ctx.params.id)).redraw(),
         ),
     ),
   );
