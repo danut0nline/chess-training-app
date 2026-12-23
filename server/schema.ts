@@ -276,6 +276,7 @@ export const SCHEMA: string[] = [
     served_at INTEGER NOT NULL,
     solved_at INTEGER,
     wrong_attempts INTEGER NOT NULL DEFAULT 0,
+    gave_up_at INTEGER,
     UNIQUE (run_id, position)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_hanging_exercises_run ON hanging_exercises(run_id, position)`,

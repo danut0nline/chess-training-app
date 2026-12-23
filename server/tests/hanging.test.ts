@@ -6,7 +6,7 @@ import { loadConfig } from '../config.ts';
 import { createDb, migrate } from '../db.ts';
 import { createSession } from '../sessions.ts';
 import { generateExercise, seeCapture, type GeneratedExercise } from '../hangingExercises.ts';
-import { HANG_POINTS, HANG_TIME_LIMIT_MS } from '../../shared/hanging.ts';
+import { HANG_POINTS, HANG_TIME_LIMIT_MS, HANG_WRONG_LIMIT } from '../../shared/hanging.ts';
 import type {
   HangingAnswer,
   HangingAnswerResult,
@@ -323,6 +323,60 @@ describe('hanging api', { timeout: 30_000 }, () => {
     const state = await getJson<HangingRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
     expect(state.run.score).toBe(HANG_POINTS.oneMoveBlunder);
     expect(state.run.solved).toBe(1);
+  });
+
+  it('reveals the solution after three wrong attempts and moves on with zero points', async () => {
+    const { app, db, cookie } = await setup([
+      { fen: T1_FEN, moves: '' },
+      { fen: T2_FEN, moves: T2_MOVES },
+    ]);
+
+    const start = await jsonOf<HangingStartResult>(
+      await postJson(app, cookie, '/api/hanging/runs', { mode: 'untimed' }),
+    );
+    expect(start.exercise.wrongAttempts).toBe(0);
+
+    const wrongAnswer = { kind: 'moves' as const, moves: ['a1a2', 'a1a2'] };
+    for (let attempt = 1; attempt < HANG_WRONG_LIMIT; attempt++) {
+      const res = await postJson(app, cookie, `/api/hanging/runs/${start.run.id}/answers`, {
+        exerciseId: start.exercise.id,
+        answer: wrongAnswer,
+      });
+      expect(res.status).toBe(200);
+      const body = await jsonOf<HangingAnswerResult>(res);
+      expect(body.correct).toBe(false);
+      expect(body.reveal).not.toBe(true);
+      expect(body.wrongAttempts).toBe(attempt);
+      expect(body.run.score).toBe(0);
+    }
+
+    const third = await postJson(app, cookie, `/api/hanging/runs/${start.run.id}/answers`, {
+      exerciseId: start.exercise.id,
+      answer: wrongAnswer,
+    });
+    expect(third.status).toBe(200);
+    const revealed = await jsonOf<HangingAnswerResult>(third);
+    expect(revealed.correct).toBe(false);
+    expect(revealed.reveal).toBe(true);
+    expect(revealed.wrongAttempts).toBe(HANG_WRONG_LIMIT);
+    expect(revealed.answer?.kind).toBe('moves');
+    expect(revealed.run.score).toBe(0);
+    expect(revealed.run.solved).toBe(0);
+    expect(revealed.nextExercise?.position).toBe(2);
+
+    const stored = await db.execute({
+      sql: 'SELECT solved_at, gave_up_at, wrong_attempts FROM hanging_exercises WHERE id = ?',
+      args: [start.exercise.id],
+    });
+    expect(stored.rows[0]?.solved_at).toBeNull();
+    expect(Number(stored.rows[0]?.gave_up_at)).toBeGreaterThan(0);
+    expect(Number(stored.rows[0]?.wrong_attempts)).toBe(HANG_WRONG_LIMIT);
+
+    const after = await postJson(app, cookie, `/api/hanging/runs/${start.run.id}/answers`, {
+      exerciseId: start.exercise.id,
+      answer: wrongAnswer,
+    });
+    expect(after.status).toBe(409);
   });
 
   it('rejects an invalid mode and malformed answers', async () => {
