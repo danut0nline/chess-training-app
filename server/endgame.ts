@@ -1,12 +1,40 @@
 import { Chess } from 'chess.js';
 import { Hono } from 'hono';
+import type { Context, Next } from 'hono';
 import { validateEndgameChallenge } from '../shared/endgame.ts';
 import type { Db } from './db.ts';
-import { requireUser } from './middleware.ts';
+import { requireUser, type Env } from './middleware.ts';
 import { createSyzygyClient } from './syzygy.ts';
 
 const MAX_FEN_LENGTH = 128;
+const MAX_TRACKED_USERS = 10_000;
 const PIECE_ORDER = 'QRBNP';
+
+function endgameUserRateLimit() {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+
+  return async (c: Context<Env>, next: Next): Promise<Response | void> => {
+    const userId = c.get('user').id;
+    const now = Date.now();
+    const entry = buckets.get(userId);
+
+    if (!entry || entry.resetAt <= now) {
+      if (!entry && buckets.size >= MAX_TRACKED_USERS) {
+        const oldest = buckets.keys().next().value;
+        if (oldest !== undefined) buckets.delete(oldest);
+      }
+      buckets.delete(userId);
+      buckets.set(userId, { count: 1, resetAt: now + 60_000 });
+    } else {
+      buckets.delete(userId);
+      buckets.set(userId, entry);
+      entry.count++;
+      if (entry.count > 60) return c.json({ error: 'Too many requests' }, 429);
+    }
+
+    await next();
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -52,11 +80,12 @@ export interface EndgameRouteDeps {
   fetch: typeof fetch;
 }
 
-export function endgameRoutes({ db, fetch }: EndgameRouteDeps): Hono {
-  const app = new Hono();
+export function endgameRoutes({ db, fetch }: EndgameRouteDeps): Hono<Env> {
+  const app = new Hono<Env>();
   const querySyzygy = createSyzygyClient(fetch);
 
   app.use('*', requireUser(db));
+  app.use('*', endgameUserRateLimit());
 
   app.post('/evaluate', async c => {
     let body: unknown;

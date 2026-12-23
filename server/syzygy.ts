@@ -47,7 +47,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function mapCategory(category: unknown): SyzygyWdl | undefined {
-  return typeof category === 'string' ? WDL_BY_CATEGORY[category] : undefined;
+  return typeof category === 'string' && Object.prototype.hasOwnProperty.call(WDL_BY_CATEGORY, category)
+    ? WDL_BY_CATEGORY[category]
+    : undefined;
 }
 
 function mapMove(value: unknown): SyzygyMove | undefined {

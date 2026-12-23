@@ -34,13 +34,19 @@ const setup = async (fetchMock: typeof fetch = vi.fn(async () => Response.json(U
   return { app, cookie };
 };
 
-const requestEvaluation = (app: ReturnType<typeof createApp>, cookie: string, body: unknown) =>
+const requestEvaluation = (
+  app: ReturnType<typeof createApp>,
+  cookie: string,
+  body: unknown,
+  forwardedIp?: string,
+) =>
   app.request('http://localhost/api/endgame/evaluate', {
     method: 'POST',
     headers: {
       Cookie: cookie,
       'X-Requested-With': 'fetch',
       'Content-Type': 'application/json',
+      ...(forwardedIp ? { 'X-Forwarded-For': forwardedIp } : {}),
     },
     body: JSON.stringify(body),
   });
@@ -77,6 +83,10 @@ describe('Syzygy response mapping', () => {
     expect(
       mapSyzygyResponse({ ...UPSTREAM, moves: [{ ...UPSTREAM.moves[0], uci: 'a1a2' }] }, FEN),
     ).toBeUndefined();
+  });
+
+  it.each(['constructor', 'toString', '__proto__'])('rejects inherited category key %s', category => {
+    expect(mapSyzygyResponse({ category, dtz: 0, moves: [] }, FEN)).toBeUndefined();
   });
 });
 
@@ -193,6 +203,16 @@ describe('authenticated endgame API', () => {
     let response: Response | undefined;
     for (let i = 0; i < 61; i++) {
       response = await requestEvaluation(app, cookie, { fen: FEN });
+    }
+    expect(response?.status).toBe(429);
+  });
+
+  it('rate limits a user even when the forwarded IP changes', async () => {
+    const fetchMock = vi.fn(async () => Response.json(UPSTREAM));
+    const { app, cookie } = await setup(fetchMock as unknown as typeof fetch);
+    let response: Response | undefined;
+    for (let i = 0; i < 61; i++) {
+      response = await requestEvaluation(app, cookie, { fen: FEN }, `198.51.100.${i + 1}`);
     }
     expect(response?.status).toBe(429);
   });
