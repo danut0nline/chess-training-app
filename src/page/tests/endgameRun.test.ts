@@ -139,6 +139,43 @@ describe('EndgameRunPage', () => {
     expect(document.body.textContent).toContain('Restart');
   });
 
+  it('keeps tablebase progress below the board in a reserved status slot', async () => {
+    let resolveOpponent: ((value: EndgamePositionEvaluation) => void) | undefined;
+    let resolveUser: ((value: EndgamePositionEvaluation) => void) | undefined;
+    vi.mocked(evaluateEndgamePosition)
+      .mockResolvedValueOnce(evaluation(2, { uci: 'e4e5', san: 'e5' }))
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveOpponent = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveUser = resolve;
+          }),
+      );
+
+    const runPage = createPage();
+    await vi.waitFor(() => expect(runPage.positionEvaluation?.bestMove?.uci).toBe('e4e5'));
+
+    const board = document.querySelector('.cg-wrap')!;
+    const status = document.querySelector('.endgame-tablebase-status')!;
+    expect(status.textContent).toBe('');
+    expect(board.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    runPage.onMove('e4', 'e5');
+    await vi.waitFor(() => expect(status.textContent).toContain('Checking the position with Syzygy'));
+    resolveOpponent!(evaluation(-2, { uci: 'h8h7', san: 'Kh7' }));
+    await vi.waitFor(() => expect(evaluateEndgamePosition).toHaveBeenCalledTimes(3));
+    expect(status.textContent).toContain('Checking the position with Syzygy');
+
+    resolveUser!(evaluation(2, { uci: 'e5e6', san: 'e6' }));
+    await vi.waitFor(() => expect(runPage.busy).toBe(false));
+    expect(status.textContent).toBe('');
+  });
+
   it('uses the draw objective and ends a terminal drawn game as solved', async () => {
     const runPage = createPage(drawStalemateChallenge);
     await vi.waitFor(() => expect(runPage.result?.kind).toBe('solved'));

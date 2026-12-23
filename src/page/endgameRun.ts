@@ -698,13 +698,6 @@ export class EndgameRunPage extends BoardSettingsCore {
                     `This attempt reached the ${ENDGAME_MAX_ATTEMPT_MOVES}-move limit. Give up to save it, or restart.`,
                   )
                 : undefined,
-              this.busy
-                ? h(
-                    'div.text-body-secondary.mb-2',
-                    { attrs: { role: 'status', 'aria-live': 'polite' } },
-                    'Checking the position with Syzygy and waiting for the tablebase reply...',
-                  )
-                : undefined,
               h('div.d-flex.flex-wrap.gap-4.align-items-start.mt-3', [
                 h('div', { attrs: { style: 'max-width: 100%;' } }, [
                   this.chess && !this.result
@@ -714,6 +707,13 @@ export class EndgameRunPage extends BoardSettingsCore {
                   this.renderBoardSettingsButton(),
                   this.renderBoardSettings(),
                   this.renderPromotionPicker(),
+                  h(
+                    'div.text-body-secondary.endgame-tablebase-status',
+                    { attrs: { role: 'status', 'aria-live': 'polite' } },
+                    this.busy
+                      ? 'Checking the position with Syzygy and waiting for the tablebase reply...'
+                      : '',
+                  ),
                 ]),
                 h(
                   'section.card.flex-grow-1',
