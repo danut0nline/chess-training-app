@@ -121,6 +121,7 @@ describe('EndgameRunPage', () => {
     const runPage = createPage();
     await vi.waitFor(() => expect(runPage.positionEvaluation?.bestMove?.uci).toBe('e4e5'));
     expect(document.querySelector('.cg-wrap')).toBeTruthy();
+    expect(document.querySelector('.woodpecker-board .cg-wrap')).toBeTruthy();
     expect(boardHarness.create).toHaveBeenCalledTimes(1);
     expect(runPage.orientation).toBe('white');
 

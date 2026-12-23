@@ -485,7 +485,7 @@ export class EndgameRunPage extends BoardSettingsCore {
   renderBoard = () => {
     if (!this.chess) return undefined;
     return h(
-      'div.position-relative',
+      'div.position-relative.woodpecker-board',
       {
         attrs: {
           style: `width: ${this.boardSize}px; max-width: 100%; ${boardAppearanceStyle(this.boardTheme, this.pieceSet)};`,
