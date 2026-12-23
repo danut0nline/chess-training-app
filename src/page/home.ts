@@ -262,6 +262,13 @@ export class Home {
               '↻',
               'home-icon-blue',
             ),
+            this.trainingLink(
+              'Endgame training',
+              'Practice Syzygy-checked endgames from 3 to 7 pieces.',
+              '/endpoint/endgame',
+              '♚',
+              'home-icon-orange',
+            ),
           ]),
         ]),
         h('section.home-panel.home-progress-panel', [

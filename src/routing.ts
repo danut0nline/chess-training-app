@@ -3,6 +3,24 @@ import page from 'page';
 import { BASE_PATH } from './util';
 import { loadingBody } from './view/util';
 
+export function normalizeEndgameChallengeRouteId(routeId: string): string {
+  let decodedId: string;
+  try {
+    decodedId = decodeURIComponent(routeId);
+  } catch {
+    return routeId;
+  }
+
+  const match = decodedId.match(/^(eg1:[^:]+:[^:]+:[^:]+:)(.+)$/);
+  if (!match) return decodedId;
+
+  try {
+    return `${match[1]}${encodeURIComponent(decodeURIComponent(match[2]!))}`;
+  } catch {
+    return decodedId;
+  }
+}
+
 export default function (app: App) {
   const withAuth = (f: () => void) => {
     if (app.auth.me) f();
@@ -106,6 +124,21 @@ export default function (app: App) {
       () =>
         void load(import('./page/hangingRun'), ({ HangingRunPage }) =>
           new HangingRunPage(app, ctx.params.id).redraw(),
+        ),
+    ),
+  );
+  page('/endpoint/endgame', _ =>
+    withAuth(() => void load(import('./page/endgame'), ({ EndgamePage }) => new EndgamePage(app).redraw())),
+  );
+  page('/endpoint/endgame/runs/:id', ctx =>
+    withAuth(
+      () =>
+        void load(import('./page/endgameRun'), ({ EndgameRunPage }) =>
+          new EndgameRunPage(
+            app,
+            normalizeEndgameChallengeRouteId(ctx.params.id),
+            new URLSearchParams(ctx.querystring).get('dailyPlanDate') ?? undefined,
+          ).redraw(),
         ),
     ),
   );

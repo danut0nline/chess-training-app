@@ -43,6 +43,7 @@ const planCounts = (completed: number, total: number): DailyPlanCounts => ({
   calculation: emptySection(),
   blind: emptySection(),
   hanging: emptySection(),
+  endgame: emptySection(),
 });
 
 const planNext = (completed: number, total: number, done = false): DailyPlanNext => ({
@@ -220,7 +221,7 @@ describe('Home dashboard', () => {
     expect(document.body.textContent).toContain('9.0s');
     // The plan panel already covers the daily plan, so it is not repeated in
     // "More ways to train".
-    expect(document.querySelectorAll('.home-training-card')).toHaveLength(3);
+    expect(document.querySelectorAll('.home-training-card')).toHaveLength(4);
     expect(
       document
         .querySelector('.home-woodpecker-panel')!

@@ -1,0 +1,340 @@
+import { h } from 'snabbdom';
+import page from 'page';
+import type { EndgameGenerationRequest, GeneratedMaterialFamily } from '../../shared/endgame';
+import { ENDGAME_GENERATED_MATERIAL_FAMILIES, formatEndgameMaterialFamily } from '../../shared/endgame';
+import type { App } from '../app';
+import type { EndgameProgressResponse } from '../../shared/endgame';
+import { EndgameGenerationError, fetchEndgameProgress, generateEndgameChallenge } from '../endgame/api';
+import layout from '../view/layout';
+import { breadcrumbs } from '../view/breadcrumbs';
+import { href, timeFormat } from '../view/util';
+import { formatDuration } from '../woodpecker/util';
+
+const FAMILIES_BY_PIECE_COUNT = ENDGAME_GENERATED_MATERIAL_FAMILIES.reduce((groups, family) => {
+  const pieceCount = family.replace('v', '').length;
+  const families = groups.get(pieceCount) ?? [];
+  families.push(family);
+  groups.set(pieceCount, families);
+  return groups;
+}, new Map<number, string[]>());
+
+export class EndgamePage {
+  readonly app: App;
+  request: EndgameGenerationRequest = {
+    materialFamily: 'KPvK',
+    sideToTrain: 'white',
+    objective: 'win',
+  };
+  busy = false;
+  error?: { kind: 'no-candidate' | 'error'; message: string };
+  progress?: EndgameProgressResponse;
+  progressLoading = true;
+  progressError?: string;
+  isActive = true;
+
+  constructor(app: App) {
+    this.app = app;
+    void this.loadProgress();
+  }
+
+  redraw = () => {
+    if (this.isActive) this.app.redraw(this.render());
+  };
+
+  loadProgress = async () => {
+    try {
+      this.progress = await fetchEndgameProgress();
+    } catch (error) {
+      this.progressError = error instanceof Error ? error.message : 'Could not load endgame progress.';
+    }
+    this.progressLoading = false;
+    this.redraw();
+  };
+
+  start = async () => {
+    if (this.busy) return;
+    this.busy = true;
+    this.error = undefined;
+    this.redraw();
+    try {
+      const { challenge } = await generateEndgameChallenge(this.request);
+      page(`/endpoint/endgame/runs/${encodeURIComponent(challenge.challengeId)}`);
+    } catch (error) {
+      this.error = {
+        kind:
+          error instanceof EndgameGenerationError && error.code === 'no-candidate' ? 'no-candidate' : 'error',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Could not generate an endgame challenge. Please try again.',
+      };
+      this.busy = false;
+      this.redraw();
+    }
+  };
+
+  render = () =>
+    layout(
+      this.app,
+      h('div', { hook: { destroy: () => (this.isActive = false) } }, [
+        breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Endgame training' }]),
+        h('h1.mt-3', 'Endgame training'),
+        h(
+          'p.lead',
+          'Practice generated endgames with any non-bare-kings material family from 3 to 7 total pieces. Each challenge is checked against the Syzygy tablebase before it is saved.',
+        ),
+        h(
+          'p.text-body-secondary',
+          'Positions are sampled when you start; this is not a catalog of preset positions.',
+        ),
+        this.error
+          ? h(
+              `div.alert.alert-${this.error.kind === 'no-candidate' ? 'warning' : 'danger'}`,
+              { attrs: { role: 'alert' } },
+              this.error.message,
+            )
+          : undefined,
+        h(
+          'form.card',
+          {
+            on: {
+              submit: (event: Event) => {
+                event.preventDefault();
+                void this.start();
+              },
+            },
+          },
+          [
+            h('div.card-body', [
+              h('h2.h5.card-title', 'Choose your challenge'),
+              h('div.mb-3', [
+                h('label.form-label', { attrs: { for: 'endgame-family' } }, 'Material family'),
+                h(
+                  'select#endgame-family.form-select',
+                  {
+                    attrs: {
+                      ...(this.busy ? { disabled: 'disabled' } : {}),
+                    },
+                    on: {
+                      change: (event: Event) => {
+                        this.request.materialFamily = (event.target as HTMLSelectElement)
+                          .value as GeneratedMaterialFamily;
+                      },
+                    },
+                  },
+                  [...FAMILIES_BY_PIECE_COUNT].map(([pieceCount, families]) =>
+                    h(
+                      'optgroup',
+                      { attrs: { label: `${pieceCount} pieces` } },
+                      families.map(family =>
+                        h(
+                          'option',
+                          {
+                            attrs: {
+                              value: family,
+                              ...(family === this.request.materialFamily ? { selected: 'selected' } : {}),
+                            },
+                          },
+                          formatEndgameMaterialFamily(family),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ]),
+              h('div.mb-3', [
+                h('label.form-label', { attrs: { for: 'endgame-side' } }, 'Side to train'),
+                h(
+                  'select#endgame-side.form-select',
+                  {
+                    attrs: {
+                      ...(this.busy ? { disabled: 'disabled' } : {}),
+                    },
+                    on: {
+                      change: (event: Event) => {
+                        const side = (event.target as HTMLSelectElement).value;
+                        if (side === 'white' || side === 'black') this.request.sideToTrain = side;
+                      },
+                    },
+                  },
+                  [
+                    h(
+                      'option',
+                      {
+                        attrs: {
+                          value: 'white',
+                          ...(this.request.sideToTrain === 'white' ? { selected: 'selected' } : {}),
+                        },
+                      },
+                      'White',
+                    ),
+                    h(
+                      'option',
+                      {
+                        attrs: {
+                          value: 'black',
+                          ...(this.request.sideToTrain === 'black' ? { selected: 'selected' } : {}),
+                        },
+                      },
+                      'Black',
+                    ),
+                  ],
+                ),
+              ]),
+              h('div.mb-4', [
+                h('label.form-label', { attrs: { for: 'endgame-objective' } }, 'Objective'),
+                h(
+                  'select#endgame-objective.form-select',
+                  {
+                    attrs: {
+                      ...(this.busy ? { disabled: 'disabled' } : {}),
+                    },
+                    on: {
+                      change: (event: Event) => {
+                        const objective = (event.target as HTMLSelectElement).value;
+                        if (objective === 'win' || objective === 'draw') this.request.objective = objective;
+                      },
+                    },
+                  },
+                  [
+                    h(
+                      'option',
+                      {
+                        attrs: {
+                          value: 'win',
+                          ...(this.request.objective === 'win' ? { selected: 'selected' } : {}),
+                        },
+                      },
+                      'Win',
+                    ),
+                    h(
+                      'option',
+                      {
+                        attrs: {
+                          value: 'draw',
+                          ...(this.request.objective === 'draw' ? { selected: 'selected' } : {}),
+                        },
+                      },
+                      'Draw',
+                    ),
+                  ],
+                ),
+              ]),
+              h(
+                'button.btn.btn-primary',
+                { attrs: { type: 'submit', ...(this.busy ? { disabled: 'disabled' } : {}) } },
+                this.busy ? 'Generating challenge…' : 'Start challenge',
+              ),
+            ]),
+          ],
+        ),
+        this.busy
+          ? h(
+              'div.mt-3.d-flex.align-items-center.gap-2',
+              { attrs: { role: 'status', 'aria-live': 'polite' } },
+              [
+                h('div.spinner-border.spinner-border-sm', { attrs: { 'aria-hidden': 'true' } }),
+                h('span', 'Checking generated positions with Syzygy. This may take up to 24 seconds…'),
+              ],
+            )
+          : undefined,
+        this.renderProgress(),
+      ]),
+    );
+
+  renderProgress = () => {
+    if (this.progressLoading) return undefined;
+    if (this.progressError) {
+      return h('div.mt-4.alert.alert-warning', { attrs: { role: 'status' } }, [
+        h('p.mb-2', `Progress is temporarily unavailable: ${this.progressError}`),
+        h(
+          'button.btn.btn-outline-secondary.btn-sm',
+          { attrs: { type: 'button' }, on: { click: this.loadProgress } },
+          'Retry loading progress',
+        ),
+      ]);
+    }
+    if (!this.progress) return undefined;
+    const hasActivity = this.progress.families.length > 0;
+    return h('section.mt-4', [
+      h('h2.h4', 'Your progress'),
+      !hasActivity
+        ? h('p.text-body-secondary', 'Complete a challenge to see your progress and recent sessions here.')
+        : h(
+            'div.row.g-3.mb-3',
+            this.progress.families.map(family =>
+              h('div.col-12.col-md-6', [
+                h('div.card.h-100', [
+                  h('div.card-body', [
+                    h('h3.h6.card-title', formatEndgameMaterialFamily(family.materialFamily)),
+                    h(
+                      'p.mb-0',
+                      `${family.positionsSolved} of ${family.positionsAttempted} positions solved · ${family.solved} solves in ${family.attempts} attempts`,
+                    ),
+                  ]),
+                ]),
+              ]),
+            ),
+          ),
+      this.progress.positions.length
+        ? h('div.card.mb-3', [
+            h('div.card-body', [
+              h('h3.h6', 'Recent position progress (up to 100 positions)'),
+              h(
+                'ul.list-group.list-group-flush',
+                this.progress.positions.map(position =>
+                  h('li.list-group-item.px-0', [
+                    h(
+                      'a',
+                      {
+                        attrs: href(
+                          `/endpoint/endgame/runs/${encodeURIComponent(position.challenge.challengeId)}`,
+                        ),
+                      },
+                      `${position.challenge.materialFamily} · ${position.challenge.objective === 'win' ? 'Win' : 'Draw'} · ${position.challenge.sideToTrain}`,
+                    ),
+                    h(
+                      'span.text-body-secondary.ms-2',
+                      `${position.solved > 0 ? 'Solved' : 'Not solved yet'} · ${position.attempts} attempt${position.attempts === 1 ? '' : 's'} · last ${position.lastResult}`,
+                    ),
+                  ]),
+                ),
+              ),
+            ]),
+          ])
+        : undefined,
+      this.progress.recentAttempts.length
+        ? h('div.card', [
+            h('div.card-body', [
+              h('h3.h6', 'Recent sessions (up to 20)'),
+              h(
+                'ul.list-group.list-group-flush',
+                this.progress.recentAttempts.map(attempt => {
+                  const trainingMoveCount = attempt.trainingMoveCount ?? Math.ceil(attempt.moves.length / 2);
+                  const optimalReference =
+                    attempt.optimalMoveCount === undefined
+                      ? 'optimal reference not yet established'
+                      : `optimal Syzygy line: ${attempt.optimalMoveCount} move${attempt.optimalMoveCount === 1 ? '' : 's'}`;
+                  return h('li.list-group-item.px-0', [
+                    h(
+                      'a',
+                      {
+                        attrs: href(
+                          `/endpoint/endgame/runs/${encodeURIComponent(attempt.challenge.challengeId)}`,
+                        ),
+                      },
+                      `${attempt.challenge.materialFamily} · ${attempt.challenge.objective} · ${attempt.result}`,
+                    ),
+                    h(
+                      'span.text-body-secondary.ms-2',
+                      `${timeFormat(new Date(attempt.startedAt))} · ${formatDuration(attempt.durationMs)} · ${trainingMoveCount} move${trainingMoveCount === 1 ? '' : 's'} by you · ${optimalReference}`,
+                    ),
+                  ]);
+                }),
+              ),
+            ]),
+          ])
+        : undefined,
+    ]);
+  };
+}

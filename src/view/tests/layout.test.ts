@@ -50,6 +50,7 @@ describe('layout navigation', () => {
       '/endpoint/blind',
       '/endpoint/review',
       '/endpoint/hanging',
+      '/endpoint/endgame',
     ]) {
       expect(
         [...training.querySelectorAll('a')].some(anchor => anchor.getAttribute('href') === url(path)),
@@ -75,6 +76,8 @@ describe('layout navigation', () => {
     expect(document.querySelector('footer ul')?.classList.contains('d-flex')).toBe(true);
     expect(document.querySelector('footer ul')?.classList.contains('flex-wrap')).toBe(true);
     expect(endpoints.some(endpoint => endpoint.path === '/endpoint/help')).toBe(true);
+    expect(endpoints.some(endpoint => endpoint.path === '/endpoint/endgame')).toBe(true);
+    expect(homeEndpoints.some(endpoint => endpoint.path === '/endpoint/endgame')).toBe(true);
     expect(
       homeEndpoints.some(endpoint => ['/endpoint/rating', '/endpoint/stats'].includes(endpoint.path)),
     ).toBe(false);

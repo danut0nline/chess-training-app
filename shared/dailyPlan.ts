@@ -2,8 +2,9 @@
 
 import type { HangingExercise, HangingExerciseType } from './hanging';
 import type { PuzzleAttemptInput, PuzzleResult, PuzzleRunItem, SectionCount } from './puzzle';
+import type { EndgameObjective, EndgameSide, GeneratedMaterialFamily } from './endgame';
 
-export type DailyPlanKind = 'review' | 'rating' | 'calculation' | 'blind' | 'hanging';
+export type DailyPlanKind = 'review' | 'rating' | 'calculation' | 'blind' | 'hanging' | 'endgame';
 export type DailyPlanResult = PuzzleResult;
 export type DailyPlanMode = 'normal' | 'completeCalculation';
 
@@ -15,6 +16,7 @@ export interface DailyPlanCounts extends SectionCount {
   calculation: DailyPlanSectionCount;
   blind: DailyPlanSectionCount;
   hanging: DailyPlanSectionCount;
+  endgame: DailyPlanSectionCount;
 }
 
 export interface DailyPlanSettings {
@@ -23,6 +25,10 @@ export interface DailyPlanSettings {
   calculation: number;
   blind: number;
   hanging: number;
+  endgameEnabled: boolean;
+  endgameMaterialFamily: GeneratedMaterialFamily;
+  endgameSide: EndgameSide;
+  endgameObjective: EndgameObjective;
 }
 
 export interface DailyPlanSummary {
@@ -67,6 +73,12 @@ export interface DailyPlanNext {
   done: boolean;
   plan: DailyPlanSummary;
   puzzle?: DailyPlanRunPuzzle;
+  endgame?: {
+    challengeId: string;
+    position: number;
+    index: number;
+    total: number;
+  };
 }
 
 export interface DailyPlanAttemptInput extends PuzzleAttemptInput {
@@ -80,6 +92,10 @@ export const DEFAULT_DAILY_PLAN_SETTINGS: DailyPlanSettings = {
   calculation: DAILY_PLAN_RANDOM_COUNT,
   blind: DAILY_PLAN_RANDOM_COUNT,
   hanging: DAILY_PLAN_RANDOM_COUNT,
+  endgameEnabled: true,
+  endgameMaterialFamily: 'KPvK',
+  endgameSide: 'white',
+  endgameObjective: 'win',
 };
 export const DAILY_PLAN_SETTING_MAX = 50;
 export const DAILY_PLAN_BAND = 100;

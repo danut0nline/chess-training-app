@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { attributesModule, classModule, eventListenersModule, h, init, type VNode } from 'snabbdom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import page from 'page';
 import type { Key } from '@lichess-org/chessground/types';
 import type { App } from '../../app';
 import type { Me } from '../../auth';
@@ -10,6 +11,7 @@ import { apiGet, apiPost } from '../../dailyPlan/api';
 import { DailyPlanRunPage } from '../dailyPlanRun';
 
 vi.mock('../../dailyPlan/api', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
+vi.mock('page', () => ({ default: vi.fn() }));
 
 const me: Me = { id: 'u1', username: 'User' } as Me;
 
@@ -23,6 +25,7 @@ const counts: DailyPlanCounts = {
   calculation: { total: 5, completed: 0, solved: 0, failed: 0 },
   blind: { total: 5, completed: 0, solved: 0, failed: 0 },
   hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
+  endgame: { total: 0, completed: 0, solved: 0, failed: 0 },
 };
 
 const summary: DailyPlanSummary = {
@@ -120,6 +123,7 @@ const done: DailyPlanNext = {
       calculation: { total: 5, completed: 5, solved: 5, failed: 0 },
       blind: { total: 5, completed: 5, solved: 5, failed: 0 },
       hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
+      endgame: { total: 0, completed: 0, solved: 0, failed: 0 },
     },
   },
 };
@@ -163,6 +167,7 @@ describe('DailyPlanRunPage', () => {
         setTimeout(() => cb(performance.now()), 0) as unknown as number;
     vi.mocked(apiGet).mockReset();
     vi.mocked(apiPost).mockReset();
+    vi.mocked(page).mockReset();
     localStorage.clear();
   });
 
@@ -182,6 +187,7 @@ describe('DailyPlanRunPage', () => {
         calculation: { total: 5, completed: 5, solved: 5, failed: 0 },
         blind: { total: 5, completed: 5, solved: 5, failed: 0 },
         hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
+        endgame: { total: 0, completed: 0, solved: 0, failed: 0 },
       },
     };
     vi.mocked(apiPost).mockResolvedValueOnce(after);
@@ -200,6 +206,27 @@ describe('DailyPlanRunPage', () => {
     );
     await vi.waitFor(() => expect(document.body.textContent).toContain('Daily plan complete'));
     expect(document.body.textContent).toContain('Solved');
+  });
+
+  it('routes weekly endgame tasks through the Syzygy endgame runner', async () => {
+    const challengeId = 'eg1:KPvK:win:white:weekly';
+    vi.mocked(apiGet).mockImplementation(
+      async (path: string) =>
+        (path === '/submissions'
+          ? undefined
+          : {
+              done: false,
+              plan: summary,
+              endgame: { challengeId, position: 0, index: 1, total: 1 },
+            }) as never,
+    );
+
+    const run = new DailyPlanRunPage(app());
+    await vi.waitFor(() =>
+      expect(page).toHaveBeenCalledWith(
+        `/endpoint/endgame/runs/${encodeURIComponent(challengeId)}?dailyPlanDate=${encodeURIComponent(run.planDate)}`,
+      ),
+    );
   });
 
   it('records a failed rating puzzle and offers retry, next and solution', async () => {

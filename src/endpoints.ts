@@ -36,6 +36,11 @@ export const endpoints: Endpoint[] = [
     path: '/endpoint/hanging',
   },
   {
+    name: 'Endgame training',
+    desc: 'Generate Syzygy-backed endgame challenges with 3–7 pieces',
+    path: '/endpoint/endgame',
+  },
+  {
     name: 'Ratings & stats',
     desc: 'Your app rating and Lichess puzzle dashboard performance',
     path: '/endpoint/stats',

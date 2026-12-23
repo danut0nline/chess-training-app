@@ -56,6 +56,10 @@ export class Help {
               h('strong', 'Hanging pieces: '),
               'five randomly selected exercises in a randomized order to spot and punish hanging pieces.',
             ]),
+            h('li', [
+              h('strong', 'Weekly endgame: '),
+              'one Syzygy-generated challenge, configurable by material family, side, and objective. It stays in daily training until you complete the optimal Syzygy line; after that, a new challenge starts the following week.',
+            ]),
           ]),
           h(
             'p.text-body-secondary',
@@ -93,6 +97,39 @@ export class Help {
           h(
             'p.text-body-secondary',
             'Attempts feed the weakness ranking, failed puzzles join the review queue, and results sync to Lichess.',
+          ),
+        ]),
+
+        section('Endgame training', '/endpoint/endgame', [
+          h(
+            'p',
+            'Practice generated endgames in every non-bare-kings material family from 3 to 7 total pieces. Families can include queens, rooks, bishops, knights, and pawns. Choose which side to train and whether to aim for a win or a draw-or-better result.',
+          ),
+          h('ul', [
+            h('li', [
+              h('strong', 'Syzygy only: '),
+              'positions are generated for your session and checked against the Syzygy tablebase. Opponent replies and result verification also use Syzygy; there is no puzzle corpus or engine fallback.',
+            ]),
+            h('li', [
+              h('strong', 'Play: '),
+              'make legal moves on the board. The opponent automatically plays Syzygy’s best reply. You can reveal the best move, restart, or give up.',
+            ]),
+            h('li', [
+              h('strong', 'Results: '),
+              'attempts are replayed and validated by the server before they are saved. Your position progress and recent sessions are kept with your account.',
+            ]),
+            h('li', [
+              h('strong', 'Optimal move reference: '),
+              'the canonical Syzygy line establishes the move count for that position when the challenge is created or opened; later sessions show your move count beside it.',
+            ]),
+            h('li', [
+              h('strong', 'Move limit: '),
+              'each attempt is limited to 32 plies. Give up to save a partial attempt, or restart to begin a new one.',
+            ]),
+          ]),
+          h(
+            'p.text-body-secondary',
+            'Draw objectives use Syzygy’s 50-move-rule interpretation. If the tablebase service is unavailable or cannot support a sampled position, retry later; no other evaluation source is used.',
           ),
         ]),
 

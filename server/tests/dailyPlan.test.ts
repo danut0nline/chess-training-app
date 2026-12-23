@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import { Chess } from 'chess.js';
 import { createApp } from '../app.ts';
 import { loadConfig } from '../config.ts';
 import { createDb, migrate } from '../db.ts';
@@ -7,6 +8,8 @@ import { createSession } from '../sessions.ts';
 import type { DailyPlan, DailyPlanNext, DailyPlanSummary } from '../../shared/dailyPlan.ts';
 import type { HangingAnswer, HangingExerciseType } from '../../shared/hanging.ts';
 import { rankUserWeaknesses } from '../weaknesses.ts';
+import { completeWeeklyEndgame } from '../dailyPlan/endgame.ts';
+import { validateSettingsUpdate } from '../dailyPlan/validation.ts';
 
 vi.mock('../hangingExercises.ts', () => {
   let generated = 0;
@@ -59,6 +62,9 @@ const addPuzzle = async (db: ReturnType<typeof createDb>, id: string, rating: nu
 const setup = async (opts: { puzzles?: number; inBand?: number } = {}) => {
   const db = createDb('file::memory:');
   await migrate(db);
+  await db.execute({
+    sql: `INSERT INTO daily_plan_settings (user_id, endgame_enabled) VALUES ('alice', 0)`,
+  });
   const puzzleCount = opts.puzzles ?? 24;
   if (opts.inBand !== undefined) {
     for (let i = 1; i <= opts.inBand; i++) await addPuzzle(db, `p${i}`, 1500);
@@ -83,6 +89,19 @@ const setup = async (opts: { puzzles?: number; inBand?: number } = {}) => {
   };
   const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
+    if (url.startsWith('https://tablebase.lichess.ovh/standard')) {
+      const fen = new URL(url).searchParams.get('fen')!;
+      const moves = new Chess(fen)
+        .moves({ verbose: true })
+        .slice(0, 4)
+        .map(move => ({
+          uci: `${move.from}${move.to}${move.promotion ?? ''}`,
+          san: move.san,
+          category: 'draw',
+          dtz: 1,
+        }));
+      return Response.json({ category: 'draw', dtz: 1, moves });
+    }
     if (url.endsWith('/api/token')) {
       if (init?.method === 'DELETE') return Response.json({ ok: true });
       return Response.json({ access_token: 'token-abc', refresh_token: 'refresh-abc', expires_in: 3600 });
@@ -164,6 +183,78 @@ const addReviewCard = async (
 };
 
 describe('daily plan api', () => {
+  it('defaults the weekly endgame on for older settings payloads', () => {
+    const parsed = validateSettingsUpdate({
+      date: DATE,
+      settings: { review: 0, rating: 0, calculation: 0, blind: 0, hanging: 0 },
+    });
+    expect('error' in parsed).toBe(false);
+    if (!('error' in parsed)) expect(parsed.settings.endgameEnabled).toBe(true);
+  });
+
+  it('keeps the configured weekly endgame across daily plans and rolls over next week', async () => {
+    const { app, cookie, db } = await setup();
+    const initialSettings = {
+      review: 0,
+      rating: 0,
+      calculation: 0,
+      blind: 0,
+      hanging: 0,
+      endgameEnabled: true,
+      endgameMaterialFamily: 'KPvK' as const,
+      endgameSide: 'white' as const,
+      endgameObjective: 'win' as const,
+    };
+    const settings = {
+      review: 0,
+      rating: 0,
+      calculation: 0,
+      blind: 0,
+      hanging: 0,
+      endgameEnabled: true,
+      endgameMaterialFamily: 'KQvK' as const,
+      endgameSide: 'black' as const,
+      endgameObjective: 'draw' as const,
+    };
+    const initial = await postJson<{ plan: DailyPlan }>(app, cookie, '/api/daily-plan/settings', {
+      date: DATE,
+      settings: initialSettings,
+    });
+    const initialChallengeId = initial.plan.items.find(item => item.kind === 'endgame')?.puzzleId;
+    const configured = await postJson<{ plan: DailyPlan }>(app, cookie, '/api/daily-plan/settings', {
+      date: DATE,
+      settings,
+    });
+    expect(configured.plan.settings).toEqual(settings);
+    expect(configured.plan.counts.endgame.total).toBe(1);
+    const firstItem = configured.plan.items.find(item => item.kind === 'endgame');
+    expect(firstItem).toBeDefined();
+    expect(firstItem?.puzzleId).not.toBe(initialChallengeId);
+
+    const firstDay = await getJson<DailyPlanNext>(app, cookie, `/api/daily-plan/next?date=${DATE}`);
+    expect(firstDay.endgame?.challengeId).toBe(firstItem?.puzzleId);
+    const sameWeek = await getJson<DailyPlanNext>(app, cookie, '/api/daily-plan/next?date=2026-12-20');
+    expect(sameWeek.endgame?.challengeId).toBe(firstDay.endgame?.challengeId);
+
+    const followingWeek = await getJson<DailyPlanNext>(app, cookie, '/api/daily-plan/next?date=2026-12-21');
+    expect(followingWeek.endgame?.challengeId).toBe(firstDay.endgame?.challengeId);
+    expect(await completeWeeklyEndgame(db, 'alice', DATE, firstDay.endgame!.challengeId, Date.now())).toBe(
+      true,
+    );
+    const restOfWeek = await getJson<DailyPlanNext>(app, cookie, '/api/daily-plan/next?date=2026-12-22');
+    expect(restOfWeek.done).toBe(true);
+    const afterCompletion = await getJson<DailyPlanNext>(app, cookie, '/api/daily-plan/next?date=2026-12-28');
+    expect(afterCompletion.endgame?.challengeId).not.toBe(firstDay.endgame?.challengeId);
+    const challenge = await getJson<{
+      challenge: { materialFamily: string; sideToTrain: string; objective: string };
+    }>(app, cookie, `/api/endgame/challenges/${encodeURIComponent(afterCompletion.endgame!.challengeId)}`);
+    expect(challenge.challenge).toMatchObject({
+      materialFamily: 'KQvK',
+      sideToTrain: 'black',
+      objective: 'draw',
+    });
+  });
+
   it('requires a session and validates the date', async () => {
     const { app, cookie } = await setup();
     const res = await app.request(`http://localhost/api/daily-plan/overview?date=${DATE}`);
@@ -187,7 +278,7 @@ describe('daily plan api', () => {
       { date: DATE, settings },
     );
     expect(first.appliedToCurrentPlan).toBe(true);
-    expect(first.plan.settings).toEqual(settings);
+    expect(first.plan.settings).toMatchObject(settings);
     expect(first.plan.counts).toMatchObject({
       total: 7,
       review: { total: 1 },

@@ -2,10 +2,12 @@
 
 import {
   DAILY_PLAN_SETTING_MAX,
+  DEFAULT_DAILY_PLAN_SETTINGS,
   isValidPlanDate,
   type DailyPlanAttemptInput,
   type DailyPlanSettings,
 } from '../../shared/dailyPlan.ts';
+import { isGeneratedMaterialFamily } from '../../shared/endgame.ts';
 import type { HangingAnswer } from '../../shared/hanging.ts';
 import { toInt } from '../internal.ts';
 import { parsePlayedMoves } from '../puzzleValidation.ts';
@@ -39,9 +41,27 @@ export const validateSettingsUpdate = (body: unknown): DailyPlanSettingsUpdate |
   };
   if (Object.values(values).some(value => value === undefined || value > MAX_PLAN_PUZZLES))
     return { error: `Puzzle counts must be between 0 and ${MAX_PLAN_PUZZLES}` };
+  const endgameEnabled = raw.endgameEnabled ?? DEFAULT_DAILY_PLAN_SETTINGS.endgameEnabled;
+  const endgameMaterialFamily =
+    raw.endgameMaterialFamily ?? DEFAULT_DAILY_PLAN_SETTINGS.endgameMaterialFamily;
+  const endgameSide = raw.endgameSide ?? DEFAULT_DAILY_PLAN_SETTINGS.endgameSide;
+  const endgameObjective = raw.endgameObjective ?? DEFAULT_DAILY_PLAN_SETTINGS.endgameObjective;
+  if (typeof endgameEnabled !== 'boolean') return { error: 'endgameEnabled must be a boolean' };
+  if (!isGeneratedMaterialFamily(endgameMaterialFamily))
+    return { error: 'Choose a supported endgame material family' };
+  if (endgameSide !== 'white' && endgameSide !== 'black')
+    return { error: 'endgameSide must be white or black' };
+  if (endgameObjective !== 'win' && endgameObjective !== 'draw')
+    return { error: 'endgameObjective must be win or draw' };
   return {
     date: b.date,
-    settings: values as DailyPlanSettings,
+    settings: {
+      ...values,
+      endgameEnabled,
+      endgameMaterialFamily,
+      endgameSide,
+      endgameObjective,
+    } as DailyPlanSettings,
   };
 };
 

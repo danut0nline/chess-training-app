@@ -62,6 +62,7 @@ The **Daily plan** endpoint (`/endpoint/daily-plan`) builds one guided session p
 - five random normal-mode puzzles in your Lichess puzzle rating range (±100, widened stepwise if the library is sparse),
 - five random puzzles in Complete calculation mode from the same rating range, avoiding cards already in your review queue,
 - five blind-tactics puzzles from full Lichess games, with the same configurable hidden-ply setting as standalone Blind tactics.
+- one weekly Syzygy endgame, configurable by material family, side, and objective; an unsolved challenge carries across weeks, and the next one starts the week after you complete the optimal line.
 
 The plan is stored for the day, so the puzzles and progress stay stable across reloads and resume where you left off. Each item is attempted once; a failed random or blind puzzle is queued for review, and results sync to Lichess like Woodpecker attempts. If your Lichess puzzle rating cannot be fetched, the review section still works and the random sections are filled into the same day's plan after reconnecting.
 
@@ -88,6 +89,12 @@ The **Don't hang your pieces** endpoint (`/endpoint/hanging`) is a fast-paced dr
 - **Undefended pieces** - mark every undefended non-pawn piece of one color.
 
 Timed runs last five minutes and feed a personal-bests leaderboard (press `f` in a run); untimed runs are for practice only. Every answer is validated on the server, so the score reflects the exercises actually solved.
+
+## Endgame training
+
+The **Endgame training** endpoint (`/endpoint/endgame`) generates Syzygy-checked positions for every non-bare-kings material family from 3 to 7 total pieces, using queens, rooks, bishops, knights, and pawns. Choose a family, the side to train, and a win or draw objective. Positions are sampled for each session, not selected from a preset puzzle catalog.
+
+Syzygy is the only position-evaluation and opponent-move source: the app checks each generated position against the Lichess tablebase, plays its best reply, and verifies submitted attempts on the server. There is no imported puzzle corpus or engine fallback. Draw objectives follow Syzygy's 50-move-rule interpretation; you can reveal the best move, restart, or give up. Each attempt is limited to 32 plies, and saved results appear in your per-account position progress and recent sessions. The canonical Syzygy line establishes a per-position move-count reference when the challenge is created or opened; later sessions show your trainee move count beside it.
 
 ## Lichess puzzle sync and stats
 

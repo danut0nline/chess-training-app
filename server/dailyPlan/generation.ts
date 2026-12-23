@@ -9,9 +9,11 @@ import { shuffle, topWeakThemes } from '../internal.ts';
 import { pickPuzzlesExcludingReviewCards } from '../puzzles.ts';
 import type { SqlStatement } from '../review.ts';
 import { generateExercise } from '../hangingExercises.ts';
+import { createSyzygyClient } from '../syzygy.ts';
 import { DAILY_PLAN_BAND } from '../../shared/dailyPlan.ts';
 import { HANG_PATTERN, type HangingExerciseType } from '../../shared/hanging.ts';
 import { getPlan, getSettings } from './store.ts';
+import { ensureDailyPlanEndgame } from './endgame.ts';
 import type { EnsureOutcome, PickedBand, PlanError } from './types.ts';
 
 const MAX_RATING = 4000;
@@ -297,9 +299,11 @@ export const ensurePlan = async (
   planDate: string,
 ): Promise<PlanError> => {
   let changed = false;
+  let endgameError: string | undefined;
   const result = await (async (): Promise<PlanError> => {
     const now = Date.now();
     const settings = await getSettings(db, userId);
+    const querySyzygy = createSyzygyClient(fetchImpl);
     // Memoized lazily: most requests find the plan already generated, so the
     // expensive weakness ranking only runs when a section actually needs it.
     let cachedThemes: string[] | undefined;
@@ -342,6 +346,9 @@ export const ensurePlan = async (
 
     const plan = await getPlan(db, userId, planDate);
     if (!plan) return { needsReconnect: false, randomError: 'Failed to create the daily plan' };
+    const endgame = await ensureDailyPlanEndgame(db, userId, planDate, settings, querySyzygy);
+    changed = endgame.changed || changed;
+    endgameError = endgame.error;
     if (plan.puzzle_rating != null) {
       const hanging = await ensureHangingExercises(db, userId, planDate, settings.hanging, themes);
       changed = hanging.changed || changed;
@@ -445,6 +452,9 @@ export const ensurePlan = async (
     const errors = [hanging.error, blind.error].filter(Boolean);
     return { needsReconnect: false, ...(errors.length ? { randomError: errors.join(' ') } : {}) };
   })();
+  if (endgameError) {
+    result.randomError = [result.randomError, endgameError].filter(Boolean).join(' ');
+  }
   // Reordering only matters when item rows changed; otherwise the persisted
   // order is already final, so repeated loads stay stable.
   if (changed) await randomizeHangingPositions(db, userId, planDate);

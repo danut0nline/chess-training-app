@@ -1,4 +1,5 @@
 import { h, type VNode } from 'snabbdom';
+import page from 'page';
 import { Chess } from 'chess.js';
 import type { Config } from '@lichess-org/chessground/config';
 import type { Dests, Key } from '@lichess-org/chessground/types';
@@ -37,7 +38,9 @@ const kindLabel = (kind: DailyPlanKind): string =>
         ? 'Complete calculation'
         : kind === 'blind'
           ? 'Blind tactics'
-          : 'Hanging pieces';
+          : kind === 'endgame'
+            ? 'Weekly endgame'
+            : 'Hanging pieces';
 
 export class DailyPlanRunPage extends PuzzleRunCore {
   planDate = localPlanDate();
@@ -93,6 +96,12 @@ export class DailyPlanRunPage extends PuzzleRunCore {
       const next = await apiGet<DailyPlanNext>(`/next?date=${encodeURIComponent(this.planDate)}`);
       if (!this.isActive) return;
       this.next = next;
+      if (next.endgame) {
+        page(
+          `/endpoint/endgame/runs/${encodeURIComponent(next.endgame.challengeId)}?dailyPlanDate=${encodeURIComponent(this.planDate)}`,
+        );
+        return;
+      }
       if (next.done) this.stopTimer();
       else this.beginPuzzle();
     } catch (err) {

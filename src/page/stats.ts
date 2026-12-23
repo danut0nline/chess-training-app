@@ -8,7 +8,7 @@ import { timeFormat } from '../view/util';
 import { statCard } from '../view/components';
 import { errorMessage } from '../util';
 import { apiPost } from '../woodpecker/api';
-import { formatPercent, themeLabel } from '../woodpecker/util';
+import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
 import { fetchStatsDashboard, StatsApiError } from '../stats/api';
 import { LICHESS_DASHBOARD_DAYS } from '../../shared/lichess';
 import type { PuzzlePerformance, StatsDashboard } from '../../shared/lichess';
@@ -17,6 +17,12 @@ import { fetchAppRatingOverview } from '../rating/api';
 import type { AppRatingOverview, RatingModule } from '../../shared/rating';
 import { renderThemeRadar } from '../view/themeRadar';
 import { coalesceRedraw } from '../util';
+import { fetchEndgameProgress } from '../endgame/api';
+import {
+  formatEndgameMaterialFamily,
+  type EndgameAttemptResult,
+  type EndgameProgressResponse,
+} from '../../shared/endgame';
 
 interface ThemeRow {
   key: string;
@@ -42,9 +48,11 @@ export class StatsPage {
   days = 30;
   data?: StatsDashboard;
   appRating?: AppRatingOverview;
+  endgameProgress?: EndgameProgressResponse;
   busy = false;
   error?: string;
   appRatingError?: string;
+  endgameProgressError?: string;
   isActive = true;
   needsReconnect = false;
   reconnectMessage?: string;
@@ -54,6 +62,7 @@ export class StatsPage {
     this.app = app;
     this.load();
     void this.loadAppRating();
+    void this.loadEndgameProgress();
   }
 
   redraw = () => this.app.redraw(this.render());
@@ -118,6 +127,16 @@ export class StatsPage {
     this.redrawSoon();
   };
 
+  loadEndgameProgress = async () => {
+    try {
+      this.endgameProgress = await fetchEndgameProgress();
+      this.endgameProgressError = undefined;
+    } catch (err) {
+      this.endgameProgressError = errorMessage(err);
+    }
+    this.redrawSoon();
+  };
+
   changeDays = (days: number) => {
     if (days === this.days || this.busy) return;
     this.days = days;
@@ -146,6 +165,7 @@ export class StatsPage {
           h('p.lead', 'Your local app rating and Lichess puzzle performance, together in one place.'),
           this.appRatingError ? h('div.alert.alert-warning', this.appRatingError) : undefined,
           this.appRating ? this.renderAppRating(this.appRating) : this.renderAppRatingLoading(),
+          this.renderEndgameStatistics(),
           h('h2.mt-4', 'Lichess puzzle stats'),
           h(
             'p.text-body-secondary',
@@ -201,6 +221,160 @@ export class StatsPage {
         ),
       ]),
     ]);
+
+  renderEndgameStatistics = () =>
+    h('section.card.mb-4', [
+      h('div.card-body', [
+        h('h2.h4', 'Endgame training'),
+        h('p.text-body-secondary', 'Track your solve rate by material family and recent attempt times.'),
+        this.endgameProgressError
+          ? h('div.alert.alert-warning', [
+              h('span.me-2', this.endgameProgressError),
+              h(
+                'button.btn.btn-sm.btn-outline-primary',
+                { on: { click: () => void this.loadEndgameProgress() } },
+                'Retry',
+              ),
+            ])
+          : this.endgameProgress
+            ? this.renderEndgameProgress(this.endgameProgress)
+            : h('div.text-body-secondary', { attrs: { role: 'status' } }, 'Loading endgame statistics…'),
+      ]),
+    ]);
+
+  renderEndgameProgress = (data: EndgameProgressResponse) => {
+    const attempts = data.families.reduce((sum, family) => sum + family.attempts, 0);
+    const solved = data.families.reduce((sum, family) => sum + family.solved, 0);
+    const positionsAttempted = data.families.reduce((sum, family) => sum + family.positionsAttempted, 0);
+    const positionsSolved = data.families.reduce((sum, family) => sum + family.positionsSolved, 0);
+    const recentAttempts = [...data.recentAttempts].slice(0, 12).reverse();
+    const maxDuration = Math.max(1, ...recentAttempts.map(attempt => attempt.durationMs));
+
+    return h('div', [
+      h('div.row.mb-3', [
+        statCard('Attempts', attempts.toLocaleString(), 'col-6 col-md-3'),
+        statCard('Solved', `${solved.toLocaleString()} / ${attempts.toLocaleString()}`, 'col-6 col-md-3'),
+        statCard('Solve rate', formatPercent(attempts ? solved / attempts : 0), 'col-6 col-md-3'),
+        statCard(
+          'Positions solved',
+          `${positionsSolved.toLocaleString()} / ${positionsAttempted.toLocaleString()}`,
+          'col-6 col-md-3',
+        ),
+      ]),
+      data.families.length
+        ? h('section.mb-4', [
+            h('h3.h5', 'Solve rate by material family'),
+            h(
+              'div.d-grid.gap-2',
+              [...data.families]
+                .sort((a, b) => b.attempts - a.attempts || a.materialFamily.localeCompare(b.materialFamily))
+                .map(family => {
+                  const familySolved = Math.min(family.solved, family.attempts);
+                  const solvedPercent = family.attempts ? (familySolved / family.attempts) * 100 : 0;
+                  return h('div.row.align-items-center.g-2', [
+                    h(
+                      'div.col-4.col-md-3.text-truncate',
+                      {
+                        attrs: {
+                          title: formatEndgameMaterialFamily(family.materialFamily),
+                        },
+                      },
+                      family.materialFamily,
+                    ),
+                    h(
+                      'div.col',
+                      h(
+                        'div.progress',
+                        {
+                          attrs: {
+                            role: 'img',
+                            'aria-label': `${family.materialFamily}: ${familySolved} solved, ${family.attempts - familySolved} not solved`,
+                          },
+                        },
+                        [
+                          h('div.progress-bar.bg-success', {
+                            attrs: { style: `width: ${solvedPercent}%` },
+                          }),
+                          h('div.progress-bar.bg-secondary', {
+                            attrs: { style: `width: ${100 - solvedPercent}%` },
+                          }),
+                        ],
+                      ),
+                    ),
+                    h(
+                      'div.col-auto.small.text-body-secondary',
+                      `${familySolved} / ${family.attempts} · ${family.positionsSolved}/${family.positionsAttempted} positions`,
+                    ),
+                  ]);
+                }),
+            ),
+          ])
+        : h(
+            'p.text-body-secondary',
+            'No endgame attempts yet. Complete a challenge to start tracking progress.',
+          ),
+      this.renderEndgameAttemptChart(recentAttempts, maxDuration),
+    ]);
+  };
+
+  renderEndgameAttemptChart = (attempts: EndgameProgressResponse['recentAttempts'], maxDuration: number) => {
+    if (!attempts.length) return undefined;
+    const resultClass: Record<EndgameAttemptResult, string> = {
+      solved: 'bg-success',
+      failed: 'bg-danger',
+      abandoned: 'bg-secondary',
+    };
+    const labels: Record<EndgameAttemptResult, string> = {
+      solved: 'solved',
+      failed: 'failed',
+      abandoned: 'abandoned',
+    };
+    return h('section', [
+      h('h3.h5', 'Recent attempt time'),
+      h(
+        'p.small.text-body-secondary',
+        'Up to 12 latest attempts, shown oldest to newest. Bar height is duration; color shows the result.',
+      ),
+      h(
+        'div.d-flex.align-items-end.gap-2',
+        {
+          attrs: {
+            role: 'group',
+            'aria-label': 'Recent endgame attempt duration chart',
+            style: 'height: 8rem',
+          },
+        },
+        attempts.map((attempt, index) => {
+          const date = timeFormat(new Date(attempt.startedAt));
+          const duration = Math.max(0, attempt.durationMs);
+          const heightPercent = Math.max(6, (duration / maxDuration) * 100);
+          const label = `Attempt ${index + 1}: ${attempt.challenge.materialFamily}, ${labels[attempt.result]}, ${formatDuration(duration)} on ${date}`;
+          return h(
+            'div.d-flex.flex-column.align-items-center.justify-content-end.h-100',
+            {
+              attrs: {
+                role: 'img',
+                'aria-label': label,
+                title: label,
+                style: 'flex: 1 1 0; min-width: 1rem',
+              },
+            },
+            [
+              h(`div.w-100.rounded-top.${resultClass[attempt.result]}`, {
+                attrs: { style: `height: ${heightPercent}%` },
+              }),
+              h('span.small.text-body-secondary', String(index + 1)),
+            ],
+          );
+        }),
+      ),
+      h('div.d-flex.flex-wrap.gap-3.small.text-body-secondary.mt-2', [
+        h('span', [h('span.badge.bg-success.me-1', ' '), 'Solved']),
+        h('span', [h('span.badge.bg-danger.me-1', ' '), 'Failed']),
+        h('span', [h('span.badge.bg-secondary.me-1', ' '), 'Abandoned']),
+      ]),
+    ]);
+  };
 
   renderModuleTable = (data: AppRatingOverview) =>
     h('div.table-responsive', [

@@ -12,6 +12,7 @@ import { woodpeckerRoutes } from './woodpecker.ts';
 import { reviewRoutes } from './review.ts';
 import { hangingRoutes } from './hanging.ts';
 import { ratingRoutes } from './rating.ts';
+import { endgameRoutes } from './endgame.ts';
 import { CSP_HEADER } from '../shared/csp.ts';
 
 export interface AppDeps {
@@ -74,6 +75,14 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
   );
   // Blind puzzle runs fetch the matching full Lichess game on demand.
   app.use('/api/solve/*', rateLimit({ windowMs: 60_000, max: 120 }));
+  app.use('/api/endgame/*', rateLimit({ windowMs: 60_000, max: 60 }));
+  app.use(
+    '/api/endgame/*',
+    bodyLimit({
+      maxSize: 2 * 1024,
+      onError: c => c.json({ error: 'Request body too large' }, 413),
+    }),
+  );
 
   app.get('/api/health', c => c.json({ ok: true }));
   app.route('/api/auth', authRoutes({ db, config, fetch }));
@@ -83,6 +92,7 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
   app.route('/api/review', reviewRoutes({ db, config, fetch }));
   app.route('/api/hanging', hangingRoutes({ db }));
   app.route('/api/rating', ratingRoutes({ db }));
+  app.route('/api/endgame', endgameRoutes({ db, fetch }));
   app.route('/api/stats', statsRoutes({ db, config, fetch }));
   return app;
 }

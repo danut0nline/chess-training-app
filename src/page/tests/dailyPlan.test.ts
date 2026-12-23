@@ -6,6 +6,7 @@ import type { Me } from '../../auth';
 import type { DailyPlan } from '../../../shared/dailyPlan';
 import { apiGet, apiPost } from '../../dailyPlan/api';
 import { DailyPlanPage } from '../dailyPlan';
+import { ENDGAME_GENERATED_MATERIAL_FAMILIES } from '../../../shared/endgame';
 
 vi.mock('../../dailyPlan/api', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
 
@@ -17,7 +18,17 @@ const plan: DailyPlan = {
   puzzleRating: 1500,
   ratingMin: 1400,
   ratingMax: 1600,
-  settings: { review: 50, rating: 5, calculation: 5, blind: 5, hanging: 5 },
+  settings: {
+    review: 50,
+    rating: 5,
+    calculation: 5,
+    blind: 5,
+    hanging: 5,
+    endgameEnabled: true,
+    endgameMaterialFamily: 'KPvK',
+    endgameSide: 'white',
+    endgameObjective: 'win',
+  },
   settingsAppliedToCurrentPlan: true,
   needsReconnect: false,
   counts: {
@@ -30,6 +41,7 @@ const plan: DailyPlan = {
     calculation: { total: 5, completed: 0, solved: 0, failed: 0 },
     blind: { total: 5, completed: 0, solved: 0, failed: 0 },
     hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
+    endgame: { total: 0, completed: 0, solved: 0, failed: 0 },
   },
   items: [
     {
@@ -124,6 +136,10 @@ describe('DailyPlanPage', () => {
     expect(document.body.textContent).toContain('Full calculation');
     expect(document.body.textContent).toContain('Blind tactics');
     expect(document.body.textContent).toContain('Hanging pieces');
+    expect(document.body.textContent).toContain('Weekly endgame');
+    expect(document.querySelectorAll('#daily-plan-endgame-family option')).toHaveLength(
+      ENDGAME_GENERATED_MATERIAL_FAMILIES.length,
+    );
     expect(document.body.textContent).not.toContain('p1');
     expect(document.body.textContent).not.toContain('r1');
     expect(document.body.textContent).not.toContain('c1');
@@ -143,12 +159,27 @@ describe('DailyPlanPage', () => {
     const rating = document.querySelector<HTMLInputElement>('#daily-plan-rating')!;
     rating.value = '3';
     rating.dispatchEvent(new Event('input', { bubbles: true }));
+    const family = document.querySelector<HTMLSelectElement>('#daily-plan-endgame-family')!;
+    family.value = 'KQvK';
+    family.dispatchEvent(new Event('change', { bubbles: true }));
+    const side = document.querySelector<HTMLSelectElement>('#daily-plan-endgame-side')!;
+    side.value = 'black';
+    side.dispatchEvent(new Event('change', { bubbles: true }));
+    const objective = document.querySelector<HTMLSelectElement>('#daily-plan-endgame-objective')!;
+    objective.value = 'draw';
+    objective.dispatchEvent(new Event('change', { bubbles: true }));
     document.querySelector<HTMLButtonElement>('button.btn-primary.mt-3')!.click();
 
     await vi.waitFor(() =>
       expect(apiPost).toHaveBeenCalledWith('/settings', {
         date: plan.date,
-        settings: { ...plan.settings, rating: 3 },
+        settings: {
+          ...plan.settings,
+          rating: 3,
+          endgameMaterialFamily: 'KQvK',
+          endgameSide: 'black',
+          endgameObjective: 'draw',
+        },
       }),
     );
     expect(document.body.textContent).toContain('Settings saved and applied to today’s plan.');
@@ -172,6 +203,7 @@ describe('DailyPlanPage', () => {
         calculation: { total: 0, completed: 0, solved: 0, failed: 0 },
         blind: { total: 0, completed: 0, solved: 0, failed: 0 },
         hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
+        endgame: { total: 0, completed: 0, solved: 0, failed: 0 },
       },
       items: plan.items.slice(0, 2),
     });

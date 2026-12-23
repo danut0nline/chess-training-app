@@ -16,6 +16,8 @@ import { loadFor, loadPlan, loadSummaryFor, parseKind } from './serving.ts';
 import { getPlan, saveSettings } from './store.ts';
 import { validateSettingsUpdate } from './validation.ts';
 import { handleHangingAttempt, handlePlanAttempt, type AttemptDeps } from './attempts.ts';
+import { getEndgameChallenge } from '../endgameRepository.ts';
+import { resetUnattemptedWeeklyEndgame } from './endgame.ts';
 
 export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fetch }): Hono<Env> {
   const { db, config, fetch: fetchImpl } = deps;
@@ -47,8 +49,6 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     if ('error' in parsed) return c.json({ error: parsed.error }, 422);
 
     const userId = c.get('user').id;
-    await saveSettings(db, userId, parsed.settings);
-
     const existing = await getPlan(db, userId, parsed.date);
     let appliedToCurrentPlan = true;
     if (existing) {
@@ -58,6 +58,13 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
         args: [userId, parsed.date],
       });
       appliedToCurrentPlan = Number(completed.rows[0]?.n ?? 0) === 0;
+    }
+    if (appliedToCurrentPlan) {
+      await resetUnattemptedWeeklyEndgame(db, userId, parsed.settings);
+    }
+    await saveSettings(db, userId, parsed.settings);
+
+    if (existing) {
       if (appliedToCurrentPlan) {
         await db.batch(
           [
@@ -143,6 +150,20 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
           index: position + 1,
           total: plan.counts.total,
           hanging,
+        },
+      } satisfies DailyPlanNext);
+    }
+    if (kind === 'endgame') {
+      const challenge = await getEndgameChallenge(db, puzzleId);
+      if (!challenge) return c.json({ error: 'Weekly endgame challenge missing from daily plan' }, 500);
+      return c.json({
+        done: false,
+        plan,
+        endgame: {
+          challengeId: puzzleId,
+          position,
+          index: position + 1,
+          total: plan.counts.total,
         },
       } satisfies DailyPlanNext);
     }

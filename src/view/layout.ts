@@ -94,6 +94,7 @@ const endpointNav = () =>
         navItem('/endpoint/blind', 'Blind tactics'),
         navItem('/endpoint/review', 'Puzzle review'),
         navItem('/endpoint/hanging', "Don't hang your pieces"),
+        navItem('/endpoint/endgame', 'Endgame training'),
       ]),
     ]),
     ...endpoints
@@ -105,6 +106,7 @@ const endpointNav = () =>
             '/endpoint/blind',
             '/endpoint/review',
             '/endpoint/hanging',
+            '/endpoint/endgame',
             '/endpoint/stats',
             '/endpoint/help',
           ].includes(e.path),
