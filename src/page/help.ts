@@ -96,6 +96,35 @@ export class Help {
           ),
         ]),
 
+        section('Endgame training', '/endpoint/endgame', [
+          h(
+            'p',
+            'Practice generated king-and-pawn endings in the KPvK and KvKP material families. Choose which side to train and whether to aim for a win or a draw-or-better result.',
+          ),
+          h('ul', [
+            h('li', [
+              h('strong', 'Syzygy only: '),
+              'positions are generated for your session and checked against the Syzygy tablebase. Opponent replies and result verification also use Syzygy; there is no puzzle corpus or engine fallback.',
+            ]),
+            h('li', [
+              h('strong', 'Play: '),
+              'make legal moves on the board. The opponent automatically plays Syzygy’s best reply. You can reveal the best move, restart, or give up.',
+            ]),
+            h('li', [
+              h('strong', 'Results: '),
+              'attempts are replayed and validated by the server before they are saved. Your position progress and recent sessions are kept with your account.',
+            ]),
+            h('li', [
+              h('strong', 'Move limit: '),
+              'each attempt is limited to 32 plies. Give up to save a partial attempt, or restart to begin a new one.',
+            ]),
+          ]),
+          h(
+            'p.text-body-secondary',
+            'Draw objectives use Syzygy’s 50-move-rule interpretation. If the tablebase service is unavailable or cannot support a sampled position, retry later; no other evaluation source is used.',
+          ),
+        ]),
+
         section('Blind tactics', '/endpoint/blind', [
           h(
             'p',

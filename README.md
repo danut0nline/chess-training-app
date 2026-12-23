@@ -89,6 +89,12 @@ The **Don't hang your pieces** endpoint (`/endpoint/hanging`) is a fast-paced dr
 
 Timed runs last five minutes and feed a personal-bests leaderboard (press `f` in a run); untimed runs are for practice only. Every answer is validated on the server, so the score reflects the exercises actually solved.
 
+## Endgame training
+
+The **Endgame training** endpoint (`/endpoint/endgame`) generates king-and-pawn vs. king positions in the `KPvK` and `KvKP` families. Choose the side to train and a win or draw objective. Positions are sampled for each session, not selected from a preset puzzle catalog.
+
+Syzygy is the only position-evaluation and opponent-move source: the app checks each generated position against the Lichess tablebase, plays its best reply, and verifies submitted attempts on the server. There is no imported puzzle corpus or engine fallback. Draw objectives follow Syzygy's 50-move-rule interpretation; you can reveal the best move, restart, or give up. Each attempt is limited to 32 plies, and saved results appear in your per-account position progress and recent sessions.
+
 ## Lichess puzzle sync and stats
 
 Woodpecker automatically submits the first attempt of each puzzle in a run (solved or failed) to your Lichess puzzle history as a rated puzzle result. Later repetitions are practice and are not re-sent. Failed submissions stay pending and are retried on the next attempt or with the **Retry pending** action on the run page.
