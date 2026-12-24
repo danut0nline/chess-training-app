@@ -28,6 +28,23 @@ const validChallenge = () => {
   return result.value;
 };
 
+const makeChallenge = (
+  materialFamily: string,
+  fen: string,
+  objective: 'win' | 'draw',
+  wdl: -2 | -1 | 0 | 1 | 2,
+) => {
+  const result = validateEndgameChallenge({
+    materialFamily,
+    fen,
+    objective,
+    sideToTrain: 'white',
+    tablebase: { source: 'syzygy', wdl, dtz: 1 },
+  });
+  if (!result.ok) throw new Error('Invalid challenge fixture.');
+  return result.value;
+};
+
 describe('endgame persistence', () => {
   it('migrates repeatedly and persists canonical challenge data idempotently', async () => {
     const db = createDb('file::memory:');
@@ -248,6 +265,112 @@ describe('endgame persistence', () => {
     expect(await listEndgameAttempts(db, 'bob', challenge.challengeId)).toHaveLength(1);
     expect((await getEndgameOverview(db, 'alice')).recentAttempts[0]?.trainingMoveCount).toBe(1);
     expect((await getEndgameOverview(db, 'alice')).recentAttempts[0]?.optimalMoveCount).toBe(1);
+  });
+
+  it('aggregates progress by family and objective using only the authenticated user attempts', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    const winChallenge = validChallenge();
+    const drawChallenge = makeChallenge('KPvK', '7k/8/5K2/8/4P3/8/8/8 w - - 0 1', 'draw', 0);
+    const queenChallenge = makeChallenge('KQvK', '7k/8/5KQ1/8/8/8/8/8 w - - 0 1', 'win', 2);
+    await saveEndgameChallenge(db, winChallenge, 100, 2);
+    await saveEndgameChallenge(db, drawChallenge, 100);
+    await saveEndgameChallenge(db, queenChallenge, 100);
+
+    const record = (
+      userId: string,
+      id: string,
+      challengeId: string,
+      result: EndgameAttemptInput['result'],
+      startedAt: number,
+      durationMs: number,
+      moves: string[],
+    ) =>
+      recordEndgameAttempt(db, {
+        id,
+        userId,
+        challengeId,
+        result,
+        startedAt,
+        durationMs,
+        moves,
+        optimal: false,
+        submission: {
+          id,
+          challengeId,
+          moves,
+          durationMs,
+          abandoned: result === 'abandoned',
+        },
+      });
+
+    await record('alice', 'win-solved-1', winChallenge.challengeId, 'solved', 1_000, 1_000, ['e4e5']);
+    await record('alice', 'win-solved-2', winChallenge.challengeId, 'solved', 2_000, 3_000, [
+      'e4e5',
+      'h8h7',
+      'e5e6',
+    ]);
+    await record('alice', 'win-abandoned', winChallenge.challengeId, 'abandoned', 3_000, 7_000, ['e4e5']);
+    await record('alice', 'win-failed', winChallenge.challengeId, 'failed', 4_000, 8_000, []);
+    await record('alice', 'draw-failed', drawChallenge.challengeId, 'failed', 5_000, 2_000, []);
+    await record('alice', 'queen-solved', queenChallenge.challengeId, 'solved', 6_000, 4_000, ['e4e5']);
+    await record('bob', 'bob-win', winChallenge.challengeId, 'solved', 7_000, 500, ['e4e5']);
+
+    const overview = await getEndgameOverview(db, 'alice');
+    expect(overview.families).toEqual([
+      { materialFamily: 'KPvK', positionsAttempted: 2, positionsSolved: 1, attempts: 5, solved: 2 },
+      { materialFamily: 'KQvK', positionsAttempted: 1, positionsSolved: 1, attempts: 1, solved: 1 },
+    ]);
+    const win = overview.breakdowns.find(
+      breakdown => breakdown.materialFamily === 'KPvK' && breakdown.objective === 'win',
+    );
+    expect(win).toMatchObject({
+      positionsAttempted: 1,
+      positionsSolved: 1,
+      attempts: 4,
+      solved: 2,
+      solveRate: 0.5,
+      retainedAttempts: 4,
+      abandoned: 1,
+      abandonRate: 0.25,
+      medianSolvedDurationMs: 2_000,
+      solvedDurationSampleSize: 2,
+      medianSolvedTrainingMoveCount: 1.5,
+      medianSolvedOptimalMoveCount: 2,
+      moveComparisonSampleSize: 2,
+    });
+
+    const draw = overview.breakdowns.find(
+      breakdown => breakdown.materialFamily === 'KPvK' && breakdown.objective === 'draw',
+    );
+    expect(draw).toMatchObject({
+      attempts: 1,
+      solved: 0,
+      solveRate: 0,
+      retainedAttempts: 1,
+      abandoned: 0,
+      solvedDurationSampleSize: 0,
+      moveComparisonSampleSize: 0,
+    });
+    expect(draw).not.toHaveProperty('medianSolvedDurationMs');
+    expect(draw).not.toHaveProperty('medianSolvedOptimalMoveCount');
+
+    const queenWin = overview.breakdowns.find(
+      breakdown => breakdown.materialFamily === 'KQvK' && breakdown.objective === 'win',
+    );
+    expect(queenWin).toMatchObject({ attempts: 1, solved: 1, positionsSolved: 1 });
+    expect(overview.recentAttempts.every(attempt => attempt.id !== 'bob-win')).toBe(true);
+
+    const bobOverview = await getEndgameOverview(db, 'bob');
+    expect(bobOverview.breakdowns).toHaveLength(1);
+    expect(bobOverview.breakdowns[0]).toMatchObject({
+      materialFamily: 'KPvK',
+      objective: 'win',
+      attempts: 1,
+      solved: 1,
+      medianSolvedDurationMs: 500,
+    });
+    expect(bobOverview.positions).toHaveLength(1);
   });
 
   it('does not record attempts for unknown challenge identities', async () => {

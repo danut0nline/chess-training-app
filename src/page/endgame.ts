@@ -18,6 +18,9 @@ const FAMILIES_BY_PIECE_COUNT = ENDGAME_GENERATED_MATERIAL_FAMILIES.reduce((grou
   return groups;
 }, new Map<number, string[]>());
 
+const formatMoveMedian = (count: number): string =>
+  Number.isInteger(count) ? String(count) : count.toFixed(1);
+
 export class EndgamePage {
   readonly app: App;
   request: EndgameGenerationRequest = {
@@ -269,13 +272,57 @@ export class EndgamePage {
                     h('h3.h6.card-title', formatEndgameMaterialFamily(family.materialFamily)),
                     h(
                       'p.mb-0',
-                      `${family.positionsSolved} of ${family.positionsAttempted} positions solved · ${family.solved} solves in ${family.attempts} attempts`,
+                      `${family.positionsSolved} of ${family.positionsAttempted} positions solved · ${family.solved} solves in ${family.attempts} attempts (${family.attempts ? Math.round((family.solved / family.attempts) * 100) : 0}% solve rate)`,
                     ),
                   ]),
                 ]),
               ]),
             ),
           ),
+      this.progress.breakdowns?.length
+        ? h('div.card.mb-3', [
+            h('div.card-body', [
+              h('h3.h6', 'Progress by material family and objective'),
+              h(
+                'p.text-body-secondary',
+                'Solve rate is solved attempts divided by all attempts; position progress counts unique positions. Duration and move medians use valid solved attempts from up to 1,000 retained sessions. The Syzygy reference is the canonical best-play trainee-move count for those exact positions, not a difficulty rating. Abandon rate uses retained attempts; reveal actions are not tracked separately.',
+              ),
+              h(
+                'ul.list-group.list-group-flush',
+                this.progress.breakdowns.map(breakdown =>
+                  h('li.list-group-item.px-0', [
+                    h(
+                      'h4.h6',
+                      `${formatEndgameMaterialFamily(breakdown.materialFamily)} · ${breakdown.objective === 'win' ? 'Win' : 'Draw'}`,
+                    ),
+                    h(
+                      'p.mb-1',
+                      `${breakdown.solved} of ${breakdown.attempts} attempts solved (${Math.round(breakdown.solveRate * 100)}% solve rate) · ${breakdown.positionsSolved} of ${breakdown.positionsAttempted} positions solved`,
+                    ),
+                    h(
+                      'p.mb-1.text-body-secondary',
+                      breakdown.abandonRate === undefined
+                        ? 'Abandon rate unavailable (no retained attempts).'
+                        : `Abandon rate: ${Math.round(breakdown.abandonRate * 100)}% (${breakdown.abandoned} of ${breakdown.retainedAttempts} retained attempts)`,
+                    ),
+                    h(
+                      'p.mb-1.text-body-secondary',
+                      breakdown.medianSolvedDurationMs === undefined
+                        ? 'Median solve duration unavailable (no valid solved attempts in retained history).'
+                        : `Median solve duration: ${formatDuration(breakdown.medianSolvedDurationMs)} (${breakdown.solvedDurationSampleSize} valid solved attempts)`,
+                    ),
+                    h(
+                      'p.mb-0.text-body-secondary',
+                      breakdown.moveComparisonSampleSize === 0
+                        ? 'Trainee move count vs Syzygy reference unavailable (no valid solved attempts with a canonical reference).'
+                        : `Median trainee moves: ${formatMoveMedian(breakdown.medianSolvedTrainingMoveCount!)} · median canonical Syzygy reference: ${formatMoveMedian(breakdown.medianSolvedOptimalMoveCount!)} (${breakdown.moveComparisonSampleSize} valid solved attempts)`,
+                    ),
+                  ]),
+                ),
+              ),
+            ]),
+          ])
+        : undefined,
       this.progress.positions.length
         ? h('div.card.mb-3', [
             h('div.card-body', [

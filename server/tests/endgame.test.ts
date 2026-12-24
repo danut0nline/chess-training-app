@@ -714,6 +714,11 @@ describe('authenticated endgame API', () => {
     const bobProgress = await app.request('http://localhost/api/endgame/progress', {
       headers: { Cookie: bobCookie },
     });
-    expect(await bobProgress.json()).toEqual({ families: [], positions: [], recentAttempts: [] });
+    expect(await bobProgress.json()).toEqual({
+      families: [],
+      breakdowns: [],
+      positions: [],
+      recentAttempts: [],
+    });
   });
 });

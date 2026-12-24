@@ -137,6 +137,24 @@ export interface EndgameFamilyProgress {
   solved: number;
 }
 
+export interface EndgameProgressBreakdown {
+  materialFamily: GeneratedMaterialFamily;
+  objective: EndgameObjective;
+  positionsAttempted: number;
+  positionsSolved: number;
+  attempts: number;
+  solved: number;
+  solveRate: number;
+  retainedAttempts: number;
+  abandoned: number;
+  abandonRate?: number;
+  medianSolvedDurationMs?: number;
+  solvedDurationSampleSize: number;
+  medianSolvedTrainingMoveCount?: number;
+  medianSolvedOptimalMoveCount?: number;
+  moveComparisonSampleSize: number;
+}
+
 export interface EndgamePositionProgress {
   challenge: EndgameChallenge;
   attempts: number;
@@ -159,6 +177,7 @@ export interface EndgameRecentAttempt {
 
 export interface EndgameProgressResponse {
   families: EndgameFamilyProgress[];
+  breakdowns: EndgameProgressBreakdown[];
   positions: EndgamePositionProgress[];
   recentAttempts: EndgameRecentAttempt[];
 }
