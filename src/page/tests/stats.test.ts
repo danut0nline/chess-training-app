@@ -60,6 +60,15 @@ const sampleAppRating: AppRatingOverview = {
     { module: 'review', games: 3, wins: 2, losses: 1 },
     { module: 'hanging', games: 3, wins: 2, losses: 1 },
   ],
+  skillTypes: [
+    { skillType: 'normalTactics', rating: 1500, ratingDeviation: 350, games: 0, wins: 0, losses: 0 },
+    { skillType: 'fullCalculation', rating: 1500, ratingDeviation: 350, games: 0, wins: 0, losses: 0 },
+    { skillType: 'blindTactics', rating: 1500, ratingDeviation: 350, games: 0, wins: 0, losses: 0 },
+    { skillType: 'hangingAfterMove', rating: 1500, ratingDeviation: 350, games: 0, wins: 0, losses: 0 },
+    { skillType: 'hangingAfterVariation', rating: 1500, ratingDeviation: 350, games: 0, wins: 0, losses: 0 },
+    { skillType: 'undefendedPieces', rating: 1500, ratingDeviation: 350, games: 0, wins: 0, losses: 0 },
+  ],
+  legacyUnclassified: { games: 0, wins: 0, losses: 0 },
 };
 
 const sampleEndgameProgress: EndgameProgressResponse = {

@@ -17,7 +17,7 @@ import {
 } from './submissions.ts';
 import { seededShuffle } from './random.ts';
 import { queueFailedPuzzleStatement } from './review.ts';
-import { ratingEventStatements } from './rating.ts';
+import { ratingEventKey, ratingEventStatements, skillTypeForWoodpeckerMode } from './rating.ts';
 import { THEMES } from '../shared/woodpecker.ts';
 import type {
   AttemptInput,
@@ -494,6 +494,8 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     if (String(run.status) !== 'active') return c.json({ error: 'Run is finished' }, 409);
     const set = await getSet(c.get('user').id, String(run.set_id));
     if (!set) return c.json({ error: 'Not found' }, 404);
+    const skillType = skillTypeForWoodpeckerMode(String(set.mode));
+    if (!skillType) return c.json({ error: 'Unsupported Woodpecker mode' }, 500);
 
     const json = await readJsonBody(c);
     if ('response' in json) return json.response;
@@ -567,6 +569,8 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
             attemptId,
             c.get('user').id,
             'woodpecker',
+            skillType,
+            ratingEventKey('woodpecker', c.get('user').id, `${String(run.id)}:${parsed.puzzleId}`),
             puzzle.rating,
             puzzle.ratingDeviation,
             parsed.result === 'solved',

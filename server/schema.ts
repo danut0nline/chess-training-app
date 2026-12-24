@@ -284,6 +284,8 @@ export const SCHEMA: string[] = [
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
     module TEXT NOT NULL,
+    dedupe_key TEXT,
+    skill_type TEXT NOT NULL DEFAULT 'unclassified',
     puzzle_rating INTEGER NOT NULL,
     puzzle_deviation REAL NOT NULL DEFAULT 0,
     score INTEGER NOT NULL,
@@ -302,6 +304,18 @@ export const SCHEMA: string[] = [
     modules TEXT NOT NULL DEFAULT '{}',
     last_event_id TEXT,
     updated_at INTEGER
+  )`,
+  `CREATE TABLE IF NOT EXISTS app_rating_skill_state (
+    user_id TEXT NOT NULL,
+    skill_type TEXT NOT NULL,
+    rating REAL NOT NULL,
+    deviation REAL NOT NULL,
+    volatility REAL NOT NULL,
+    games INTEGER NOT NULL DEFAULT 0,
+    wins INTEGER NOT NULL DEFAULT 0,
+    last_event_id TEXT,
+    updated_at INTEGER,
+    PRIMARY KEY (user_id, skill_type)
   )`,
   `CREATE TABLE IF NOT EXISTS endgame_challenges (
     challenge_id TEXT PRIMARY KEY,

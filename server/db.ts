@@ -107,4 +107,143 @@ export async function migrate(db: Db): Promise<void> {
   if (!endgameReceiptOptimalColumns.rows.some(row => String(row.name) === 'optimal')) {
     await db.execute(`ALTER TABLE endgame_attempt_receipts ADD COLUMN optimal INTEGER NOT NULL DEFAULT 0`);
   }
+  const ratingEventColumns = await db.execute(`PRAGMA table_info('app_rating_events')`);
+  if (!ratingEventColumns.rows.some(row => String(row.name) === 'dedupe_key')) {
+    await db.execute(`ALTER TABLE app_rating_events ADD COLUMN dedupe_key TEXT`);
+  }
+  if (!ratingEventColumns.rows.some(row => String(row.name) === 'skill_type')) {
+    await db.execute(
+      `ALTER TABLE app_rating_events ADD COLUMN skill_type TEXT NOT NULL DEFAULT 'unclassified'`,
+    );
+  }
+  await db.execute(
+    `CREATE INDEX IF NOT EXISTS idx_app_rating_events_user_skill
+     ON app_rating_events(user_id, skill_type, played_at, id)`,
+  );
+  await db.execute(
+    `CREATE INDEX IF NOT EXISTS idx_app_rating_events_user_module
+     ON app_rating_events(user_id, module, played_at, id)`,
+  );
+  await db.execute(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_app_rating_events_dedupe
+     ON app_rating_events(dedupe_key)`,
+  );
+  await backfillRatingSkillTypes(db);
 }
+
+const backfillRatingSkillTypes = async (db: Db): Promise<void> => {
+  // Only infer a type from authoritative source records. Unmatched/ambiguous
+  // events retain the explicit legacy marker and remain part of the pooled rating.
+  await db.execute({
+    sql: `UPDATE app_rating_events
+          SET skill_type = CASE
+            WHEN (SELECT kind FROM daily_plan_attempts a
+                  WHERE a.id = app_rating_events.id AND a.user_id = app_rating_events.user_id) = 'rating'
+              THEN 'normalTactics'
+            WHEN (SELECT kind FROM daily_plan_attempts a
+                  WHERE a.id = app_rating_events.id AND a.user_id = app_rating_events.user_id) = 'review'
+              THEN 'normalTactics'
+            WHEN EXISTS (SELECT 1 FROM review_attempts a
+                         WHERE a.id = app_rating_events.id AND a.user_id = app_rating_events.user_id)
+              THEN 'normalTactics'
+            WHEN (SELECT kind FROM daily_plan_attempts a
+                  WHERE a.id = app_rating_events.id AND a.user_id = app_rating_events.user_id) = 'calculation'
+              THEN 'fullCalculation'
+            WHEN (SELECT kind FROM daily_plan_attempts a
+                  WHERE a.id = app_rating_events.id AND a.user_id = app_rating_events.user_id) = 'blind'
+              THEN 'blindTactics'
+            WHEN (SELECT type FROM daily_plan_hanging_exercises h
+                  WHERE h.id = app_rating_events.id AND h.user_id = app_rating_events.user_id) = 'oneMoveBlunder'
+              THEN 'hangingAfterMove'
+            WHEN (SELECT type FROM daily_plan_hanging_exercises h
+                  WHERE h.id = app_rating_events.id AND h.user_id = app_rating_events.user_id) = 'variationBlunder'
+              THEN 'hangingAfterVariation'
+            WHEN (SELECT type FROM daily_plan_hanging_exercises h
+                  WHERE h.id = app_rating_events.id AND h.user_id = app_rating_events.user_id) = 'loosePieces'
+              THEN 'undefendedPieces'
+            ELSE skill_type
+          END
+          WHERE module = 'dailyPlan' AND skill_type = 'unclassified'
+            AND (
+              EXISTS (SELECT 1 FROM daily_plan_attempts a
+                      WHERE a.id = app_rating_events.id AND a.user_id = app_rating_events.user_id
+                        AND a.kind IN ('rating', 'review', 'calculation', 'blind'))
+              OR EXISTS (SELECT 1 FROM review_attempts a
+                         WHERE a.id = app_rating_events.id AND a.user_id = app_rating_events.user_id)
+              OR EXISTS (SELECT 1 FROM daily_plan_hanging_exercises h
+                         WHERE h.id = app_rating_events.id AND h.user_id = app_rating_events.user_id
+                           AND h.type IN ('oneMoveBlunder', 'variationBlunder', 'loosePieces'))
+            )`,
+  });
+  await db.execute({
+    sql: `UPDATE app_rating_events
+          SET skill_type = CASE (
+            SELECT i.kind FROM solve_attempts a
+            JOIN solve_sessions s ON s.id = a.session_id AND s.user_id = app_rating_events.user_id
+            JOIN solve_session_items i
+              ON i.session_id = a.session_id AND i.puzzle_id = a.puzzle_id
+            WHERE a.id = app_rating_events.id AND a.user_id = app_rating_events.user_id
+          )
+            WHEN 'normal' THEN 'normalTactics'
+            WHEN 'calculation' THEN 'fullCalculation'
+            ELSE skill_type
+          END
+          WHERE module = 'solve' AND skill_type = 'unclassified'
+            AND EXISTS (
+              SELECT 1 FROM solve_attempts a
+              JOIN solve_sessions s ON s.id = a.session_id AND s.user_id = app_rating_events.user_id
+              JOIN solve_session_items i
+                ON i.session_id = a.session_id AND i.puzzle_id = a.puzzle_id
+              WHERE a.id = app_rating_events.id AND a.user_id = app_rating_events.user_id
+                AND i.kind IN ('normal', 'calculation')
+            )`,
+  });
+  await db.execute({
+    sql: `UPDATE app_rating_events
+          SET skill_type = CASE (
+            SELECT s.mode FROM attempts a
+            JOIN runs r ON r.id = a.run_id AND r.user_id = app_rating_events.user_id
+            JOIN sets s ON s.id = r.set_id AND s.user_id = app_rating_events.user_id
+            WHERE a.id = app_rating_events.id
+          )
+            WHEN 'normal' THEN 'normalTactics'
+            WHEN 'completeCalculation' THEN 'fullCalculation'
+            ELSE skill_type
+          END
+          WHERE module = 'woodpecker' AND skill_type = 'unclassified'
+            AND EXISTS (
+              SELECT 1 FROM attempts a
+              JOIN runs r ON r.id = a.run_id AND r.user_id = app_rating_events.user_id
+              JOIN sets s ON s.id = r.set_id AND s.user_id = app_rating_events.user_id
+              WHERE a.id = app_rating_events.id AND s.mode IN ('normal', 'completeCalculation')
+            )`,
+  });
+  await db.execute({
+    sql: `UPDATE app_rating_events SET skill_type = 'normalTactics'
+          WHERE module = 'review' AND skill_type = 'unclassified'
+            AND EXISTS (
+              SELECT 1 FROM review_attempts a
+              WHERE a.id = app_rating_events.id AND a.user_id = app_rating_events.user_id
+            )`,
+  });
+  await db.execute({
+    sql: `UPDATE app_rating_events
+          SET skill_type = CASE (
+            SELECT e.type FROM hanging_exercises e
+            JOIN hanging_runs r ON r.id = e.run_id AND r.user_id = app_rating_events.user_id
+            WHERE e.id = app_rating_events.id
+          )
+            WHEN 'oneMoveBlunder' THEN 'hangingAfterMove'
+            WHEN 'variationBlunder' THEN 'hangingAfterVariation'
+            WHEN 'loosePieces' THEN 'undefendedPieces'
+            ELSE skill_type
+          END
+          WHERE module = 'hanging' AND skill_type = 'unclassified'
+            AND EXISTS (
+              SELECT 1 FROM hanging_exercises e
+              JOIN hanging_runs r ON r.id = e.run_id AND r.user_id = app_rating_events.user_id
+              WHERE e.id = app_rating_events.id
+                AND e.type IN ('oneMoveBlunder', 'variationBlunder', 'loosePieces')
+            )`,
+  });
+};

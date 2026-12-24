@@ -150,7 +150,7 @@ describe('CSRF guard', () => {
 
 describe('woodpecker', () => {
   it('creates a set, runs it to completion and reports weaknesses', async () => {
-    const { app } = await setup();
+    const { app, db } = await setup();
     const cookie = await login(app);
 
     const created = await app.request(
@@ -238,6 +238,13 @@ describe('woodpecker', () => {
     expect(report.rounds).toHaveLength(2);
     expect(report.themes[0].theme).toBe('fork');
     expect(report.weaknesses[0].theme).toBe('fork');
+    const ratings = await db.execute({
+      sql: `SELECT module, skill_type, COUNT(*) AS games FROM app_rating_events
+            WHERE user_id = 'alice' GROUP BY module, skill_type`,
+    });
+    expect(ratings.rows.map(row => [String(row.module), String(row.skill_type), Number(row.games)])).toEqual([
+      ['woodpecker', 'normalTactics', 3],
+    ]);
 
     const details = await jsonOf<{ set: WoodpeckerSet; runs: Run[] }>(
       await app.request(`http://localhost/api/woodpecker/sets/${set.id}`, authed(cookie)),

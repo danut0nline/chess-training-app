@@ -752,6 +752,21 @@ describe('daily plan api', () => {
       hanging: { total: 5, completed: 5, solved: 5, failed: 0 },
     });
 
+    const skillTotals = await db.execute({
+      sql: `SELECT module, skill_type, COUNT(*) AS games FROM app_rating_events
+            WHERE user_id = 'alice' GROUP BY module, skill_type ORDER BY skill_type`,
+    });
+    expect(
+      skillTotals.rows.map(row => [String(row.module), String(row.skill_type), Number(row.games)]),
+    ).toEqual([
+      ['dailyPlan', 'blindTactics', 5],
+      ['dailyPlan', 'fullCalculation', 5],
+      ['dailyPlan', 'hangingAfterMove', 2],
+      ['dailyPlan', 'hangingAfterVariation', 2],
+      ['dailyPlan', 'normalTactics', 6],
+      ['dailyPlan', 'undefendedPieces', 1],
+    ]);
+
     const submissions = await db.execute('SELECT status FROM lichess_submissions WHERE user_id = ?', [
       'alice',
     ]);
