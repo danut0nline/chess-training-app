@@ -128,6 +128,30 @@ export async function migrate(db: Db): Promise<void> {
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_app_rating_events_dedupe
      ON app_rating_events(dedupe_key)`,
   );
+  const timingColumns = [
+    'first_move_ms',
+    'first_move_time_ms',
+    'time_to_first_move_ms',
+    'pre_first_move_ms',
+    'pre_first_move_time_ms',
+    'calculation_ms',
+    'calculation_time_ms',
+    'hidden_ply',
+    'hidden_ply_count',
+    'hidden_plies',
+    'time_limit_violated',
+    'timed_out',
+    'solution_length',
+  ];
+  for (const table of ['daily_plan_attempts', 'solve_attempts', 'attempts', 'review_attempts']) {
+    const existing = await db.execute(`PRAGMA table_info('${table}')`);
+    const names = new Set(existing.rows.map(row => String(row.name)));
+    for (const column of timingColumns) {
+      if (!names.has(column)) {
+        await db.execute(`ALTER TABLE ${table} ADD COLUMN ${column} INTEGER`);
+      }
+    }
+  }
   await backfillRatingSkillTypes(db);
 }
 
