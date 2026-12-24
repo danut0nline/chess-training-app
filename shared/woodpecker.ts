@@ -202,10 +202,19 @@ export interface WoodpeckerSetStats {
   firstTryRate?: number;
   activeCycle?: number;
   activeCycleAttempts: number;
+  // Active-cycle result metrics, distinct from aggregate set progress.
+  activeCycleAccuracy?: number;
+  activeCycleAvgMs?: number;
+  activeCycleTotalMs?: number;
+  activeCycleSecPerPuzzle?: number;
+  activeCycleStats?: WoodpeckerCycleStats;
   cyclesCompleted: number;
   // Latest cycle's speedup over cycle 1.
   speedup?: number;
   baselineAccuracy?: number;
+  // Underlying puzzle skill attribution for this source module.
+  skillType?: string;
+  puzzleType?: string;
   themes: WoodpeckerThemeDelta[];
   leeches: WoodpeckerLeech[];
   overdueReviews: number;

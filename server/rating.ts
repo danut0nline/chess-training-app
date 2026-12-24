@@ -982,6 +982,28 @@ export const ratingOverview = async (
     const tally = state.modules[module];
     return { module, games: tally.games, wins: tally.wins, losses: tally.games - tally.wins };
   });
+
+  const skillModuleRes = await db.execute({
+    sql: `SELECT skill_type, module, COUNT(*) AS games, COALESCE(SUM(score), 0) AS wins
+          FROM app_rating_events WHERE user_id = ? GROUP BY skill_type, module`,
+    args: [userId],
+  });
+  const skillModules = new Map<string, RatingModuleSummary[]>();
+  for (const row of skillModuleRes.rows) {
+    const skillType = String(row.skill_type);
+    const module = String(row.module) as RatingModule;
+    const games = toNumber(row, 'games');
+    const wins = toNumber(row, 'wins');
+    const list = skillModules.get(skillType) ?? [];
+    list.push({ module, games, wins, losses: games - wins });
+    skillModules.set(skillType, list);
+  }
+  const sourceModulesFor = (skillType: string): RatingModuleSummary[] => {
+    const present = skillModules.get(skillType) ?? [];
+    const byModule = new Map(present.map(item => [item.module, item]));
+    return MODULES.map(module => byModule.get(module) ?? { module, games: 0, wins: 0, losses: 0 });
+  };
+
   return {
     rating: Math.round(state.rating),
     ratingDeviation: Math.round(state.deviation),
@@ -992,6 +1014,7 @@ export const ratingOverview = async (
     modules,
     skillTypes: RATING_SKILL_TYPES.map((skillType, index): RatingSkillSummary => {
       const skill = skillStates[index]!;
+      const sourceModules = sourceModulesFor(skillType);
       return {
         skillType,
         rating: Math.round(skill.rating),
@@ -1000,6 +1023,9 @@ export const ratingOverview = async (
         wins: skill.wins,
         losses: skill.games - skill.wins,
         ...performance.skills[skillType],
+        modules: sourceModules,
+        sourceModules,
+        byModule: sourceModules,
       };
     }),
     legacyUnclassified,

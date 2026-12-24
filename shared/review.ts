@@ -17,11 +17,52 @@ export interface ReviewCard {
   lastReviewedAt?: number;
 }
 
+export interface ReviewStats {
+  totalCards: number;
+  due: number;
+  overdue: number;
+  overdueCount: number;
+  totalReviews: number;
+  solved: number;
+  failed: number;
+  retentionRate: number | null;
+  lapseRate: number | null;
+  lapses: number;
+  successAfterFailure: number;
+  successAfterPriorFailure: number;
+  successAfterFailureRate: number | null;
+  intervalAtSuccess: number | null;
+  medianIntervalAtSuccessDays: number | null;
+  firstTimeSuccess: number;
+  firstTimeSuccessRate: number | null;
+  retentionSuccess: number;
+  retentionSuccessRate: number | null;
+  // Underlying puzzle skill attribution for this source module.
+  skillType: string;
+  puzzleType: string;
+  sourceModule: string;
+}
+
 export interface ReviewOverview {
   due: number;
   total: number;
   nextDueAt?: number;
   cards: ReviewCard[];
+  // Retention and due/overdue metrics.
+  overdue?: number;
+  overdueCount?: number;
+  retentionRate?: number | null;
+  lapseRate?: number | null;
+  successAfterFailure?: number;
+  successAfterPriorFailure?: number;
+  successAfterFailureRate?: number | null;
+  intervalAtSuccess?: number | null;
+  medianIntervalAtSuccessDays?: number | null;
+  firstTimeSuccess?: number;
+  firstTimeSuccessRate?: number | null;
+  retentionSuccess?: number;
+  retentionSuccessRate?: number | null;
+  stats?: ReviewStats;
 }
 
 export type ReviewPuzzle = PuzzleRunItem;
