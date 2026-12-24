@@ -10,6 +10,8 @@ import type {
   RatingModuleSummary,
   RatingSkillSummary,
   RatingSkillType,
+  RatingTrendOverview,
+  RatingTrendSummary,
   RatingUnclassifiedSummary,
 } from '../shared/rating.ts';
 
@@ -19,6 +21,8 @@ const DEFAULT_VOLATILITY = 0.06;
 const SCALE = 173.7178;
 const TAU = 0.5;
 const EPSILON = 0.000001;
+const MIN_COMPARISON_ATTEMPTS = 10;
+const MAX_COMPARISON_DEVIATION = 100;
 const MODULES: RatingModule[] = ['dailyPlan', 'solve', 'woodpecker', 'review', 'hanging'];
 
 export const skillTypeForDailyPlanKind = (kind: string): RatingSkillType | undefined => {
@@ -170,6 +174,12 @@ interface SkillRatingState extends GlickoState {
   updatedAt?: number;
 }
 
+interface PerformanceAggregate {
+  games: number;
+  wins: number;
+  responseTimes: number[];
+}
+
 export type RatingStatement = { sql: string; args: (string | number | null)[] };
 
 const emptyModuleTallies = (): Record<RatingModule, ModuleTally> => {
@@ -222,6 +232,119 @@ const rowToEvent = (row: Row): RatingEvent => ({
   score: toNumber(row, 'score') >= 0.5 ? 1 : 0,
   playedAt: toNumber(row, 'played_at'),
 });
+
+const emptyPerformanceAggregate = (): PerformanceAggregate => ({ games: 0, wins: 0, responseTimes: [] });
+
+const median = (values: number[]): number | null => {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return Math.round(sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!);
+};
+
+const trend = (
+  periodDays: 30 | 90 | null,
+  startRating: number,
+  currentRating: number,
+  ratedAttempts: number,
+): RatingTrendSummary => {
+  const roundedStart = Math.round(startRating);
+  const roundedCurrent = Math.round(currentRating);
+  return {
+    periodDays,
+    startRating: roundedStart,
+    currentRating: roundedCurrent,
+    ratingChange: roundedCurrent - roundedStart,
+    ratedAttempts,
+  };
+};
+
+/** Replays rated results only to calculate historical rating movement. */
+const ratingTrends = (rows: Row[], now: number): RatingTrendOverview => {
+  const periods = [{ cutoff: now - 30 * 24 * 60 * 60 * 1000 }, { cutoff: now - 90 * 24 * 60 * 60 * 1000 }];
+  let state = initialGlickoState();
+  let allTimeAttempts = 0;
+  const starts: (number | undefined)[] = [undefined, undefined];
+  const attempts = [0, 0];
+
+  for (const row of rows) {
+    const event = rowToEvent(row);
+    for (let index = 0; index < periods.length; index++) {
+      if (event.playedAt >= periods[index]!.cutoff) {
+        starts[index] ??= state.rating;
+        attempts[index] = attempts[index]! + 1;
+      }
+    }
+    state = updateGlicko2(state, {
+      rating: event.puzzleRating,
+      deviation: event.puzzleDeviation,
+      score: event.score,
+    });
+    allTimeAttempts++;
+  }
+
+  return {
+    days30: trend(30, starts[0] ?? state.rating, state.rating, attempts[0]!),
+    days90: trend(90, starts[1] ?? state.rating, state.rating, attempts[1]!),
+    allTime: trend(null, DEFAULT_RATING, state.rating, allTimeAttempts),
+  };
+};
+
+const skillRatingTrends = (rows: Row[], skillType: RatingSkillType, now: number): RatingTrendOverview =>
+  ratingTrends(
+    rows.filter(row => String(row.skill_type) === skillType),
+    now,
+  );
+
+const ratingPerformanceRows = async (db: Db, userId: string): Promise<Row[]> => {
+  const result = await db.execute({
+    sql: `SELECT e.id, e.module, e.skill_type, e.puzzle_rating, e.puzzle_deviation, e.score, e.played_at,
+            CASE e.module
+              WHEN 'dailyPlan' THEN COALESCE(
+                (SELECT a.duration_ms FROM daily_plan_attempts a
+                 WHERE a.id = e.id AND a.user_id = e.user_id),
+                (SELECT a.duration_ms FROM review_attempts a
+                 WHERE a.id = e.id AND a.user_id = e.user_id)
+              )
+              WHEN 'solve' THEN
+                (SELECT a.duration_ms FROM solve_attempts a
+                 WHERE a.id = e.id AND a.user_id = e.user_id)
+              WHEN 'woodpecker' THEN
+                (SELECT a.duration_ms FROM attempts a
+                 JOIN runs r ON r.id = a.run_id AND r.user_id = e.user_id
+                 JOIN sets s ON s.id = r.set_id AND s.user_id = e.user_id
+                 WHERE a.id = e.id)
+              WHEN 'review' THEN
+                (SELECT a.duration_ms FROM review_attempts a
+                 WHERE a.id = e.id AND a.user_id = e.user_id)
+              ELSE NULL
+            END AS response_time_ms
+          FROM app_rating_events e
+          WHERE e.user_id = ?
+          ORDER BY e.played_at, e.id`,
+    args: [userId],
+  });
+  return result.rows;
+};
+
+const performanceSummary = (
+  aggregate: PerformanceAggregate,
+  ratingDeviation: number,
+  trends: RatingTrendOverview,
+) => {
+  const comparisonEligible =
+    aggregate.games >= MIN_COMPARISON_ATTEMPTS && ratingDeviation <= MAX_COMPARISON_DEVIATION;
+  return {
+    attempts: aggregate.games,
+    sampleSize: aggregate.games,
+    firstTrySolveRate: aggregate.games ? aggregate.wins / aggregate.games : null,
+    medianResponseTimeMs: median(aggregate.responseTimes),
+    responseTimeSampleSize: aggregate.responseTimes.length,
+    provisional: !comparisonEligible,
+    comparisonEligible,
+    trends,
+  };
+};
 
 const applySkillRatingEvent = (state: SkillRatingState, event: RatingEvent): SkillRatingState => ({
   ...updateGlicko2(state, {
@@ -514,11 +637,38 @@ export const ratingEventStatements = async (
   ];
 };
 
-export const ratingOverview = async (db: Db, userId: string): Promise<AppRatingOverview> => {
+export const ratingOverview = async (
+  db: Db,
+  userId: string,
+  now = Date.now(),
+): Promise<AppRatingOverview> => {
   const state = await syncRatingState(db, userId);
   const skillStates = await Promise.all(
     RATING_SKILL_TYPES.map(skillType => syncSkillRatingState(db, userId, skillType)),
   );
+  const performanceRows = await ratingPerformanceRows(db, userId);
+  const overallPerformance = emptyPerformanceAggregate();
+  const skillPerformance = new Map<RatingSkillType, PerformanceAggregate>(
+    RATING_SKILL_TYPES.map(skillType => [skillType, emptyPerformanceAggregate()]),
+  );
+  for (const row of performanceRows) {
+    const score = toNumber(row, 'score') >= 0.5 ? 1 : 0;
+    overallPerformance.games++;
+    overallPerformance.wins += score;
+    const skillType = String(row.skill_type) as RatingSkillType;
+    const skillAggregate = skillPerformance.get(skillType);
+    if (skillAggregate) {
+      skillAggregate.games++;
+      skillAggregate.wins += score;
+    }
+    if (row.response_time_ms != null) {
+      const duration = Number(row.response_time_ms);
+      if (Number.isFinite(duration) && duration >= 0) {
+        overallPerformance.responseTimes.push(duration);
+        skillAggregate?.responseTimes.push(duration);
+      }
+    }
+  }
   const unclassifiedRes = await db.execute({
     sql: `SELECT COUNT(*) AS games, COALESCE(SUM(score), 0) AS wins
           FROM app_rating_events WHERE user_id = ? AND skill_type = 'unclassified'`,
@@ -541,9 +691,11 @@ export const ratingOverview = async (db: Db, userId: string): Promise<AppRatingO
     games: state.games,
     wins: state.wins,
     losses: state.games - state.wins,
+    ...performanceSummary(overallPerformance, state.deviation, ratingTrends(performanceRows, now)),
     modules,
     skillTypes: RATING_SKILL_TYPES.map((skillType, index): RatingSkillSummary => {
       const skill = skillStates[index]!;
+      const performance = skillPerformance.get(skillType)!;
       return {
         skillType,
         rating: Math.round(skill.rating),
@@ -551,6 +703,11 @@ export const ratingOverview = async (db: Db, userId: string): Promise<AppRatingO
         games: skill.games,
         wins: skill.wins,
         losses: skill.games - skill.wins,
+        ...performanceSummary(
+          performance,
+          skill.deviation,
+          skillRatingTrends(performanceRows, skillType, now),
+        ),
       };
     }),
     legacyUnclassified,

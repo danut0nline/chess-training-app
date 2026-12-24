@@ -155,6 +155,155 @@ describe('app puzzle rating', () => {
     expect(overview.rating).toBe(1500);
     expect(overview.ratingDeviation).toBe(350);
     expect(overview.games).toBe(0);
+    expect(overview.attempts).toBe(0);
+    expect(overview.sampleSize).toBe(0);
+    expect(overview.firstTrySolveRate).toBeNull();
+    expect(overview.medianResponseTimeMs).toBeNull();
+    expect(overview.provisional).toBe(true);
+    expect(overview.trends.allTime.ratedAttempts).toBe(0);
+  });
+
+  it('aggregates skill performance, response-time samples and rating trends from the user-scoped ledger', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    const now = Date.now();
+    const day = 24 * 60 * 60 * 1000;
+    const attempts: {
+      id: string;
+      module: RatingModule;
+      skillType: RatingSkillType;
+      solved: boolean;
+      playedAt: number;
+      duration: number | null;
+    }[] = [
+      {
+        id: 'normal-attempt',
+        module: 'solve',
+        skillType: 'normalTactics',
+        solved: true,
+        playedAt: now - 40 * day,
+        duration: 10_000,
+      },
+      {
+        id: 'calculation-attempt',
+        module: 'dailyPlan',
+        skillType: 'fullCalculation',
+        solved: false,
+        playedAt: now - 10 * day,
+        duration: 30_000,
+      },
+      {
+        id: 'hanging-attempt',
+        module: 'hanging',
+        skillType: 'hangingAfterMove',
+        solved: true,
+        playedAt: now - 2 * day,
+        duration: null,
+      },
+    ];
+    for (const attempt of attempts) {
+      if (attempt.module === 'solve') {
+        await db.execute({
+          sql: `INSERT INTO solve_attempts
+                  (id, session_id, user_id, puzzle_id, started_at, duration_ms, result)
+                VALUES (?, 'session', 'alice', 'p1', ?, ?, ?)`,
+          args: [
+            attempt.id,
+            attempt.playedAt - attempt.duration!,
+            attempt.duration,
+            attempt.solved ? 'solved' : 'failed',
+          ],
+        });
+      } else if (attempt.module === 'dailyPlan') {
+        await db.execute({
+          sql: `INSERT INTO daily_plan_attempts
+                  (id, user_id, plan_date, puzzle_id, kind, started_at, duration_ms, result)
+                VALUES (?, 'alice', '2026-01-01', 'p2', 'calculation', ?, ?, ?)`,
+          args: [
+            attempt.id,
+            attempt.playedAt - attempt.duration!,
+            attempt.duration,
+            attempt.solved ? 'solved' : 'failed',
+          ],
+        });
+      }
+      await db.batch(
+        await ratingEventStatements(
+          db,
+          attempt.id,
+          'alice',
+          attempt.module,
+          attempt.skillType,
+          ratingEventKey(attempt.module, 'alice', attempt.id),
+          1500,
+          50,
+          attempt.solved,
+          attempt.playedAt,
+        ),
+        'write',
+      );
+    }
+
+    const overview = await ratingOverview(db, 'alice', now);
+    expect(overview.attempts).toBe(3);
+    expect(overview.sampleSize).toBe(3);
+    expect(overview.wins).toBe(2);
+    expect(overview.losses).toBe(1);
+    expect(overview.firstTrySolveRate).toBeCloseTo(2 / 3);
+    expect(overview.medianResponseTimeMs).toBe(20_000);
+    expect(overview.responseTimeSampleSize).toBe(2);
+    expect(overview.trends.days30.ratedAttempts).toBe(2);
+    expect(overview.trends.days90.ratedAttempts).toBe(3);
+    expect(overview.trends.allTime.ratedAttempts).toBe(3);
+    expect(overview.trends.allTime.currentRating).toBe(overview.rating);
+    expect(overview.modules.map(module => module.games)).toEqual([1, 1, 0, 0, 1]);
+    expect(overview.skillTypes.map(skill => [skill.skillType, skill.games, skill.firstTrySolveRate])).toEqual(
+      [
+        ['normalTactics', 1, 1],
+        ['fullCalculation', 1, 0],
+        ['blindTactics', 0, null],
+        ['hangingAfterMove', 1, 1],
+        ['hangingAfterVariation', 0, null],
+        ['undefendedPieces', 0, null],
+      ],
+    );
+    expect(overview.skillTypes[0]?.medianResponseTimeMs).toBe(10_000);
+    expect(overview.skillTypes[3]?.medianResponseTimeMs).toBeNull();
+    expect(overview.skillTypes[3]?.responseTimeSampleSize).toBe(0);
+    expect(overview.skillTypes.every(skill => skill.provisional)).toBe(true);
+    expect(overview.skillTypes.every(skill => !skill.comparisonEligible)).toBe(true);
+  });
+
+  it('marks a skill comparison-ready only after enough rated results and a lower rating deviation', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    const now = Date.now();
+    for (let index = 0; index < 20; index++) {
+      await db.batch(
+        await ratingEventStatements(
+          db,
+          `normal-${index}`,
+          'alice',
+          'solve',
+          'normalTactics',
+          ratingEventKey('solve', 'alice', `normal-${index}`),
+          1500,
+          0,
+          index % 2 === 0,
+          now - (20 - index) * 1000,
+        ),
+        'write',
+      );
+    }
+
+    const overview = await ratingOverview(db, 'alice', now);
+    const normal = overview.skillTypes[0]!;
+    expect(normal.sampleSize).toBe(20);
+    expect(normal.ratingDeviation).toBeLessThanOrEqual(100);
+    expect(normal.comparisonEligible).toBe(true);
+    expect(normal.provisional).toBe(false);
   });
 
   it('persists the running state for each event and matches a full ledger replay', async () => {
