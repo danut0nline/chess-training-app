@@ -20,20 +20,21 @@ Run every issue through the `team-orchestration` skill: each issue is a card wit
 
 1. **Preconditions**: read repo instructions; fetch open issues (the GitHub API works without `gh`); verify push and API credentials before fan-out.
 2. **Board**: shape each issue into a `team-orchestration` card (owner, scope, acceptance, merge gate) and track its branch, PR and Kanban state in a file outside the repo. Plan waves by file overlap, not fixed counts; size batches by machine capacity and conflict risk.
-3. **Worktrees**: one worktree outside the repo per issue (`git worktree add <dir> -b <branch> main`), dependencies installed before the agent starts; record the worktree on the card.
-4. **Agent contract** (self-contained prompt): worktree path and workdir rule; issue body verbatim; project conventions; the card's acceptance criteria and merge gate; verification commands; commit only (no push, branch or config changes); report format (state, summary, files, checks, risks).
+3. **Worktrees**: one worktree outside the repo per issue (`git worktree add <dir> -b <branch> main`), dependencies installed before the agent starts; record the worktree on the card. One issue means one branch, one worktree and one PR: never stack a second issue on an existing issue branch or reuse another issue's worktree.
+4. **Agent contract** (self-contained prompt): worktree path and workdir rule; issue number, title and body verbatim from the same fetch (verify the title and body match the number before working); project conventions; the card's acceptance criteria and merge gate; verification commands; commit only (no push, branch or config changes); report format (state, summary, files, checks, risks).
 5. **Integrator loop** - process each issue as it returns, not per wave, following `team-orchestration`'s review sequence:
    - move the card to Review, then independently verify against the exact reviewed ref: typecheck, full test suite (check the real exit code), per-file format check, code review, diff review, and security review when applicable
    - resolve or disposition findings with an owner before merging; push, open a PR with evidence, squash-merge
    - move the card to Merged, update the board, clean up the worktree and branch
 6. **Conflicts**: a failed merge means rebase onto main, combine both sides, re-verify, force-with-lease, retry. Delegate large rebases back to the owning agent.
-7. **Close out**: verify main, delete merged worktrees and branches, consolidate architecture notes into project memory, report.
+7. **Close out**: verify main, audit every branch and worktree created during the fan-out (each merged, closed with a recorded reason, or blocked with an owner), delete merged worktrees and branches, consolidate architecture notes into project memory, report. A finished branch left unmerged fails close-out.
 
 ## Guardrails
 
 - Never trust an agent's "all green": re-run the gate yourself.
 - Always `git status` before pushing - uncommitted fixes are silently lost.
 - Pull main before branching follow-ups.
+- Never reuse another issue's branch or worktree, and never let a completed branch end without a PR or a recorded close reason.
 - Treat a merge API "method not allowed" as conflict-or-still-computing: retry, then rebase.
 - On Windows/CRLF checkouts, check only changed files (`prettier --check <files> --end-of-line auto`) and read exit codes via `$LASTEXITCODE`, not pipelines.
 - Use UTF-8-safe tooling when rewriting source files.

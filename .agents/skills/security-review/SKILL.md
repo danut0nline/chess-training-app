@@ -11,6 +11,8 @@ Perform a **read-only, Checkmarx-inspired security scan** of this repository. Di
 ## Rules
 
 - Do not edit files, run destructive commands, probe live systems, or expose secrets.
+- Record the exact reviewed ref and base. Prefer a worktree at that ref; focused tests may be run to confirm reachability, but files must not be modified.
+- On a re-review, cover only the changed hunks and the controls they touch.
 - Use only available, read-only tools. Do not invent tool output or claim a Checkmarx scan unless Checkmarx was actually run.
 - Do not report speculative issues as confirmed vulnerabilities. Assess reachability, attacker control, impact, and mitigations.
 - Treat dependency advisories as leads; assess affected versions and reachable code.

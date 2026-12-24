@@ -95,6 +95,8 @@ Review tests and context, then inspect the implementation. Verify findings again
 
 Before relying on verification, identify the exact reviewed ref and ensure evidence comes from that ref, not uncommitted changes in another session or worktree. Record the ref and checks in the handoff.
 
+Give every reviewer a worktree at the exact reviewed ref, or a binary patch, rather than a shared worktree parked on the base commit. Reviewers may run focused tests, typecheck, and format checks on that ref, and must record the ref, the commands they ran with their results, and any verification they could not perform. Run code review and security review concurrently on the same ref; on a re-review, cover only the new commits' changed hunks and their callers.
+
 **Code-review merge gate:**
 
 - No unresolved Critical or required findings.
@@ -108,7 +110,7 @@ Before relying on verification, identify the exact reviewed ref and ensure evide
 2. **Pick execution mode**: single-agent, dynamic workflow mode, dmux/tmux, worktree fan-out, or external desktop orchestrator.
 3. **Assign boundaries**: one owner per card, clear file scope, and no overlapping writes without an integrator.
 4. **Run agents**: each agent produces evidence and handoff notes, not just code.
-5. **Review in sequence**: verify tests/build, perform code review, perform applicable focused security review, resolve or disposition findings, then complete risk and content/product checks.
+5. **Review on one ref**: verify tests/build, then run code review and the applicable focused security review in parallel against the same frozen ref. Re-review only when the ref changes, and only the changed hunks plus their callers. Resolve or disposition findings, then complete risk and content/product checks.
 6. **Merge deliberately**: one integrator resolves conflicts and updates the control pane or status artifact.
 7. **Extract reusable skill**: if the card pattern repeats, promote it into `skills/`.
 
@@ -144,6 +146,9 @@ When a card needs dynamic workflow mode:
 - **Skipped code review**: changes merge without review evidence or a clear disposition of required findings.
 - **Skipped security review**: security-sensitive changes merge without review evidence.
 - **Unverified review ref**: review or test evidence comes from a dirty or different checkout.
+- **Serial review of a moving target**: each review round runs against a new ref instead of one frozen ref, so findings chase each other.
+- **Mixed-issue branch**: two issues' changes share one branch, so neither can merge independently.
+- **Unmerged finished work**: a branch with completed changes never reaches a PR or merge, then rots or is lost.
 - **Unowned findings**: security issues are reported but have no disposition or owner.
 - **No product artifact**: the process produces docs but no runnable or publishable surface.
 

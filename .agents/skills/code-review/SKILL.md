@@ -36,6 +36,13 @@ Use best judgement when processing input.
 - When changes touch inputs, auth, storage, networking, rendering, or secrets, trace the trust boundary instead of reviewing the code in isolation
 - Check for existing style guide or conventions files (CONVENTIONS.md, AGENTS.md, .editorconfig, etc.)
 
+## Evidence and Verification
+
+- Record the exact reviewed ref (commit SHA, branch tip, or PR head) and the base you compared against.
+- Prefer reviewing in a worktree at that ref. You may run focused tests, typecheck, and format checks there; report the commands and results you actually ran.
+- Do not claim checks you did not run. If no runnable environment or ref is available, state that as a limitation.
+- On a re-review, cover only the new commits' changed hunks and their callers instead of repeating the full review.
+
 ---
 
 ## What to Look For
