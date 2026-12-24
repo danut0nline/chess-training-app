@@ -57,7 +57,8 @@ const normalizeType = (attempt: Record<string, unknown>): 'normal' | 'calculatio
   ).toLowerCase();
   if (raw.includes('blind')) return 'blind';
   if (raw.includes('calc') || raw.includes('full')) return 'calculation';
-  if (raw.includes('normal') || raw.includes('tactic')) return 'normal';
+  if (raw.includes('normal') || raw.includes('tactic') || raw.includes('rating') || raw.includes('review'))
+    return 'normal';
   if (attempt.blind === true || attempt.isBlind === true) return 'blind';
   if (attempt.calculation === true || attempt.fullCalculation === true) return 'calculation';
   return null;
@@ -88,10 +89,16 @@ const hiddenPlyOf = (attempt: Record<string, unknown>): number | null => {
 const solutionLengthOf = (attempt: Record<string, unknown>): number | null => {
   const direct = firstOf(attempt, ['solutionLength', 'solution_length', 'solutionMoves', 'solution_moves']);
   const n = toNumber(direct);
-  if (n !== null) return Math.max(1, Math.round(n));
+  if (n !== null) {
+    const rounded = Math.round(n);
+    return rounded > 0 ? rounded : null;
+  }
   const moves = firstOf(attempt, ['solution', 'moves']);
-  if (Array.isArray(moves)) return moves.length || null;
-  if (typeof moves === 'string' && moves.trim()) return moves.trim().split(/\s+/).length;
+  if (Array.isArray(moves)) return moves.length > 0 ? moves.length : null;
+  if (typeof moves === 'string' && moves.trim()) {
+    const len = moves.trim().split(/\s+/).length;
+    return len > 0 ? len : null;
+  }
   return null;
 };
 
@@ -434,13 +441,15 @@ export async function getTacticsMetrics(db: Db, userId: string): Promise<Tactics
   }
 
   const woodpeckerRes = await db.execute({
-    sql: `SELECT a.id, a.duration_ms, a.result, r.mode,
+    sql: `SELECT a.id, a.duration_ms, a.result, s.mode,
              COALESCE(a.first_move_ms, a.first_move_time_ms, a.time_to_first_move_ms) AS first_move_ms,
              COALESCE(a.pre_first_move_ms, a.pre_first_move_time_ms, a.calculation_ms, a.calculation_time_ms) AS pre_first_move_ms,
              COALESCE(a.hidden_ply, a.hidden_ply_count, a.hidden_plies) AS hidden_ply,
              COALESCE(a.time_limit_violated, a.timed_out) AS time_limit_violated,
              a.solution_length
-          FROM attempts a JOIN runs r ON r.id = a.run_id
+          FROM attempts a
+          JOIN runs r ON r.id = a.run_id
+          JOIN sets s ON s.id = r.set_id
           WHERE r.user_id = ?`,
     args: [userId],
   });
