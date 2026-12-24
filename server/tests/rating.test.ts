@@ -5,6 +5,7 @@ import { loadConfig } from '../config.ts';
 import { createDb, migrate } from '../db.ts';
 import { createSession } from '../sessions.ts';
 import {
+  consumeRatingOverviewRequest,
   initialGlickoState,
   ratingEventKey,
   ratingEventStatements,
@@ -147,6 +148,11 @@ describe('app puzzle rating', () => {
     });
 
     expect((await app.request('http://localhost/api/rating/overview')).status).toBe(401);
+    const untouchedLimit = await db.execute(
+      'SELECT request_count FROM app_rating_overview_rate_limits WHERE user_id = ?',
+      ['alice'],
+    );
+    expect(untouchedLimit.rows).toHaveLength(0);
     const response = await app.request('http://localhost/api/rating/overview', {
       headers: { Cookie: cookie },
     });
@@ -161,6 +167,48 @@ describe('app puzzle rating', () => {
     expect(overview.medianResponseTimeMs).toBeNull();
     expect(overview.provisional).toBe(true);
     expect(overview.trends.allTime.ratedAttempts).toBe(0);
+
+    const windowStartedAt = Math.floor(now / 60_000) * 60_000;
+    await db.execute({
+      sql: `INSERT INTO app_rating_overview_rate_limits (user_id, window_started_at, request_count)
+            VALUES (?, ?, 30)
+            ON CONFLICT(user_id) DO UPDATE SET
+              window_started_at = excluded.window_started_at,
+              request_count = excluded.request_count`,
+      args: ['alice', windowStartedAt],
+    });
+    const limited = await app.request('http://localhost/api/rating/overview', {
+      headers: { Cookie: cookie },
+    });
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('Retry-After')).toMatch(/^[1-9]\d*$/);
+    expect(Number(limited.headers.get('Retry-After'))).toBeLessThanOrEqual(60);
+    expect(await limited.json()).toEqual({ error: 'Too many requests' });
+  });
+
+  it('atomically limits each user to 30 overview requests per fixed minute and then resets', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    const now = Date.now();
+    const requests = await Promise.all(
+      Array.from({ length: 36 }, () => consumeRatingOverviewRequest(db, 'alice', now)),
+    );
+
+    expect(requests.filter(request => request.allowed)).toHaveLength(30);
+    expect(requests.filter(request => !request.allowed)).toHaveLength(6);
+    expect(requests.filter(request => !request.allowed).every(request => request.retryAfterSeconds > 0)).toBe(
+      true,
+    );
+    expect((await consumeRatingOverviewRequest(db, 'bob', now)).allowed).toBe(true);
+    expect((await consumeRatingOverviewRequest(db, 'alice', now + 60_000)).allowed).toBe(true);
+
+    const rows = await db.execute(
+      'SELECT user_id, window_started_at, request_count FROM app_rating_overview_rate_limits ORDER BY user_id',
+    );
+    expect(rows.rows.map(row => [String(row.user_id), Number(row.request_count)])).toEqual([
+      ['alice', 1],
+      ['bob', 1],
+    ]);
   });
 
   it('aggregates skill performance, response-time samples and rating trends from the user-scoped ledger', async () => {

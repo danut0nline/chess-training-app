@@ -28,6 +28,8 @@ const PERFORMANCE_CACHE_TTL_MS = 5 * 60 * 1000;
 const PERFORMANCE_LOCK_TTL_MS = 2 * 60 * 1000;
 const PERFORMANCE_LOCK_RENEW_INTERVAL_MS = 30 * 1000;
 const PERFORMANCE_LOCK_POLL_MS = 250;
+const RATING_OVERVIEW_RATE_WINDOW_MS = 60 * 1000;
+const RATING_OVERVIEW_RATE_LIMIT = 30;
 const MODULES: RatingModule[] = ['dailyPlan', 'solve', 'woodpecker', 'review', 'hanging'];
 
 export const skillTypeForDailyPlanKind = (kind: string): RatingSkillType | undefined => {
@@ -1005,9 +1007,51 @@ export const ratingOverview = async (
   };
 };
 
+export const consumeRatingOverviewRequest = async (
+  db: Db,
+  userId: string,
+  now = Date.now(),
+): Promise<{ allowed: boolean; retryAfterSeconds: number }> => {
+  const windowStartedAt = Math.floor(now / RATING_OVERVIEW_RATE_WINDOW_MS) * RATING_OVERVIEW_RATE_WINDOW_MS;
+  const result = await db.execute({
+    sql: `INSERT INTO app_rating_overview_rate_limits (user_id, window_started_at, request_count)
+          VALUES (?, ?, 1)
+          ON CONFLICT(user_id) DO UPDATE SET
+            request_count = CASE
+              WHEN app_rating_overview_rate_limits.window_started_at < excluded.window_started_at THEN 1
+              WHEN app_rating_overview_rate_limits.request_count < ? THEN
+                app_rating_overview_rate_limits.request_count + 1
+              ELSE app_rating_overview_rate_limits.request_count
+            END,
+            window_started_at = MAX(
+              app_rating_overview_rate_limits.window_started_at,
+              excluded.window_started_at
+            )
+          RETURNING request_count, window_started_at`,
+    args: [userId, windowStartedAt, RATING_OVERVIEW_RATE_LIMIT + 1],
+  });
+  const row = result.rows[0];
+  const requestCount = Number(row?.request_count ?? RATING_OVERVIEW_RATE_LIMIT + 1);
+  const actualWindowStart = Number(row?.window_started_at ?? windowStartedAt);
+  return {
+    allowed: requestCount <= RATING_OVERVIEW_RATE_LIMIT,
+    retryAfterSeconds: Math.max(
+      1,
+      Math.ceil((actualWindowStart + RATING_OVERVIEW_RATE_WINDOW_MS - now) / 1000),
+    ),
+  };
+};
+
 export const ratingRoutes = (deps: { db: Db }): Hono<Env> => {
   const app = new Hono<Env>();
   app.use('*', requireUser(deps.db));
-  app.get('/overview', async c => c.json(await ratingOverview(deps.db, c.get('user').id)));
+  app.get('/overview', async c => {
+    const limit = await consumeRatingOverviewRequest(deps.db, c.get('user').id);
+    if (!limit.allowed) {
+      c.header('Retry-After', String(limit.retryAfterSeconds));
+      return c.json({ error: 'Too many requests' }, 429);
+    }
+    return c.json(await ratingOverview(deps.db, c.get('user').id));
+  });
   return app;
 };
