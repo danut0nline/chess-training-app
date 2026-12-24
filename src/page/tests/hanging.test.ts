@@ -32,9 +32,9 @@ const makeRun = (overrides: Partial<HangingRun> = {}): HangingRun => ({
   score: 0,
   solved: 0,
   byType: [
-    { type: 'oneMoveBlunder', solved: 0, wrong: 0 },
-    { type: 'variationBlunder', solved: 0, wrong: 0 },
-    { type: 'loosePieces', solved: 0, wrong: 0 },
+    { type: 'oneMoveBlunder', attempts: 0, solved: 0, wrong: 0, solveRate: null },
+    { type: 'variationBlunder', attempts: 0, solved: 0, wrong: 0, solveRate: null },
+    { type: 'loosePieces', attempts: 0, solved: 0, wrong: 0, solveRate: null },
   ],
   startedAt: Date.now(),
   ...overrides,
@@ -296,9 +296,9 @@ describe("Don't hang your pieces", () => {
         solved: 4,
         finishedAt: Date.now(),
         byType: [
-          { type: 'oneMoveBlunder', solved: 2, wrong: 1 },
-          { type: 'variationBlunder', solved: 1, wrong: 0 },
-          { type: 'loosePieces', solved: 1, wrong: 2 },
+          { type: 'oneMoveBlunder', attempts: 3, solved: 2, wrong: 1, solveRate: 2 / 3 },
+          { type: 'variationBlunder', attempts: 1, solved: 1, wrong: 0, solveRate: 1 },
+          { type: 'loosePieces', attempts: 3, solved: 1, wrong: 2, solveRate: 1 / 3 },
         ],
       });
       const runPage = await renderRun(
