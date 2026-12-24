@@ -16,6 +16,7 @@ import type {
   ReviewNext,
   ReviewOverview,
   ReviewResult,
+  ReviewStats,
 } from '../shared/review.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -143,6 +144,96 @@ export const prepareReviewAttempt = (
   return { attemptId, schedule, statements };
 };
 
+const medianNumber = (values: number[]): number | null => {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!;
+};
+
+export const computeReviewStats = async (db: Db, userId: string): Promise<ReviewStats> => {
+  const now = Date.now();
+  const cardsRes = await db.execute({
+    sql: `SELECT puzzle_id, due_at, lapses, interval_days, last_result, last_reviewed_at, created_at
+          FROM review_cards WHERE user_id = ?`,
+    args: [userId],
+  });
+  const totalCards = cardsRes.rows.length;
+  const due = cardsRes.rows.filter(row => Number(row.due_at) <= now).length;
+  const overdue = cardsRes.rows.filter(row => Number(row.due_at) < now).length;
+  const lapses = cardsRes.rows.reduce((sum, row) => sum + Number(row.lapses ?? 0), 0);
+
+  const attemptsRes = await db.execute({
+    sql: `SELECT puzzle_id, started_at, result, duration_ms
+          FROM review_attempts WHERE user_id = ? ORDER BY started_at, id`,
+    args: [userId],
+  });
+  const totalReviews = attemptsRes.rows.length;
+  const solved = attemptsRes.rows.filter(row => String(row.result) === 'solved').length;
+  const failed = totalReviews - solved;
+
+  const byPuzzle = new Map<string, typeof attemptsRes.rows>();
+  for (const row of attemptsRes.rows) {
+    const puzzleId = String(row.puzzle_id);
+    const rows = byPuzzle.get(puzzleId) ?? [];
+    rows.push(row);
+    byPuzzle.set(puzzleId, rows);
+  }
+
+  let firstTimeSuccess = 0;
+  let firstTimeAttempts = 0;
+  let retentionSuccess = 0;
+  let retentionAttempts = 0;
+  let successAfterFailure = 0;
+  for (const rows of byPuzzle.values()) {
+    const ordered = [...rows].sort((a, b) => Number(a.started_at) - Number(b.started_at));
+    ordered.forEach((row, index) => {
+      const isRetention = index > 0;
+      if (isRetention) {
+        retentionAttempts++;
+        if (String(row.result) === 'solved') retentionSuccess++;
+        const previous = ordered[index - 1];
+        if (previous && String(previous.result) === 'failed' && String(row.result) === 'solved') {
+          successAfterFailure++;
+        }
+      } else {
+        firstTimeAttempts++;
+        if (String(row.result) === 'solved') firstTimeSuccess++;
+      }
+    });
+  }
+
+  const successIntervals = cardsRes.rows
+    .filter(row => String(row.last_result ?? '') === 'solved')
+    .map(row => Number(row.interval_days));
+  const intervalAtSuccess = medianNumber(successIntervals);
+
+  return {
+    totalCards,
+    due,
+    overdue,
+    overdueCount: overdue,
+    totalReviews,
+    solved,
+    failed,
+    retentionRate: totalReviews ? solved / totalReviews : null,
+    lapseRate: totalReviews ? lapses / totalReviews : null,
+    lapses,
+    successAfterFailure,
+    successAfterPriorFailure: successAfterFailure,
+    successAfterFailureRate: failed ? successAfterFailure / failed : null,
+    intervalAtSuccess,
+    medianIntervalAtSuccessDays: intervalAtSuccess,
+    firstTimeSuccess,
+    firstTimeSuccessRate: firstTimeAttempts ? firstTimeSuccess / firstTimeAttempts : null,
+    retentionSuccess,
+    retentionSuccessRate: retentionAttempts ? retentionSuccess / retentionAttempts : null,
+    skillType: 'normalTactics',
+    puzzleType: 'normalTactics',
+    sourceModule: 'review',
+  };
+};
+
 export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch }): Hono<Env> {
   const { db, config, fetch: fetchImpl } = deps;
   const app = new Hono<Env>();
@@ -193,11 +284,28 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
       db,
       res.rows.map(row => String(row.puzzle_id)),
     );
+    const stats = await computeReviewStats(db, userId);
     return c.json({
       ...counts,
       cards: res.rows.map(row => mapCard(row, themes.get(String(row.puzzle_id)) ?? [])),
+      overdue: stats.overdue,
+      overdueCount: stats.overdueCount,
+      retentionRate: stats.retentionRate,
+      lapseRate: stats.lapseRate,
+      successAfterFailure: stats.successAfterFailure,
+      successAfterPriorFailure: stats.successAfterPriorFailure,
+      successAfterFailureRate: stats.successAfterFailureRate,
+      intervalAtSuccess: stats.intervalAtSuccess,
+      medianIntervalAtSuccessDays: stats.medianIntervalAtSuccessDays,
+      firstTimeSuccess: stats.firstTimeSuccess,
+      firstTimeSuccessRate: stats.firstTimeSuccessRate,
+      retentionSuccess: stats.retentionSuccess,
+      retentionSuccessRate: stats.retentionSuccessRate,
+      stats,
     } satisfies ReviewOverview);
   });
+
+  app.get('/stats', async c => c.json(await computeReviewStats(db, c.get('user').id)));
 
   app.get('/next', async c => {
     const userId = c.get('user').id;

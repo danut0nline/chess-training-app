@@ -51,6 +51,10 @@ export interface RatingSkillSummary {
   provisional: boolean;
   comparisonEligible: boolean;
   trends: RatingTrendOverview;
+  // Source-module breakdowns for this puzzle skill.
+  modules?: RatingModuleSummary[];
+  sourceModules?: RatingModuleSummary[];
+  byModule?: RatingModuleSummary[];
 }
 
 export interface RatingUnclassifiedSummary {
