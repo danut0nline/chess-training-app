@@ -67,6 +67,7 @@ const sampleEndgameProgress: EndgameProgressResponse = {
     { materialFamily: 'KPvK', positionsAttempted: 2, positionsSolved: 1, attempts: 3, solved: 2 },
     { materialFamily: 'KQvK', positionsAttempted: 1, positionsSolved: 1, attempts: 1, solved: 1 },
   ],
+  breakdowns: [],
   positions: [],
   recentAttempts: [
     {
@@ -134,6 +135,7 @@ describe('Stats page', () => {
     vi.mocked(fetchAppRatingOverview).mockReset().mockResolvedValue(sampleAppRating);
     vi.mocked(fetchEndgameProgress).mockReset().mockResolvedValue({
       families: [],
+      breakdowns: [],
       positions: [],
       recentAttempts: [],
     });

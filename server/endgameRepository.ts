@@ -9,6 +9,7 @@ import {
 } from '../shared/endgame.ts';
 import type {
   EndgameAttemptSubmission,
+  EndgameProgressBreakdown,
   EndgameFamilyProgress,
   EndgamePositionProgress,
   EndgameProgressResponse,
@@ -457,9 +458,9 @@ function parseMoves(value: unknown): string[] | undefined {
 
 /** `userId` must be sourced from the authenticated server session. */
 export async function getEndgameOverview(db: Db, userId: string): Promise<EndgameProgressResponse> {
-  if (!validId(userId)) return { families: [], positions: [], recentAttempts: [] };
+  if (!validId(userId)) return { families: [], breakdowns: [], positions: [], recentAttempts: [] };
 
-  const [familyRows, positionRows, recentRows] = await Promise.all([
+  const [familyRows, breakdownRows, positionRows, attemptRows] = await Promise.all([
     db.execute({
       sql: `SELECT c.material_family,
                    SUM(p.attempts) AS attempts,
@@ -470,6 +471,19 @@ export async function getEndgameOverview(db: Db, userId: string): Promise<Endgam
             JOIN endgame_challenges c ON c.challenge_id = p.challenge_id
             WHERE p.user_id = ?
             GROUP BY c.material_family`,
+      args: [userId],
+    }),
+    db.execute({
+      sql: `SELECT c.material_family, c.objective,
+                   SUM(p.attempts) AS attempts,
+                   SUM(p.solved) AS solved,
+                   COUNT(*) AS positions_attempted,
+                   SUM(CASE WHEN p.solved > 0 THEN 1 ELSE 0 END) AS positions_solved
+            FROM endgame_progress p
+            JOIN endgame_challenges c ON c.challenge_id = p.challenge_id
+            WHERE p.user_id = ?
+            GROUP BY c.material_family, c.objective
+            ORDER BY c.material_family, c.objective`,
       args: [userId],
     }),
     db.execute({
@@ -491,8 +505,8 @@ export async function getEndgameOverview(db: Db, userId: string): Promise<Endgam
             JOIN endgame_challenges c ON c.challenge_id = a.challenge_id
             WHERE a.user_id = ?
             ORDER BY a.started_at DESC, a.id DESC
-            LIMIT 20`,
-      args: [userId],
+            LIMIT ?`,
+      args: [userId, MAX_RETAINED_ENDGAME_ATTEMPTS_PER_USER],
     }),
   ]);
 
@@ -507,6 +521,114 @@ export async function getEndgameOverview(db: Db, userId: string): Promise<Endgam
         solved: Number(row.solved),
       },
     ];
+  });
+
+  type BreakdownWithSamples = EndgameProgressBreakdown & {
+    durations: number[];
+    trainingMoveCounts: number[];
+    optimalMoveCounts: number[];
+  };
+  const breakdownsByGroup = new Map<string, BreakdownWithSamples>();
+  for (const row of breakdownRows.rows) {
+    if (
+      !isGeneratedMaterialFamily(row.material_family) ||
+      (row.objective !== 'win' && row.objective !== 'draw')
+    ) {
+      continue;
+    }
+    const materialFamily = row.material_family;
+    const objective = row.objective;
+    breakdownsByGroup.set(JSON.stringify([materialFamily, objective]), {
+      materialFamily,
+      objective,
+      positionsAttempted: Number(row.positions_attempted),
+      positionsSolved: Number(row.positions_solved),
+      attempts: Number(row.attempts),
+      solved: Number(row.solved),
+      solveRate: Number(row.attempts) > 0 ? Number(row.solved) / Number(row.attempts) : 0,
+      retainedAttempts: 0,
+      abandoned: 0,
+      solvedDurationSampleSize: 0,
+      moveComparisonSampleSize: 0,
+      durations: [],
+      trainingMoveCounts: [],
+      optimalMoveCounts: [],
+    });
+  }
+
+  const median = (values: number[]): number | undefined => {
+    if (values.length === 0) return undefined;
+    const sorted = [...values].sort((a, b) => a - b);
+    const middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!;
+  };
+  const recentAttempts: EndgameRecentAttempt[] = [];
+  for (const row of attemptRows.rows) {
+    const challenge = challengeFromRow(row as Record<string, unknown>);
+    const moves = parseMoves(row.moves_json);
+    const durationMs = Number(row.duration_ms);
+    if (
+      !challenge ||
+      !moves ||
+      !isAttemptResult(row.result) ||
+      !Number.isSafeInteger(durationMs) ||
+      durationMs < 0
+    ) {
+      continue;
+    }
+
+    const group = breakdownsByGroup.get(JSON.stringify([challenge.materialFamily, challenge.objective]));
+    if (group) {
+      group.retainedAttempts++;
+      if (row.result === 'abandoned') group.abandoned++;
+      if (row.result === 'solved') {
+        group.durations.push(durationMs);
+        group.solvedDurationSampleSize++;
+        const rawOptimalMoveCount =
+          row.optimal_move_count == null ? undefined : Number(row.optimal_move_count);
+        if (
+          rawOptimalMoveCount !== undefined &&
+          Number.isSafeInteger(rawOptimalMoveCount) &&
+          rawOptimalMoveCount >= 0
+        ) {
+          group.trainingMoveCounts.push(trainingMoveCount(moves));
+          group.optimalMoveCounts.push(rawOptimalMoveCount);
+          group.moveComparisonSampleSize++;
+        }
+      }
+    }
+
+    if (recentAttempts.length < 20) {
+      const rawOptimalMoveCount = row.optimal_move_count == null ? undefined : Number(row.optimal_move_count);
+      recentAttempts.push({
+        id: String(row.id),
+        challenge,
+        result: row.result,
+        startedAt: Number(row.started_at),
+        durationMs,
+        trainingMoveCount: trainingMoveCount(moves),
+        ...(rawOptimalMoveCount !== undefined &&
+        Number.isSafeInteger(rawOptimalMoveCount) &&
+        rawOptimalMoveCount >= 0
+          ? { optimalMoveCount: rawOptimalMoveCount }
+          : {}),
+        moves,
+      });
+    }
+  }
+
+  const breakdowns: EndgameProgressBreakdown[] = [...breakdownsByGroup.values()].map(group => {
+    const { durations, trainingMoveCounts, optimalMoveCounts, ...breakdown } = group;
+    const medianSolvedDurationMs = median(durations);
+    const medianSolvedTrainingMoveCount = median(trainingMoveCounts);
+    const medianSolvedOptimalMoveCount = median(optimalMoveCounts);
+    return {
+      ...breakdown,
+      ...(group.retainedAttempts > 0 ? { abandonRate: group.abandoned / group.retainedAttempts } : {}),
+      ...(medianSolvedDurationMs === undefined ? {} : { medianSolvedDurationMs }),
+      ...(medianSolvedTrainingMoveCount === undefined ? {} : { medianSolvedTrainingMoveCount }),
+      ...(medianSolvedOptimalMoveCount === undefined ? {} : { medianSolvedOptimalMoveCount }),
+    };
   });
 
   const positions: EndgamePositionProgress[] = positionRows.rows.flatMap(row => {
@@ -524,28 +646,5 @@ export async function getEndgameOverview(db: Db, userId: string): Promise<Endgam
     ];
   });
 
-  const recentAttempts: EndgameRecentAttempt[] = recentRows.rows.flatMap(row => {
-    const challenge = challengeFromRow(row as Record<string, unknown>);
-    const moves = parseMoves(row.moves_json);
-    if (!challenge || !moves || !isAttemptResult(row.result)) return [];
-    const rawOptimalMoveCount = row.optimal_move_count == null ? undefined : Number(row.optimal_move_count);
-    return [
-      {
-        id: String(row.id),
-        challenge,
-        result: row.result,
-        startedAt: Number(row.started_at),
-        durationMs: Number(row.duration_ms),
-        trainingMoveCount: Number(row.training_move_count),
-        ...(rawOptimalMoveCount !== undefined &&
-        Number.isSafeInteger(rawOptimalMoveCount) &&
-        rawOptimalMoveCount >= 0
-          ? { optimalMoveCount: rawOptimalMoveCount }
-          : {}),
-        moves,
-      },
-    ];
-  });
-
-  return { families, positions, recentAttempts };
+  return { families, breakdowns, positions, recentAttempts };
 }

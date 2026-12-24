@@ -56,6 +56,7 @@ describe('endgame challenge setup', () => {
     vi.mocked(fetchEndgameProgress).mockReset();
     vi.mocked(fetchEndgameProgress).mockResolvedValue({
       families: [],
+      breakdowns: [],
       positions: [],
       recentAttempts: [],
     });
@@ -192,6 +193,25 @@ describe('endgame challenge setup', () => {
           solved: 1,
         },
       ],
+      breakdowns: [
+        {
+          materialFamily: 'KPvK',
+          objective: 'draw',
+          positionsAttempted: 2,
+          positionsSolved: 1,
+          attempts: 3,
+          solved: 1,
+          solveRate: 1 / 3,
+          retainedAttempts: 2,
+          abandoned: 1,
+          abandonRate: 0.5,
+          medianSolvedDurationMs: 8_000,
+          solvedDurationSampleSize: 1,
+          medianSolvedTrainingMoveCount: 1,
+          medianSolvedOptimalMoveCount: 2,
+          moveComparisonSampleSize: 1,
+        },
+      ],
       positions: [
         {
           challenge: response.challenge,
@@ -219,6 +239,14 @@ describe('endgame challenge setup', () => {
     challengePage.redraw();
 
     await vi.waitFor(() => expect(document.body.textContent).toContain('1 of 2 positions solved'));
+    expect(document.body.textContent).toContain('Progress by material family and objective');
+    expect(document.body.textContent).toContain('33% solve rate');
+    expect(document.body.textContent).toContain('Abandon rate: 50%');
+    expect(document.body.textContent).toContain('Median solve duration: 0:08');
+    expect(document.body.textContent).toContain(
+      'Median trainee moves: 1 · median canonical Syzygy reference: 2',
+    );
+    expect(document.body.textContent).toContain('reveal actions are not tracked separately');
     expect(document.body.textContent).toContain('Recent position progress');
     expect(document.body.textContent).toContain('Recent sessions');
     expect(document.body.textContent).toContain('last failed');
