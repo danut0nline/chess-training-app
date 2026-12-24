@@ -1,5 +1,13 @@
 # AGENTS.md
 
+## Request-to-Issue Workflow
+
+- Create a GitHub issue for every user request, framed as a user story where applicable, with context and acceptance criteria. Check for an existing issue first to avoid duplicates. If issue creation is blocked by missing access or tooling, explain the blocker and wait rather than silently proceeding.
+- If requirements are unclear, use the `grill-me` skill to clarify them before proceeding. If that skill is unavailable, ask focused clarifying questions directly.
+- After creating the issue, assess its size and scope. If it is too large or contains independently deliverable work, split it into linked sub-issues with clear scope and acceptance criteria before implementation.
+- Complete and present an implementation plan, including dependencies and verification, then ask the user to confirm before starting implementation.
+- After confirmation, use the `parallel-issue-fanout` skill to implement the planned issue or sub-issues, following its documented prerequisites and merge gates. If its prerequisites do not fit the work, ask before choosing another execution approach.
+
 ## Commands
 
 Uses `pnpm` (`pnpm@10.17.1`, Node 24 in CI; run via `corepack pnpm` if `pnpm` is not on `PATH`).
