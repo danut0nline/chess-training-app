@@ -4,6 +4,7 @@ import { App } from '../app';
 import { type MaybeVNodes } from '../interfaces';
 import { endpoints } from '../endpoints';
 import { href } from './util';
+import { APP_VERSION, BUILD_DATE } from '../version';
 
 interface Chrome {
   signature: string;
@@ -204,6 +205,10 @@ const renderFooter = (links: VNode, extra?: MaybeVNodes) =>
     h('div.container.py-4.py-md-5.px-4.px-md-3.text-body-secondary', [
       links,
       extra ? h('div.mt-3', extra) : undefined,
+      h('div.mt-3.small.text-center', [
+        h('span', { attrs: { 'data-app-version': APP_VERSION } }, `Version ${APP_VERSION}`),
+        h('span.ms-2', { attrs: { 'data-deployment-date': BUILD_DATE } }, `Deployed ${BUILD_DATE}`),
+      ]),
     ]),
   );
 
