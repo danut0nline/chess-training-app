@@ -15,11 +15,14 @@ import type {
   HangingExercise,
   HangingExerciseType,
   HangingMode,
+  HangingMetrics,
+  HangingRunMetrics,
   HangingOverview,
   HangingPrompt,
   HangingRun,
   HangingRunState,
   HangingStartResult,
+  HangingTypeMetrics,
 } from '../shared/hanging.ts';
 
 const EXERCISE_TYPES: HangingExerciseType[] = ['oneMoveBlunder', 'variationBlunder', 'loosePieces'];
@@ -112,11 +115,12 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
   const typeStatsFor = async (
     userId: string,
     runIds: string[],
-  ): Promise<Map<string, Map<string, { solved: number; wrong: number }>>> => {
-    const byRun = new Map<string, Map<string, { solved: number; wrong: number }>>();
+  ): Promise<Map<string, Map<string, { attempts: number; solved: number; wrong: number }>>> => {
+    const byRun = new Map<string, Map<string, { attempts: number; solved: number; wrong: number }>>();
     if (!runIds.length) return byRun;
     const res = await db.execute({
       sql: `SELECT e.run_id, e.type,
+              COUNT(*) AS attempts,
               SUM(CASE WHEN e.solved_at IS NOT NULL THEN 1 ELSE 0 END) AS solved,
               SUM(e.wrong_attempts) AS wrong
             FROM hanging_exercises e
@@ -133,6 +137,7 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
         byRun.set(runId, stats);
       }
       stats.set(String(row.type), {
+        attempts: Number(row.attempts ?? 0),
         solved: Number(row.solved ?? 0),
         wrong: Number(row.wrong ?? 0),
       });
@@ -142,11 +147,19 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
 
   const mapRunFrom = (
     row: Row,
-    stats: Map<string, { solved: number; wrong: number }> | undefined,
+    stats: Map<string, { attempts: number; solved: number; wrong: number }> | undefined,
   ): HangingRun => {
     const byType = EXERCISE_TYPES.map(type => {
       const found = stats?.get(type);
-      return { type, solved: found?.solved ?? 0, wrong: found?.wrong ?? 0 };
+      const attempts = found?.attempts ?? 0;
+      const solved = found?.solved ?? 0;
+      return {
+        type,
+        attempts,
+        solved,
+        wrong: found?.wrong ?? 0,
+        solveRate: attempts > 0 ? solved / attempts : null,
+      };
     });
     return {
       id: String(row.id),
@@ -332,12 +345,26 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     const stored = JSON.parse(String(exercise.answer)) as HangingAnswer;
     if (!answersMatch(stored, parsed)) {
       const now = Date.now();
+      const selectedSquares = parsed.kind === 'squares' ? parsed.squares : [];
       await db.batch(
         [
           {
             sql: `UPDATE hanging_exercises SET wrong_attempts = wrong_attempts + 1
                   WHERE id = ? AND solved_at IS NULL AND gave_up_at IS NULL`,
             args: [exerciseId],
+          },
+          {
+            sql: `INSERT INTO hanging_attempts (id, user_id, run_id, exercise_id, selected_squares, result, duration_ms, created_at)
+                  VALUES (?, ?, ?, ?, ?, 'wrong', ?, ?)`,
+            args: [
+              randomUUID(),
+              userId,
+              String(runRow.id),
+              exerciseId,
+              JSON.stringify(selectedSquares),
+              now - Number(exercise.served_at ?? now),
+              now,
+            ],
           },
           ...(await ratingEventStatements(
             db,
@@ -396,16 +423,31 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     // Mark the exercise solved first and score only when that update won the
     // race. A concurrent duplicate submission updates 0 rows, so one exercise
     // can never add points twice.
+    const solvedAt = Date.now();
     const solved = await db.execute({
       sql: 'UPDATE hanging_exercises SET solved_at = ? WHERE id = ? AND solved_at IS NULL AND gave_up_at IS NULL',
-      args: [Date.now(), exerciseId],
+      args: [solvedAt, exerciseId],
     });
     if (solved.rowsAffected === 0) return c.json({ error: 'Exercise already finished' }, 409);
+    const selectedSquares = parsed.kind === 'squares' ? parsed.squares : [];
     await db.batch(
       [
         {
           sql: 'UPDATE hanging_runs SET score = score + ? WHERE id = ? AND user_id = ?',
           args: [HANG_POINTS[type], String(runRow.id), userId],
+        },
+        {
+          sql: `INSERT INTO hanging_attempts (id, user_id, run_id, exercise_id, selected_squares, result, duration_ms, created_at)
+                VALUES (?, ?, ?, ?, ?, 'correct', ?, ?)`,
+          args: [
+            randomUUID(),
+            userId,
+            String(runRow.id),
+            exerciseId,
+            JSON.stringify(selectedSquares),
+            solvedAt - Number(exercise.served_at ?? solvedAt),
+            solvedAt,
+          ],
         },
         ...(await ratingEventStatements(
           db,
@@ -417,7 +459,7 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
           Number(exercise.puzzle_rating),
           Number(exercise.puzzle_deviation),
           true,
-          Date.now(),
+          solvedAt,
         )),
       ],
       'write',
@@ -447,5 +489,245 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     return c.json(await mapRun(userId, await reloadRun(userId, String(found.id))));
   });
 
+  app.get('/metrics', async c => c.json(await computeHangingMetrics(db, c.get('user').id)));
+  app.get('/progress', async c => c.json(await computeHangingMetrics(db, c.get('user').id)));
+  app.get('/stats', async c => c.json(await computeHangingMetrics(db, c.get('user').id)));
+
   return app;
+}
+function median(values: number[]): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return Math.round(sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!);
+}
+
+export async function computeHangingMetrics(db: any, userId: string): Promise<HangingMetrics> {
+  const runsRes = await db.execute({ sql: 'SELECT * FROM hanging_runs WHERE user_id = ?', args: [userId] });
+  const runs = runsRes.rows as Row[];
+  const exercisesRes = await db.execute({
+    sql: `SELECT e.* FROM hanging_exercises e JOIN hanging_runs r ON r.id = e.run_id WHERE r.user_id = ?`,
+    args: [userId],
+  });
+  const exercises = exercisesRes.rows as Row[];
+  let attemptsRows: Row[] = [];
+  try {
+    const attemptsRes = await db.execute({
+      sql: 'SELECT * FROM hanging_attempts WHERE user_id = ?',
+      args: [userId],
+    });
+    attemptsRows = attemptsRes.rows as Row[];
+  } catch {
+    attemptsRows = [];
+  }
+
+  const exerciseById = new Map(exercises.map(row => [String(row.id), row]));
+  const exercisesByRun = new Map<string, Row[]>();
+  for (const ex of exercises) {
+    const list = exercisesByRun.get(String(ex.run_id)) ?? [];
+    list.push(ex);
+    exercisesByRun.set(String(ex.run_id), list);
+  }
+
+  const runMetricsFor = (timed: boolean): HangingRunMetrics => {
+    const filteredRuns = runs.filter(row => (String(row.mode) === 'timed') === timed);
+    const finishedRuns = filteredRuns.filter(row => String(row.status) === 'finished');
+    const runIds = new Set(filteredRuns.map(row => String(row.id)));
+    const scopedExercises = exercises.filter(row => runIds.has(String(row.run_id)));
+    const solvedCount = scopedExercises.filter(row => row.solved_at != null).length;
+    const attemptsCount = scopedExercises.length;
+    const durations = scopedExercises
+      .map(row => {
+        const end = row.solved_at ?? row.gave_up_at;
+        return end == null ? null : Number(end) - Number(row.served_at);
+      })
+      .filter((value): value is number => value != null && value >= 0);
+
+    let bestStreak = 0;
+    let totalSolvedFinished = 0;
+    let totalMinutes = 0;
+    for (const run of finishedRuns) {
+      const runExercises = (exercisesByRun.get(String(run.id)) ?? [])
+        .slice()
+        .sort((a, b) => Number(a.position) - Number(b.position));
+      let streak = 0;
+      let maxStreak = 0;
+      for (const ex of runExercises) {
+        if (ex.solved_at != null) {
+          streak += 1;
+          maxStreak = Math.max(maxStreak, streak);
+        } else {
+          streak = 0;
+        }
+      }
+      bestStreak = Math.max(bestStreak, maxStreak);
+      totalSolvedFinished += runExercises.filter(ex => ex.solved_at != null).length;
+      const finishedAt = run.finished_at == null ? Number(run.started_at) : Number(run.finished_at);
+      const durationMs = finishedAt - Number(run.started_at);
+      if (durationMs > 0) totalMinutes += durationMs / 60000;
+    }
+
+    const bestScore = filteredRuns.reduce((max, row) => Math.max(max, Number(row.score ?? 0)), 0);
+    const totalScore = filteredRuns.reduce((sum, row) => sum + Number(row.score ?? 0), 0);
+    const correctPerMinute = totalMinutes > 0 ? totalSolvedFinished / totalMinutes : null;
+
+    return {
+      runs: filteredRuns.length,
+      finishedRuns: finishedRuns.length,
+      score: bestScore,
+      bestScore,
+      totalScore,
+      solved: solvedCount,
+      attempts: attemptsCount,
+      accuracy: attemptsCount > 0 ? solvedCount / attemptsCount : null,
+      correctAnswersPerMinute: correctPerMinute,
+      correctPerMinute,
+      medianResponseTimeMs: median(durations),
+      responseTime: median(durations),
+      responseTimeSampleSize: durations.length,
+      bestStreak,
+      streak: bestStreak,
+    };
+  };
+
+  const timed = runMetricsFor(true);
+  const untimed = runMetricsFor(false);
+
+  const typeMetrics: HangingTypeMetrics[] = (
+    ['oneMoveBlunder', 'variationBlunder', 'loosePieces'] as const
+  ).map(type => {
+    const typeExercises = exercises.filter(row => String(row.type) === type);
+    const solvedCount = typeExercises.filter(row => row.solved_at != null).length;
+    const attemptsCount = typeExercises.length;
+    const durations = typeExercises
+      .map(row => {
+        const end = row.solved_at ?? row.gave_up_at;
+        return end == null ? null : Number(end) - Number(row.served_at);
+      })
+      .filter((value): value is number => value != null && value >= 0);
+    const wrongAttempts = typeExercises.reduce((sum, row) => sum + Number(row.wrong_attempts ?? 0), 0);
+
+    // Variation grouping by line length.
+    const byLineLengthMap = new Map<
+      number,
+      { attempts: number; solved: number; wrongChoices: number; durations: number[] }
+    >();
+    if (type === 'variationBlunder') {
+      for (const ex of typeExercises) {
+        let lineLength = 0;
+        try {
+          const payload = JSON.parse(String(ex.payload));
+          if (Array.isArray(payload?.lineSan)) lineLength = payload.lineSan.length;
+        } catch {
+          lineLength = 0;
+        }
+        const entry = byLineLengthMap.get(lineLength) ?? {
+          attempts: 0,
+          solved: 0,
+          wrongChoices: 0,
+          durations: [],
+        };
+        entry.attempts += 1;
+        if (ex.solved_at != null) entry.solved += 1;
+        entry.wrongChoices += Number(ex.wrong_attempts ?? 0);
+        const end = ex.solved_at ?? ex.gave_up_at;
+        if (end != null) entry.durations.push(Number(end) - Number(ex.served_at));
+        byLineLengthMap.set(lineLength, entry);
+      }
+    }
+    const byLineLength = [...byLineLengthMap.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([lineLength, entry]) => ({
+        lineLength,
+        attempts: entry.attempts,
+        solved: entry.solved,
+        solveRate: entry.attempts > 0 ? entry.solved / entry.attempts : null,
+        wrongChoices: entry.wrongChoices,
+        medianResponseTimeMs: median(entry.durations),
+        responseTimeSampleSize: entry.durations.length,
+      }));
+
+    // Undefended precision/recall from recorded selections.
+    let tp = 0;
+    let fp = 0;
+    let fn = 0;
+    let selectionAttempts = 0;
+    if (type === 'loosePieces') {
+      for (const attempt of attemptsRows) {
+        const ex = exerciseById.get(String(attempt.exercise_id));
+        if (!ex || String(ex.type) !== 'loosePieces') continue;
+        let expected: string[] = [];
+        try {
+          const answer = JSON.parse(String(ex.answer));
+          expected = Array.isArray(answer?.squares) ? answer.squares : [];
+        } catch {
+          expected = [];
+        }
+        let selected: string[] = [];
+        try {
+          selected = JSON.parse(String(attempt.selected_squares));
+          if (!Array.isArray(selected)) selected = [];
+        } catch {
+          selected = [];
+        }
+        selectionAttempts += 1;
+        const expectedSet = new Set(expected);
+        const selectedSet = new Set(selected);
+        for (const square of selectedSet) {
+          if (expectedSet.has(square)) tp += 1;
+          else fp += 1;
+        }
+        for (const square of expectedSet) {
+          if (!selectedSet.has(square)) fn += 1;
+        }
+      }
+    }
+    const precision = tp + fp > 0 ? tp / (tp + fp) : null;
+    const recall = tp + fn > 0 ? tp / (tp + fn) : null;
+    const f1 =
+      precision != null && recall != null && precision + recall > 0
+        ? (2 * precision * recall) / (precision + recall)
+        : null;
+
+    return {
+      type,
+      attempts: attemptsCount,
+      solved: solvedCount,
+      solveRate: attemptsCount > 0 ? solvedCount / attemptsCount : null,
+      wrongAttempts,
+      medianResponseTimeMs: median(durations),
+      responseTimeSampleSize: durations.length,
+      byLineLength,
+      wrongStartEndChoices: type === 'variationBlunder' ? wrongAttempts : 0,
+      precision: type === 'loosePieces' ? precision : null,
+      recall: type === 'loosePieces' ? recall : null,
+      f1: type === 'loosePieces' ? f1 : null,
+      falsePositives: type === 'loosePieces' ? fp : 0,
+      missedPieces: type === 'loosePieces' ? fn : 0,
+      selectionAttempts: type === 'loosePieces' ? selectionAttempts : 0,
+    };
+  });
+
+  const undefendedMetrics = typeMetrics.find(item => item.type === 'loosePieces')!;
+
+  return {
+    timed,
+    untimed,
+    byType: typeMetrics,
+    variationByLength: typeMetrics.find(item => item.type === 'variationBlunder')?.byLineLength ?? [],
+    undefended: {
+      precision: undefendedMetrics.precision,
+      recall: undefendedMetrics.recall,
+      f1: undefendedMetrics.f1,
+      falsePositives: undefendedMetrics.falsePositives,
+      missedPieces: undefendedMetrics.missedPieces,
+      sampleSize: undefendedMetrics.selectionAttempts,
+      selectionAttempts: undefendedMetrics.selectionAttempts,
+    },
+    sampleCounts: {
+      runs: runs.length,
+      exercises: exercises.length,
+      attempts: attemptsRows.length,
+    },
+  };
 }
