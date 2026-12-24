@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Row } from '@libsql/client';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
@@ -24,6 +24,8 @@ const EPSILON = 0.000001;
 const MIN_COMPARISON_ATTEMPTS = 10;
 const MAX_COMPARISON_DEVIATION = 100;
 const PERFORMANCE_CACHE_TTL_MS = 5 * 60 * 1000;
+const PERFORMANCE_LOCK_TTL_MS = 2 * 60 * 1000;
+const PERFORMANCE_LOCK_POLL_MS = 250;
 const MODULES: RatingModule[] = ['dailyPlan', 'solve', 'woodpecker', 'review', 'hanging'];
 
 export const skillTypeForDailyPlanKind = (kind: string): RatingSkillType | undefined => {
@@ -422,6 +424,40 @@ const savePerformanceCache = async (
   });
 };
 
+const acquirePerformanceLock = async (
+  db: Db,
+  userId: string,
+  lockToken: string,
+  now: number,
+): Promise<boolean> => {
+  const existing = await db.execute({
+    sql: 'SELECT expires_at FROM app_rating_performance_locks WHERE user_id = ?',
+    args: [userId],
+  });
+  if (existing.rows[0] && toNumber(existing.rows[0], 'expires_at') > now) return false;
+
+  const result = await db.execute({
+    sql: `INSERT INTO app_rating_performance_locks (user_id, lock_token, expires_at)
+          VALUES (?, ?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET
+            lock_token = excluded.lock_token,
+            expires_at = excluded.expires_at
+          WHERE app_rating_performance_locks.expires_at <= ?`,
+    args: [userId, lockToken, now + PERFORMANCE_LOCK_TTL_MS, now],
+  });
+  return result.rowsAffected === 1;
+};
+
+const releasePerformanceLock = async (db: Db, userId: string, lockToken: string): Promise<void> => {
+  await db.execute({
+    sql: 'DELETE FROM app_rating_performance_locks WHERE user_id = ? AND lock_token = ?',
+    args: [userId, lockToken],
+  });
+};
+
+const waitForPerformanceLock = (): Promise<void> =>
+  new Promise(resolve => setTimeout(resolve, PERFORMANCE_LOCK_POLL_MS));
+
 const calculatePerformanceOverview = (
   rows: Row[],
   state: RatingState,
@@ -472,6 +508,8 @@ const loadOrCalculatePerformanceOverview = async (
   skillStates: SkillRatingState[],
   now: number,
 ): Promise<RatingPerformanceOverview> => {
+  const startedAt = Date.now();
+  const cacheNow = () => now + (Date.now() - startedAt);
   let userRequests = performanceOverviewInflight.get(db);
   if (!userRequests) {
     userRequests = new Map();
@@ -487,13 +525,29 @@ const loadOrCalculatePerformanceOverview = async (
   if (existing) return existing;
 
   const pending = (async () => {
-    const cached = await loadPerformanceCache(db, userId, state, now);
-    if (cached) return cached;
+    for (;;) {
+      const cached = await loadPerformanceCache(db, userId, state, cacheNow());
+      if (cached) return cached;
 
-    const rows = await ratingPerformanceRows(db, userId);
-    const performance = calculatePerformanceOverview(rows, state, skillStates, now);
-    await savePerformanceCache(db, userId, state, now, performance);
-    return performance;
+      const lockToken = randomUUID();
+      if (!(await acquirePerformanceLock(db, userId, lockToken, cacheNow()))) {
+        await waitForPerformanceLock();
+        continue;
+      }
+
+      try {
+        const freshCache = await loadPerformanceCache(db, userId, state, cacheNow());
+        if (freshCache) return freshCache;
+
+        const rows = await ratingPerformanceRows(db, userId);
+        const calculatedAt = cacheNow();
+        const performance = calculatePerformanceOverview(rows, state, skillStates, calculatedAt);
+        await savePerformanceCache(db, userId, state, calculatedAt, performance);
+        return performance;
+      } finally {
+        await releasePerformanceLock(db, userId, lockToken);
+      }
+    }
   })();
   stateRequests.set(stateKey, pending);
 

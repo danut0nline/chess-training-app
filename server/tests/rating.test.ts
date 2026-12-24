@@ -298,14 +298,15 @@ describe('app puzzle rating', () => {
       'SELECT computed_at FROM app_rating_performance_cache WHERE user_id = ?',
       ['alice'],
     );
-    expect(Number(firstCache.rows[0].computed_at)).toBe(now);
+    const firstComputedAt = Number(firstCache.rows[0].computed_at);
+    expect(firstComputedAt).toBeGreaterThanOrEqual(now);
 
     await ratingOverview(db, 'alice', now + 1000);
     const hitCache = await db.execute(
       'SELECT computed_at FROM app_rating_performance_cache WHERE user_id = ?',
       ['alice'],
     );
-    expect(Number(hitCache.rows[0].computed_at)).toBe(now);
+    expect(Number(hitCache.rows[0].computed_at)).toBe(firstComputedAt);
 
     await db.execute({
       sql: `INSERT INTO solve_attempts
@@ -327,10 +328,10 @@ describe('app puzzle rating', () => {
       'SELECT computed_at FROM app_rating_performance_cache WHERE user_id = ?',
       ['alice'],
     );
-    expect(Number(refreshedCache.rows[0].computed_at)).toBe(now + 2000);
+    expect(Number(refreshedCache.rows[0].computed_at)).toBeGreaterThanOrEqual(now + 2000);
   });
 
-  it('coalesces concurrent performance-cache misses for the same user and state', async () => {
+  it('coalesces concurrent performance-cache misses across database clients', async () => {
     const db = createDb('file::memory:');
     await migrate(db);
     await insertUser(db, 'alice');
@@ -338,13 +339,48 @@ describe('app puzzle rating', () => {
     await ratingOverview(db, 'alice', now);
 
     let historyQueryCount = 0;
+    const instrumentedDbs = Array.from({ length: 2 }, () => {
+      const execute = db.execute.bind(db);
+      return new Proxy(db, {
+        get(target, property, receiver) {
+          if (property === 'execute') {
+            return (statement: string | { sql: string; args?: unknown[] }) => {
+              const sql = typeof statement === 'string' ? statement : statement.sql;
+              if (sql.includes('FROM app_rating_events e')) historyQueryCount++;
+              return Reflect.apply(execute, undefined, [statement]);
+            };
+          }
+          return Reflect.get(target, property, receiver);
+        },
+      });
+    });
+
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        ratingOverview(instrumentedDbs[index % instrumentedDbs.length]!, 'alice', now + 10 * 60 * 1000 + 1),
+      ),
+    );
+
+    expect(results).toHaveLength(8);
+    expect(results.every(result => result.games === 0)).toBe(true);
+    expect(historyQueryCount).toBe(1);
+  });
+
+  it('releases the shared performance lock when history calculation fails', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    let failHistoryQuery = true;
     const execute = db.execute.bind(db);
-    const instrumentedDb = new Proxy(db, {
+    const failingDb = new Proxy(db, {
       get(target, property, receiver) {
         if (property === 'execute') {
           return (statement: string | { sql: string; args?: unknown[] }) => {
             const sql = typeof statement === 'string' ? statement : statement.sql;
-            if (sql.includes('FROM app_rating_events e')) historyQueryCount++;
+            if (failHistoryQuery && sql.includes('FROM app_rating_events e')) {
+              failHistoryQuery = false;
+              throw new Error('simulated history query failure');
+            }
             return Reflect.apply(execute, undefined, [statement]);
           };
         }
@@ -352,13 +388,13 @@ describe('app puzzle rating', () => {
       },
     });
 
-    const results = await Promise.all(
-      Array.from({ length: 8 }, () => ratingOverview(instrumentedDb, 'alice', now + 5 * 60 * 1000 + 1)),
+    await expect(ratingOverview(failingDb, 'alice')).rejects.toThrow('simulated history query failure');
+    const remainingLocks = await db.execute(
+      'SELECT COUNT(*) AS count FROM app_rating_performance_locks WHERE user_id = ?',
+      ['alice'],
     );
-
-    expect(results).toHaveLength(8);
-    expect(results.every(result => result.games === 0)).toBe(true);
-    expect(historyQueryCount).toBe(1);
+    expect(Number(remainingLocks.rows[0].count)).toBe(0);
+    expect((await ratingOverview(db, 'alice')).games).toBe(0);
   });
 
   it('excludes zero-duration attempts from response-time medians', async () => {

@@ -324,6 +324,11 @@ export const SCHEMA: string[] = [
     computed_at INTEGER NOT NULL,
     summary_json TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS app_rating_performance_locks (
+    user_id TEXT PRIMARY KEY,
+    lock_token TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS endgame_challenges (
     challenge_id TEXT PRIMARY KEY,
     material_family TEXT NOT NULL,
