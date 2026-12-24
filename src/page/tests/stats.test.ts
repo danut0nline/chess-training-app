@@ -284,6 +284,20 @@ describe('Stats page', () => {
     expect(document.body.textContent).toContain('No rated results in this period');
   });
 
+  it('explains legacy results that contribute only to the overall rating', async () => {
+    vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats());
+    vi.mocked(fetchAppRatingOverview).mockResolvedValueOnce({
+      ...sampleAppRating,
+      legacyUnclassified: { games: 3, wins: 2, losses: 1 },
+    });
+    await render();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Unclassified legacy results'));
+    expect(document.body.textContent).toContain(
+      '3 rated results (2 wins, 1 loss) are included in overall metrics but are not assigned to a puzzle skill.',
+    );
+  });
+
   it('shows endgame summary cards and family/recent-attempt graphs', async () => {
     vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats());
     vi.mocked(fetchEndgameProgress).mockResolvedValueOnce(sampleEndgameProgress);

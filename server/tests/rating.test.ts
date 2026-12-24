@@ -275,6 +275,86 @@ describe('app puzzle rating', () => {
     expect(overview.skillTypes.every(skill => !skill.comparisonEligible)).toBe(true);
   });
 
+  it('caches trend replay until the event ledger changes', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    const now = Date.now();
+    await db.execute({
+      sql: `INSERT INTO solve_attempts
+              (id, session_id, user_id, puzzle_id, started_at, duration_ms, result)
+            VALUES ('event-1', 'session', 'alice', 'p1', ?, 10000, 'solved')`,
+      args: [now - 10_000],
+    });
+    await db.execute({
+      sql: `INSERT INTO app_rating_events
+              (id, user_id, module, skill_type, puzzle_rating, puzzle_deviation, score, played_at)
+            VALUES ('event-1', 'alice', 'solve', 'normalTactics', 1500, 50, 1, ?)`,
+      args: [now],
+    });
+
+    await ratingOverview(db, 'alice', now);
+    const firstCache = await db.execute(
+      'SELECT computed_at FROM app_rating_performance_cache WHERE user_id = ?',
+      ['alice'],
+    );
+    expect(Number(firstCache.rows[0].computed_at)).toBe(now);
+
+    await ratingOverview(db, 'alice', now + 1000);
+    const hitCache = await db.execute(
+      'SELECT computed_at FROM app_rating_performance_cache WHERE user_id = ?',
+      ['alice'],
+    );
+    expect(Number(hitCache.rows[0].computed_at)).toBe(now);
+
+    await db.execute({
+      sql: `INSERT INTO solve_attempts
+              (id, session_id, user_id, puzzle_id, started_at, duration_ms, result)
+            VALUES ('event-2', 'session', 'alice', 'p2', ?, 20000, 'failed')`,
+      args: [now - 19_000],
+    });
+    await db.execute({
+      sql: `INSERT INTO app_rating_events
+              (id, user_id, module, skill_type, puzzle_rating, puzzle_deviation, score, played_at)
+            VALUES ('event-2', 'alice', 'solve', 'normalTactics', 1500, 50, 0, ?)`,
+      args: [now + 2000],
+    });
+
+    const refreshed = await ratingOverview(db, 'alice', now + 2000);
+    expect(refreshed.attempts).toBe(2);
+    expect(refreshed.medianResponseTimeMs).toBe(15_000);
+    const refreshedCache = await db.execute(
+      'SELECT computed_at FROM app_rating_performance_cache WHERE user_id = ?',
+      ['alice'],
+    );
+    expect(Number(refreshedCache.rows[0].computed_at)).toBe(now + 2000);
+  });
+
+  it('excludes zero-duration attempts from response-time medians', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    const now = Date.now();
+    await db.execute({
+      sql: `INSERT INTO solve_attempts
+              (id, session_id, user_id, puzzle_id, started_at, duration_ms, result)
+            VALUES ('instant-event', 'session', 'alice', 'p1', ?, 0, 'solved')`,
+      args: [now],
+    });
+    await db.execute({
+      sql: `INSERT INTO app_rating_events
+              (id, user_id, module, skill_type, puzzle_rating, puzzle_deviation, score, played_at)
+            VALUES ('instant-event', 'alice', 'solve', 'normalTactics', 1500, 50, 1, ?)`,
+      args: [now],
+    });
+
+    const overview = await ratingOverview(db, 'alice', now);
+    expect(overview.medianResponseTimeMs).toBeNull();
+    expect(overview.responseTimeSampleSize).toBe(0);
+    expect(overview.skillTypes[0]?.medianResponseTimeMs).toBeNull();
+    expect(overview.skillTypes[0]?.responseTimeSampleSize).toBe(0);
+  });
+
   it('marks a skill comparison-ready only after enough rated results and a lower rating deviation', async () => {
     const db = createDb('file::memory:');
     await migrate(db);

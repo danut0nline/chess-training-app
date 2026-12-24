@@ -252,6 +252,7 @@ export class StatsPage {
           'Each skill has its own rating and sample. Practice and ineligible retries or repetitions do not count as rated attempts.',
         ),
         this.renderSkillRatings(data),
+        this.renderUnclassifiedResults(data.legacyUnclassified),
         this.renderModuleChart(data),
         h('h3.h5', 'Rated results by source module'),
         this.renderModuleTable(data),
@@ -261,6 +262,14 @@ export class StatsPage {
         ),
       ]),
     ]);
+
+  renderUnclassifiedResults = (legacy: AppRatingOverview['legacyUnclassified']) =>
+    legacy.games > 0
+      ? h('div.alert.alert-info', [
+          h('strong', 'Unclassified legacy results'),
+          ` — ${legacy.games} rated results (${legacy.wins} wins, ${legacy.losses} ${legacy.losses === 1 ? 'loss' : 'losses'}) are included in overall metrics but are not assigned to a puzzle skill.`,
+        ])
+      : undefined;
 
   renderConfidence = (provisional: boolean, comparisonEligible: boolean, sampleSize: number) =>
     h(

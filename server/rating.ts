@@ -23,6 +23,7 @@ const TAU = 0.5;
 const EPSILON = 0.000001;
 const MIN_COMPARISON_ATTEMPTS = 10;
 const MAX_COMPARISON_DEVIATION = 100;
+const PERFORMANCE_CACHE_TTL_MS = 5 * 60 * 1000;
 const MODULES: RatingModule[] = ['dailyPlan', 'solve', 'woodpecker', 'review', 'hanging'];
 
 export const skillTypeForDailyPlanKind = (kind: string): RatingSkillType | undefined => {
@@ -346,6 +347,119 @@ const performanceSummary = (
   };
 };
 
+type PerformanceSummary = ReturnType<typeof performanceSummary>;
+
+interface RatingPerformanceOverview {
+  overall: PerformanceSummary;
+  skills: Record<RatingSkillType, PerformanceSummary>;
+}
+
+const loadPerformanceCache = async (
+  db: Db,
+  userId: string,
+  state: RatingState,
+  now: number,
+): Promise<RatingPerformanceOverview | null> => {
+  const result = await db.execute({
+    sql: `SELECT games, last_event_id, computed_at, summary_json
+          FROM app_rating_performance_cache WHERE user_id = ?`,
+    args: [userId],
+  });
+  const row = result.rows[0];
+  if (!row) return null;
+  const cachedGames = toNumber(row, 'games', -1);
+  const cachedLastEventId = row.last_event_id == null ? null : String(row.last_event_id);
+  const computedAt = toNumber(row, 'computed_at', -1);
+  if (
+    cachedGames !== state.games ||
+    cachedLastEventId !== state.lastEventId ||
+    computedAt > now ||
+    now - computedAt >= PERFORMANCE_CACHE_TTL_MS
+  ) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(String(row.summary_json));
+    if (typeof parsed !== 'object' || parsed === null) return null;
+    const record = parsed as Record<string, unknown>;
+    const skills = record.skills;
+    if (
+      !('overall' in record) ||
+      typeof skills !== 'object' ||
+      skills === null ||
+      !RATING_SKILL_TYPES.every(skillType => skillType in skills)
+    ) {
+      return null;
+    }
+    return record as unknown as RatingPerformanceOverview;
+  } catch {
+    return null;
+  }
+};
+
+const savePerformanceCache = async (
+  db: Db,
+  userId: string,
+  state: RatingState,
+  now: number,
+  summary: RatingPerformanceOverview,
+): Promise<void> => {
+  await db.execute({
+    sql: `INSERT INTO app_rating_performance_cache
+            (user_id, games, last_event_id, computed_at, summary_json)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET
+            games = excluded.games,
+            last_event_id = excluded.last_event_id,
+            computed_at = excluded.computed_at,
+            summary_json = excluded.summary_json`,
+    args: [userId, state.games, state.lastEventId, now, JSON.stringify(summary)],
+  });
+};
+
+const calculatePerformanceOverview = (
+  rows: Row[],
+  state: RatingState,
+  skillStates: SkillRatingState[],
+  now: number,
+): RatingPerformanceOverview => {
+  const overall = emptyPerformanceAggregate();
+  const skills = new Map<RatingSkillType, PerformanceAggregate>(
+    RATING_SKILL_TYPES.map(skillType => [skillType, emptyPerformanceAggregate()]),
+  );
+  for (const row of rows) {
+    const score = toNumber(row, 'score') >= 0.5 ? 1 : 0;
+    overall.games++;
+    overall.wins += score;
+    const skillType = String(row.skill_type) as RatingSkillType;
+    const skillAggregate = skills.get(skillType);
+    if (skillAggregate) {
+      skillAggregate.games++;
+      skillAggregate.wins += score;
+    }
+    if (row.response_time_ms != null) {
+      const duration = Number(row.response_time_ms);
+      if (Number.isFinite(duration) && duration > 0) {
+        overall.responseTimes.push(duration);
+        skillAggregate?.responseTimes.push(duration);
+      }
+    }
+  }
+
+  const perSkill = {} as Record<RatingSkillType, PerformanceSummary>;
+  RATING_SKILL_TYPES.forEach((skillType, index) => {
+    perSkill[skillType] = performanceSummary(
+      skills.get(skillType)!,
+      skillStates[index]!.deviation,
+      skillRatingTrends(rows, skillType, now),
+    );
+  });
+  return {
+    overall: performanceSummary(overall, state.deviation, ratingTrends(rows, now)),
+    skills: perSkill,
+  };
+};
+
 const applySkillRatingEvent = (state: SkillRatingState, event: RatingEvent): SkillRatingState => ({
   ...updateGlicko2(state, {
     rating: event.puzzleRating,
@@ -646,28 +760,11 @@ export const ratingOverview = async (
   const skillStates = await Promise.all(
     RATING_SKILL_TYPES.map(skillType => syncSkillRatingState(db, userId, skillType)),
   );
-  const performanceRows = await ratingPerformanceRows(db, userId);
-  const overallPerformance = emptyPerformanceAggregate();
-  const skillPerformance = new Map<RatingSkillType, PerformanceAggregate>(
-    RATING_SKILL_TYPES.map(skillType => [skillType, emptyPerformanceAggregate()]),
-  );
-  for (const row of performanceRows) {
-    const score = toNumber(row, 'score') >= 0.5 ? 1 : 0;
-    overallPerformance.games++;
-    overallPerformance.wins += score;
-    const skillType = String(row.skill_type) as RatingSkillType;
-    const skillAggregate = skillPerformance.get(skillType);
-    if (skillAggregate) {
-      skillAggregate.games++;
-      skillAggregate.wins += score;
-    }
-    if (row.response_time_ms != null) {
-      const duration = Number(row.response_time_ms);
-      if (Number.isFinite(duration) && duration >= 0) {
-        overallPerformance.responseTimes.push(duration);
-        skillAggregate?.responseTimes.push(duration);
-      }
-    }
+  let performance = await loadPerformanceCache(db, userId, state, now);
+  if (!performance) {
+    const rows = await ratingPerformanceRows(db, userId);
+    performance = calculatePerformanceOverview(rows, state, skillStates, now);
+    await savePerformanceCache(db, userId, state, now, performance);
   }
   const unclassifiedRes = await db.execute({
     sql: `SELECT COUNT(*) AS games, COALESCE(SUM(score), 0) AS wins
@@ -691,11 +788,10 @@ export const ratingOverview = async (
     games: state.games,
     wins: state.wins,
     losses: state.games - state.wins,
-    ...performanceSummary(overallPerformance, state.deviation, ratingTrends(performanceRows, now)),
+    ...performance.overall,
     modules,
     skillTypes: RATING_SKILL_TYPES.map((skillType, index): RatingSkillSummary => {
       const skill = skillStates[index]!;
-      const performance = skillPerformance.get(skillType)!;
       return {
         skillType,
         rating: Math.round(skill.rating),
@@ -703,11 +799,7 @@ export const ratingOverview = async (
         games: skill.games,
         wins: skill.wins,
         losses: skill.games - skill.wins,
-        ...performanceSummary(
-          performance,
-          skill.deviation,
-          skillRatingTrends(performanceRows, skillType, now),
-        ),
+        ...performance.skills[skillType],
       };
     }),
     legacyUnclassified,

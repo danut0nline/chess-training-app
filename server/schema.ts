@@ -317,6 +317,13 @@ export const SCHEMA: string[] = [
     updated_at INTEGER,
     PRIMARY KEY (user_id, skill_type)
   )`,
+  `CREATE TABLE IF NOT EXISTS app_rating_performance_cache (
+    user_id TEXT PRIMARY KEY,
+    games INTEGER NOT NULL,
+    last_event_id TEXT,
+    computed_at INTEGER NOT NULL,
+    summary_json TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS endgame_challenges (
     challenge_id TEXT PRIMARY KEY,
     material_family TEXT NOT NULL,
