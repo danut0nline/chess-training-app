@@ -13,6 +13,7 @@ import { reviewRoutes } from './review.ts';
 import { hangingRoutes } from './hanging.ts';
 import { ratingRoutes } from './rating.ts';
 import { endgameRoutes } from './endgame.ts';
+import { tacticsRoutes } from './tacticsMetrics.ts';
 import { CSP_HEADER } from '../shared/csp.ts';
 
 export interface AppDeps {
@@ -94,5 +95,9 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
   app.route('/api/rating', ratingRoutes({ db }));
   app.route('/api/endgame', endgameRoutes({ db, fetch }));
   app.route('/api/stats', statsRoutes({ db, config, fetch }));
+  app.route('/api/tactics', tacticsRoutes({ db }));
+  app.route('/api/tactics-metrics', tacticsRoutes({ db }));
+  app.route('/api/metrics', tacticsRoutes({ db }));
+  app.route('/api/performance-metrics', tacticsRoutes({ db }));
   return app;
 }
