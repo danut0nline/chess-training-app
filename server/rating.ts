@@ -354,6 +354,11 @@ interface RatingPerformanceOverview {
   skills: Record<RatingSkillType, PerformanceSummary>;
 }
 
+const performanceOverviewInflight = new WeakMap<
+  Db,
+  Map<string, Map<string, Promise<RatingPerformanceOverview>>>
+>();
+
 const loadPerformanceCache = async (
   db: Db,
   userId: string,
@@ -458,6 +463,47 @@ const calculatePerformanceOverview = (
     overall: performanceSummary(overall, state.deviation, ratingTrends(rows, now)),
     skills: perSkill,
   };
+};
+
+const loadOrCalculatePerformanceOverview = async (
+  db: Db,
+  userId: string,
+  state: RatingState,
+  skillStates: SkillRatingState[],
+  now: number,
+): Promise<RatingPerformanceOverview> => {
+  let userRequests = performanceOverviewInflight.get(db);
+  if (!userRequests) {
+    userRequests = new Map();
+    performanceOverviewInflight.set(db, userRequests);
+  }
+  let stateRequests = userRequests.get(userId);
+  if (!stateRequests) {
+    stateRequests = new Map();
+    userRequests.set(userId, stateRequests);
+  }
+  const stateKey = JSON.stringify([state.games, state.lastEventId]);
+  const existing = stateRequests.get(stateKey);
+  if (existing) return existing;
+
+  const pending = (async () => {
+    const cached = await loadPerformanceCache(db, userId, state, now);
+    if (cached) return cached;
+
+    const rows = await ratingPerformanceRows(db, userId);
+    const performance = calculatePerformanceOverview(rows, state, skillStates, now);
+    await savePerformanceCache(db, userId, state, now, performance);
+    return performance;
+  })();
+  stateRequests.set(stateKey, pending);
+
+  try {
+    return await pending;
+  } finally {
+    if (stateRequests.get(stateKey) === pending) stateRequests.delete(stateKey);
+    if (stateRequests.size === 0) userRequests.delete(userId);
+    if (userRequests.size === 0) performanceOverviewInflight.delete(db);
+  }
 };
 
 const applySkillRatingEvent = (state: SkillRatingState, event: RatingEvent): SkillRatingState => ({
@@ -760,12 +806,7 @@ export const ratingOverview = async (
   const skillStates = await Promise.all(
     RATING_SKILL_TYPES.map(skillType => syncSkillRatingState(db, userId, skillType)),
   );
-  let performance = await loadPerformanceCache(db, userId, state, now);
-  if (!performance) {
-    const rows = await ratingPerformanceRows(db, userId);
-    performance = calculatePerformanceOverview(rows, state, skillStates, now);
-    await savePerformanceCache(db, userId, state, now, performance);
-  }
+  const performance = await loadOrCalculatePerformanceOverview(db, userId, state, skillStates, now);
   const unclassifiedRes = await db.execute({
     sql: `SELECT COUNT(*) AS games, COALESCE(SUM(score), 0) AS wins
           FROM app_rating_events WHERE user_id = ? AND skill_type = 'unclassified'`,

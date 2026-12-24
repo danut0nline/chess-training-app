@@ -330,6 +330,37 @@ describe('app puzzle rating', () => {
     expect(Number(refreshedCache.rows[0].computed_at)).toBe(now + 2000);
   });
 
+  it('coalesces concurrent performance-cache misses for the same user and state', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    const now = Date.now();
+    await ratingOverview(db, 'alice', now);
+
+    let historyQueryCount = 0;
+    const execute = db.execute.bind(db);
+    const instrumentedDb = new Proxy(db, {
+      get(target, property, receiver) {
+        if (property === 'execute') {
+          return (statement: string | { sql: string; args?: unknown[] }) => {
+            const sql = typeof statement === 'string' ? statement : statement.sql;
+            if (sql.includes('FROM app_rating_events e')) historyQueryCount++;
+            return Reflect.apply(execute, undefined, [statement]);
+          };
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    });
+
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => ratingOverview(instrumentedDb, 'alice', now + 5 * 60 * 1000 + 1)),
+    );
+
+    expect(results).toHaveLength(8);
+    expect(results.every(result => result.games === 0)).toBe(true);
+    expect(historyQueryCount).toBe(1);
+  });
+
   it('excludes zero-duration attempts from response-time medians', async () => {
     const db = createDb('file::memory:');
     await migrate(db);
