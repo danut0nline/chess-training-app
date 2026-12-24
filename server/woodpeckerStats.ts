@@ -1,4 +1,5 @@
 import type { Db } from './db.ts';
+import { skillTypeForWoodpeckerMode } from './rating.ts';
 import { puzzlesByIds, themesForPuzzles } from './puzzles.ts';
 import type {
   WoodpeckerActivityStats,
@@ -267,6 +268,14 @@ export async function computeSetStats(
 
   const cyclesCompleted = cycles.filter(cycle => cycle.attempts >= set.puzzleCount).length;
   const latestSpeedup = [...cycles].reverse().find(cycle => cycle.speedup !== undefined)?.speedup;
+  const activeCycleStats = cycles.find(cycle => cycle.round === activeCycle);
+
+  const modeRes = await db.execute({
+    sql: 'SELECT mode FROM sets WHERE id = ? AND user_id = ?',
+    args: [set.id, userId],
+  });
+  const mode = String(modeRes.rows[0]?.mode ?? 'normal');
+  const skillType = skillTypeForWoodpeckerMode(mode);
 
   return {
     setId: set.id,
@@ -277,9 +286,19 @@ export async function computeSetStats(
     ...(firstTryRate === undefined ? {} : { firstTryRate }),
     ...(cycles.length ? { activeCycle } : {}),
     activeCycleAttempts: cycles.find(cycle => cycle.round === activeCycle)?.attempts ?? 0,
+    ...(activeCycleStats
+      ? {
+          activeCycleAccuracy: activeCycleStats.accuracy,
+          activeCycleAvgMs: activeCycleStats.avgMs,
+          activeCycleTotalMs: activeCycleStats.totalMs,
+          activeCycleSecPerPuzzle: activeCycleStats.secPerPuzzle,
+          activeCycleStats,
+        }
+      : {}),
     cyclesCompleted,
     ...(latestSpeedup === undefined ? {} : { speedup: latestSpeedup }),
     ...(baselineAccuracy === undefined ? {} : { baselineAccuracy }),
+    ...(skillType ? { skillType, puzzleType: skillType } : {}),
     themes,
     leeches,
     overdueReviews: Number(overdueRes.rows[0]?.n ?? 0),
