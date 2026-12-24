@@ -80,9 +80,13 @@ export interface HangingExercise {
 
 export interface HangingTypeStats {
   type: HangingExerciseType;
+  /** Number of exercises served of this type. */
+  attempts: number;
   solved: number;
   /** Wrong attempts recorded across exercises of this type. */
   wrong: number;
+  /** Solved divided by served exercises; null when no exercises. */
+  solveRate: number | null;
 }
 
 export interface HangingRun {
@@ -109,6 +113,8 @@ export interface HangingBestEntry {
 export interface HangingOverview {
   best: HangingBestEntry[];
   recent: HangingRun[];
+  /** Aggregate accuracy and speed metrics, kept separate by timed/untimed mode. */
+  metrics?: HangingMetrics;
 }
 
 /** Response of `GET /api/hanging/runs/:id`. */
@@ -157,4 +163,71 @@ export interface HangingGiveUpResult {
   answer: HangingAnswer;
   /** Prefetched next exercise, when one could be generated. */
   nextExercise?: HangingExercise;
+}
+
+export interface HangingLineLengthMetrics {
+  lineLength: number;
+  attempts: number;
+  solved: number;
+  solveRate: number | null;
+  wrongChoices: number;
+  medianResponseTimeMs: number | null;
+  responseTimeSampleSize: number;
+}
+
+export interface HangingTypeMetrics {
+  type: HangingExerciseType;
+  attempts: number;
+  solved: number;
+  solveRate: number | null;
+  wrongAttempts: number;
+  medianResponseTimeMs: number | null;
+  responseTimeSampleSize: number;
+  byLineLength: HangingLineLengthMetrics[];
+  wrongStartEndChoices: number;
+  precision: number | null;
+  recall: number | null;
+  f1: number | null;
+  falsePositives: number;
+  missedPieces: number;
+  selectionAttempts: number;
+}
+
+export interface HangingRunMetrics {
+  runs: number;
+  finishedRuns: number;
+  score: number;
+  bestScore: number;
+  totalScore: number;
+  solved: number;
+  attempts: number;
+  accuracy: number | null;
+  correctAnswersPerMinute: number | null;
+  correctPerMinute: number | null;
+  medianResponseTimeMs: number | null;
+  responseTime: number | null;
+  responseTimeSampleSize: number;
+  bestStreak: number;
+  streak: number;
+}
+
+export interface HangingMetrics {
+  timed: HangingRunMetrics;
+  untimed: HangingRunMetrics;
+  byType: HangingTypeMetrics[];
+  variationByLength: HangingLineLengthMetrics[];
+  undefended: {
+    precision: number | null;
+    recall: number | null;
+    f1: number | null;
+    falsePositives: number;
+    missedPieces: number;
+    sampleSize: number;
+    selectionAttempts: number;
+  };
+  sampleCounts: {
+    runs: number;
+    exercises: number;
+    attempts: number;
+  };
 }
