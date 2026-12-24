@@ -10,7 +10,7 @@ import { pickPuzzlesExcludingReviewCards, puzzlesByIds, themesForPuzzles } from 
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { queueFailedPuzzleStatement, type SqlStatement } from './review.ts';
 import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
-import { ratingEventStatements } from './rating.ts';
+import { ratingEventKey, ratingEventStatements, skillTypeForSolveKind } from './rating.ts';
 import { fetchLichessGamePgn } from './lichessGame.ts';
 import {
   SOLVE_BAND,
@@ -412,12 +412,14 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     const userId = c.get('user').id;
     const sessionId = String(row.id);
     const itemRes = await db.execute({
-      sql: 'SELECT completed_at FROM solve_session_items WHERE session_id = ? AND puzzle_id = ?',
+      sql: 'SELECT kind, completed_at FROM solve_session_items WHERE session_id = ? AND puzzle_id = ?',
       args: [sessionId, parsed.puzzleId],
     });
     const item = itemRes.rows[0];
     if (!item) return c.json({ error: 'Puzzle does not belong to this session' }, 422);
     if (item.completed_at != null) return c.json({ error: 'Puzzle already completed' }, 409);
+    const skillType = skillTypeForSolveKind(String(item.kind));
+    if (!skillType) return c.json({ error: 'Unsupported solve item type' }, 500);
 
     // SEC-16: verify the played moves match the puzzle solution.
     const [puzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
@@ -454,6 +456,8 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
         attemptId,
         userId,
         'solve',
+        skillType,
+        ratingEventKey('solve', userId, `${sessionId}:${parsed.puzzleId}`),
         puzzle.rating,
         puzzle.ratingDeviation,
         parsed.result === 'solved',

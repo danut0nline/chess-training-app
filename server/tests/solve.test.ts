@@ -150,7 +150,7 @@ describe('puzzle solving api', () => {
   });
 
   it('creates an infinite mixed session and serves puzzles on demand', async () => {
-    const { app, cookie } = await setup();
+    const { app, db, cookie } = await setup();
     const res = await startSolveSession(app, cookie, { selection: 'random', mode: 'mixed' });
     expect(res.status).toBe(201);
     const session = await jsonOf<SolveSessionSummary>(res);
@@ -182,6 +182,22 @@ describe('puzzle solving api', () => {
     expect(second.puzzle?.kind).toBe('calculation');
     expect(second.puzzle?.mode).toBe('completeCalculation');
     expect(second.puzzle?.index).toBe(2);
+    const calculation = await postJson(app, cookie, `/api/solve/sessions/${session.id}/attempts`, {
+      puzzleId: second.puzzle!.id,
+      durationMs: 1200,
+      result: 'solved',
+      movesPlayed: 1,
+      moves: USER_MOVES,
+    });
+    expect(calculation.status).toBe(200);
+    const ratings = await db.execute({
+      sql: `SELECT module, skill_type FROM app_rating_events
+            WHERE user_id = 'alice' ORDER BY played_at, id`,
+    });
+    expect(ratings.rows.map(row => [String(row.module), String(row.skill_type)])).toEqual([
+      ['solve', 'normalTactics'],
+      ['solve', 'fullCalculation'],
+    ]);
   });
 
   it('retrieves the original Lichess game from a game URL only for a puzzle in the user session', async () => {

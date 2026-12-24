@@ -4,8 +4,18 @@ import { createApp } from '../app.ts';
 import { loadConfig } from '../config.ts';
 import { createDb, migrate } from '../db.ts';
 import { createSession } from '../sessions.ts';
-import { initialGlickoState, ratingEventStatements, ratingOverview, updateGlicko2 } from '../rating.ts';
-import type { RatingModule } from '../../shared/rating.ts';
+import {
+  initialGlickoState,
+  ratingEventKey,
+  ratingEventStatements,
+  ratingOverview,
+  skillTypeForDailyPlanKind,
+  skillTypeForHangingType,
+  skillTypeForSolveKind,
+  skillTypeForWoodpeckerMode,
+  updateGlicko2,
+} from '../rating.ts';
+import type { RatingModule, RatingSkillType } from '../../shared/rating.ts';
 
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 
@@ -58,6 +68,21 @@ const insertUser = (db: TestDb, id: string) =>
   });
 
 describe('app puzzle rating', () => {
+  it('maps trusted source classifications to stable skill types', () => {
+    expect(['rating', 'review'].map(skillTypeForDailyPlanKind)).toEqual(['normalTactics', 'normalTactics']);
+    expect(skillTypeForDailyPlanKind('calculation')).toBe('fullCalculation');
+    expect(skillTypeForDailyPlanKind('blind')).toBe('blindTactics');
+    expect(skillTypeForDailyPlanKind('hanging')).toBeUndefined();
+    expect(skillTypeForSolveKind('normal')).toBe('normalTactics');
+    expect(skillTypeForSolveKind('calculation')).toBe('fullCalculation');
+    expect(skillTypeForWoodpeckerMode('normal')).toBe('normalTactics');
+    expect(skillTypeForWoodpeckerMode('completeCalculation')).toBe('fullCalculation');
+    expect(skillTypeForHangingType('oneMoveBlunder')).toBe('hangingAfterMove');
+    expect(skillTypeForHangingType('variationBlunder')).toBe('hangingAfterVariation');
+    expect(skillTypeForHangingType('loosePieces')).toBe('undefendedPieces');
+    expect(skillTypeForHangingType('unknown')).toBeUndefined();
+  });
+
   it('updates with Glicko-2 and lowers uncertainty after a rated puzzle', () => {
     const initial = initialGlickoState();
     const win = updateGlicko2(initial, { rating: 1500, deviation: 0, score: 1 });
@@ -137,17 +162,28 @@ describe('app puzzle rating', () => {
     await migrate(db);
     await insertUser(db, 'alice');
     const now = Date.now();
-    const events: [RatingModule, number, number, boolean][] = [
-      ['solve', 1500, 60, true],
-      ['dailyPlan', 1700, 70, false],
-      ['woodpecker', 1200, 40, true],
-      ['review', 900, 100, false],
-      ['hanging', 2000, 50, true],
+    const events: [RatingModule, RatingSkillType, number, number, boolean][] = [
+      ['solve', 'normalTactics', 1500, 60, true],
+      ['dailyPlan', 'fullCalculation', 1700, 70, false],
+      ['woodpecker', 'blindTactics', 1200, 40, true],
+      ['review', 'hangingAfterMove', 900, 100, false],
+      ['hanging', 'undefendedPieces', 2000, 50, true],
     ];
     for (let i = 0; i < events.length; i++) {
-      const [module, rating, deviation, solved] = events[i];
+      const [module, skillType, rating, deviation, solved] = events[i];
       await db.batch(
-        await ratingEventStatements(db, `event-${i}`, 'alice', module, rating, deviation, solved, now + i),
+        await ratingEventStatements(
+          db,
+          `event-${i}`,
+          'alice',
+          module,
+          skillType,
+          ratingEventKey('test', 'alice', `event-${i}`),
+          rating,
+          deviation,
+          solved,
+          now + i,
+        ),
         'write',
       );
     }
@@ -161,6 +197,8 @@ describe('app puzzle rating', () => {
     expect(overview.games).toBe(5);
     expect(overview.wins).toBe(3);
     expect(overview.updatedAt).toBe(now + 4);
+    expect(overview.skillTypes.map(skill => skill.games)).toEqual([1, 1, 1, 1, 0, 1]);
+    expect(overview.legacyUnclassified.games).toBe(0);
   });
 
   it('backfills a missing state row from the ledger', async () => {
@@ -189,18 +227,263 @@ describe('app puzzle rating', () => {
     expect(overview.games).toBe(3);
   });
 
+  it('backfills only recoverable legacy skill types without changing pooled state', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    await db.execute('DROP TABLE app_rating_events');
+    await db.execute(`CREATE TABLE app_rating_events (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      module TEXT NOT NULL,
+      puzzle_rating INTEGER NOT NULL,
+      puzzle_deviation REAL NOT NULL DEFAULT 0,
+      score INTEGER NOT NULL,
+      played_at INTEGER NOT NULL
+    )`);
+
+    const now = Date.now();
+    await db.execute({
+      sql: `INSERT INTO daily_plan_attempts
+              (id, user_id, plan_date, puzzle_id, kind, started_at, duration_ms, result, moves_played)
+            VALUES ('daily-blind', 'alice', '2026-01-01', 'p1', 'blind', ?, 10, 'solved', 1)`,
+      args: [now],
+    });
+    await db.execute({
+      sql: `INSERT INTO solve_sessions (id, user_id, selection, mode, created_at)
+            VALUES ('session-1', 'alice', 'random', 'normal', ?)`,
+      args: [now],
+    });
+    await db.execute({
+      sql: `INSERT INTO solve_session_items (session_id, position, kind, puzzle_id)
+            VALUES ('session-1', 0, 'calculation', 'p2')`,
+    });
+    await db.execute({
+      sql: `INSERT INTO solve_attempts
+              (id, session_id, user_id, puzzle_id, started_at, duration_ms, result)
+            VALUES ('solve-calculation', 'session-1', 'alice', 'p2', ?, 10, 'failed')`,
+      args: [now],
+    });
+    await db.execute({
+      sql: `INSERT INTO sets
+              (id, user_id, name, themes, rating_min, rating_max, puzzle_count, repetitions, mode, created_at)
+            VALUES ('set-1', 'alice', 'set', '[]', 0, 4000, 1, 1, 'completeCalculation', ?)`,
+      args: [now],
+    });
+    await db.execute({
+      sql: `INSERT INTO runs (id, set_id, user_id, seed, status, started_at)
+            VALUES ('run-1', 'set-1', 'alice', 'seed', 'finished', ?)`,
+      args: [now],
+    });
+    await db.execute({
+      sql: `INSERT INTO attempts (id, run_id, puzzle_id, round, started_at, duration_ms, result)
+            VALUES ('woodpecker-calculation', 'run-1', 'p3', 0, ?, 10, 'solved')`,
+      args: [now],
+    });
+    await db.execute({
+      sql: `INSERT INTO review_attempts (id, user_id, puzzle_id, started_at, duration_ms, result)
+            VALUES ('review-normal', 'alice', 'p4', ?, 10, 'solved')`,
+      args: [now],
+    });
+    await db.execute({
+      sql: `INSERT INTO hanging_runs (id, user_id, mode, status, started_at)
+            VALUES ('hanging-run', 'alice', 'untimed', 'finished', ?)`,
+      args: [now],
+    });
+    await db.execute({
+      sql: `INSERT INTO hanging_exercises
+              (id, run_id, position, type, fen, payload, answer, served_at)
+            VALUES ('hanging-loose', 'hanging-run', 0, 'loosePieces', 'fen', '{}', '{}', ?)`,
+      args: [now],
+    });
+
+    const legacyEvents: [string, RatingModule][] = [
+      ['daily-blind', 'dailyPlan'],
+      ['solve-calculation', 'solve'],
+      ['woodpecker-calculation', 'woodpecker'],
+      ['review-normal', 'review'],
+      ['hanging-loose', 'hanging'],
+      ['orphan-event', 'solve'],
+    ];
+    for (let i = 0; i < legacyEvents.length; i++) {
+      const [id, module] = legacyEvents[i]!;
+      await db.execute({
+        sql: `INSERT INTO app_rating_events
+                (id, user_id, module, puzzle_rating, puzzle_deviation, score, played_at)
+              VALUES (?, 'alice', ?, ?, 60, ?, ?)`,
+        args: [id, module, 1400 + i * 100, i % 2, now + i],
+      });
+    }
+
+    const pooled = await replayLedger(db, 'alice');
+    const moduleTallies: Record<RatingModule, { games: number; wins: number }> = {
+      dailyPlan: { games: 1, wins: 0 },
+      solve: { games: 2, wins: 2 },
+      woodpecker: { games: 1, wins: 0 },
+      review: { games: 1, wins: 1 },
+      hanging: { games: 1, wins: 0 },
+    };
+    await db.execute({
+      sql: `INSERT INTO app_rating_state
+              (user_id, rating, deviation, volatility, games, wins, modules, last_event_id, updated_at)
+            VALUES ('alice', ?, ?, ?, ?, ?, ?, 'orphan-event', ?)`,
+      args: [
+        pooled.rating,
+        pooled.deviation,
+        pooled.volatility,
+        pooled.games,
+        pooled.wins,
+        JSON.stringify(moduleTallies),
+        now + legacyEvents.length - 1,
+      ],
+    });
+    const before = await db.execute('SELECT * FROM app_rating_state WHERE user_id = ?', ['alice']);
+
+    await migrate(db);
+    const events = await db.execute({
+      sql: 'SELECT id, skill_type FROM app_rating_events WHERE user_id = ? ORDER BY played_at, id',
+      args: ['alice'],
+    });
+    expect(events.rows.map(row => [String(row.id), String(row.skill_type)])).toEqual([
+      ['daily-blind', 'blindTactics'],
+      ['solve-calculation', 'fullCalculation'],
+      ['woodpecker-calculation', 'fullCalculation'],
+      ['review-normal', 'normalTactics'],
+      ['hanging-loose', 'undefendedPieces'],
+      ['orphan-event', 'unclassified'],
+    ]);
+
+    const overview = await ratingOverview(db, 'alice');
+    const after = await db.execute('SELECT * FROM app_rating_state WHERE user_id = ?', ['alice']);
+    expect(after.rows[0]).toEqual(before.rows[0]);
+    expect(overview.games).toBe(pooled.games);
+    expect(overview.legacyUnclassified).toEqual({ games: 1, wins: 1, losses: 0 });
+    expect(overview.skillTypes.map(skill => skill.games)).toEqual([1, 2, 1, 0, 0, 1]);
+
+    await migrate(db);
+    const rerun = await db.execute({
+      sql: 'SELECT id, skill_type FROM app_rating_events WHERE user_id = ? ORDER BY played_at, id',
+      args: ['alice'],
+    });
+    expect(rerun.rows).toEqual(events.rows);
+    expect((await db.execute('SELECT * FROM app_rating_state WHERE user_id = ?', ['alice'])).rows[0]).toEqual(
+      before.rows[0],
+    );
+  });
+
+  it('repairs concurrent event updates by replaying each ledger once and isolates users', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    await insertUser(db, 'bob');
+    const now = Date.now();
+    const [aliceA, aliceB] = await Promise.all([
+      ratingEventStatements(
+        db,
+        'alice-a',
+        'alice',
+        'solve',
+        'normalTactics',
+        ratingEventKey('solve', 'alice', 'alice-a'),
+        1600,
+        40,
+        true,
+        now,
+      ),
+      ratingEventStatements(
+        db,
+        'alice-b',
+        'alice',
+        'solve',
+        'normalTactics',
+        ratingEventKey('solve', 'alice', 'alice-b'),
+        1700,
+        50,
+        false,
+        now + 1,
+      ),
+    ]);
+    await Promise.all([db.batch(aliceA, 'write'), db.batch(aliceB, 'write')]);
+    await db.batch(
+      await ratingEventStatements(
+        db,
+        'bob-a',
+        'bob',
+        'solve',
+        'normalTactics',
+        ratingEventKey('solve', 'bob', 'bob-a'),
+        2500,
+        10,
+        true,
+        now,
+      ),
+      'write',
+    );
+
+    const aliceOverview = await ratingOverview(db, 'alice');
+    const bobOverview = await ratingOverview(db, 'bob');
+    expect(aliceOverview.games).toBe(2);
+    expect(aliceOverview.skillTypes[0]?.games).toBe(2);
+    expect(await persistedState(db, 'alice')).toEqual(await replayLedger(db, 'alice'));
+    expect(bobOverview.games).toBe(1);
+    expect(bobOverview.skillTypes[0]?.games).toBe(1);
+    expect(aliceOverview.skillTypes[0]?.games).toBe(2);
+  });
+
   it('does not apply a duplicated rating event twice', async () => {
     const db = createDb('file::memory:');
     await migrate(db);
     await insertUser(db, 'alice');
     const now = Date.now();
-    const first = await ratingEventStatements(db, 'event-0', 'alice', 'solve', 1800, 60, true, now);
+    const first = await ratingEventStatements(
+      db,
+      'event-0',
+      'alice',
+      'solve',
+      'normalTactics',
+      ratingEventKey('solve', 'alice', 'event-0'),
+      1800,
+      60,
+      true,
+      now,
+    );
     await db.batch(first, 'write');
-    const duplicate = await ratingEventStatements(db, 'event-0', 'alice', 'solve', 1800, 60, true, now);
+    const duplicate = await ratingEventStatements(
+      db,
+      'event-0',
+      'alice',
+      'solve',
+      'normalTactics',
+      ratingEventKey('solve', 'alice', 'event-0'),
+      1800,
+      60,
+      true,
+      now,
+    );
     await db.batch(duplicate, 'write');
+    const retriedWithNewAttemptId = await ratingEventStatements(
+      db,
+      'event-retry',
+      'alice',
+      'solve',
+      'normalTactics',
+      ratingEventKey('solve', 'alice', 'event-0'),
+      1800,
+      60,
+      true,
+      now,
+    );
+    await db.batch(retriedWithNewAttemptId, 'write');
 
     const state = await persistedState(db, 'alice');
     expect(state.games).toBe(1);
     expect(state).toEqual(await replayLedger(db, 'alice'));
+    const overview = await ratingOverview(db, 'alice');
+    expect(overview.skillTypes[0]?.games).toBe(1);
+    expect(overview.skillTypes.slice(1).every(skill => skill.games === 0)).toBe(true);
+    const events = await db.execute('SELECT COUNT(*) AS n FROM app_rating_events WHERE user_id = ?', [
+      'alice',
+    ]);
+    expect(Number(events.rows[0].n)).toBe(1);
   });
 });

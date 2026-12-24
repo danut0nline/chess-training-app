@@ -11,7 +11,12 @@ import { puzzlesByIds } from '../puzzles.ts';
 import { validatePlayedMoves } from '../puzzleValidation.ts';
 import { prepareReviewAttempt, queueFailedPuzzleStatement, type SqlStatement } from '../review.ts';
 import { flushPendingSubmissions } from '../submissions.ts';
-import { ratingEventStatements } from '../rating.ts';
+import {
+  ratingEventKey,
+  ratingEventStatements,
+  skillTypeForDailyPlanKind,
+  skillTypeForHangingType,
+} from '../rating.ts';
 import type { DailyPlan } from '../../shared/dailyPlan.ts';
 import type { HangingAnswer } from '../../shared/hanging.ts';
 import { parseKind, summaryOf } from './serving.ts';
@@ -51,6 +56,8 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
   if (moveError) return c.json({ error: moveError }, 422);
 
   const kind = parseKind(item.kind);
+  const skillType = skillTypeForDailyPlanKind(String(item.kind));
+  if (!skillType) return c.json({ error: 'Unsupported daily plan item type' }, 500);
   const now = Date.now();
   let statements: SqlStatement[];
   if (kind === 'review') {
@@ -81,6 +88,12 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
         prepared.attemptId,
         userId,
         'dailyPlan',
+        skillType,
+        ratingEventKey(
+          'reviewCard',
+          userId,
+          `${parsed.puzzleId}:${card.last_reviewed_at ?? card.created_at}`,
+        ),
         puzzle.rating,
         puzzle.ratingDeviation,
         parsed.result === 'solved',
@@ -126,6 +139,8 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
         attemptId,
         userId,
         'dailyPlan',
+        skillType,
+        ratingEventKey('dailyPlan', userId, `${parsed.date}:${parsed.puzzleId}`),
         puzzle.rating,
         puzzle.ratingDeviation,
         parsed.result === 'solved',
@@ -176,6 +191,8 @@ export const handleHangingAttempt = async (c: Context<Env>, deps: AttemptDeps): 
   });
   const exercise = exerciseRes.rows[0];
   if (!exercise) return c.json({ error: 'Daily hanging exercise not found' }, 404);
+  const skillType = skillTypeForHangingType(String(exercise.type));
+  if (!skillType) return c.json({ error: 'Unsupported hanging exercise type' }, 500);
   const expected = JSON.parse(String(exercise.answer)) as HangingAnswer;
   if (!answersMatch(expected, parsed.answer)) return c.json({ correct: false });
 
@@ -197,6 +214,8 @@ export const handleHangingAttempt = async (c: Context<Env>, deps: AttemptDeps): 
         parsed.exerciseId,
         userId,
         'dailyPlan',
+        skillType,
+        ratingEventKey('dailyHanging', userId, `${parsed.date}:${parsed.exerciseId}`),
         Number(exercise.puzzle_rating),
         Number(exercise.puzzle_deviation),
         true,

@@ -1,8 +1,17 @@
 import { Hono } from 'hono';
+import { createHash } from 'node:crypto';
 import type { Row } from '@libsql/client';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
-import type { AppRatingOverview, RatingModule, RatingModuleSummary } from '../shared/rating.ts';
+import { RATING_SKILL_TYPES } from '../shared/rating.ts';
+import type {
+  AppRatingOverview,
+  RatingModule,
+  RatingModuleSummary,
+  RatingSkillSummary,
+  RatingSkillType,
+  RatingUnclassifiedSummary,
+} from '../shared/rating.ts';
 
 const DEFAULT_RATING = 1500;
 const DEFAULT_DEVIATION = 350;
@@ -11,6 +20,39 @@ const SCALE = 173.7178;
 const TAU = 0.5;
 const EPSILON = 0.000001;
 const MODULES: RatingModule[] = ['dailyPlan', 'solve', 'woodpecker', 'review', 'hanging'];
+
+export const skillTypeForDailyPlanKind = (kind: string): RatingSkillType | undefined => {
+  switch (kind) {
+    case 'rating':
+    case 'review':
+      return 'normalTactics';
+    case 'calculation':
+      return 'fullCalculation';
+    case 'blind':
+      return 'blindTactics';
+    default:
+      return undefined;
+  }
+};
+
+export const skillTypeForSolveKind = (kind: string): RatingSkillType | undefined =>
+  kind === 'normal' ? 'normalTactics' : kind === 'calculation' ? 'fullCalculation' : undefined;
+
+export const skillTypeForWoodpeckerMode = (mode: string): RatingSkillType | undefined =>
+  mode === 'normal' ? 'normalTactics' : mode === 'completeCalculation' ? 'fullCalculation' : undefined;
+
+export const skillTypeForHangingType = (type: string): RatingSkillType | undefined =>
+  type === 'oneMoveBlunder'
+    ? 'hangingAfterMove'
+    : type === 'variationBlunder'
+      ? 'hangingAfterVariation'
+      : type === 'loosePieces'
+        ? 'undefendedPieces'
+        : undefined;
+
+/** A stable, private key for idempotently recording one logical training result. */
+export const ratingEventKey = (scope: string, userId: string, sourceId: string): string =>
+  createHash('sha256').update(`${scope}\0${userId}\0${sourceId}`).digest('hex');
 
 export interface GlickoState {
   rating: number;
@@ -114,10 +156,18 @@ export interface RatingState {
 interface RatingEvent {
   id: string;
   module: RatingModule;
+  skillType: RatingSkillType | 'unclassified';
   puzzleRating: number;
   puzzleDeviation: number;
   score: 0 | 1;
   playedAt: number;
+}
+
+interface SkillRatingState extends GlickoState {
+  games: number;
+  wins: number;
+  lastEventId: string | null;
+  updatedAt?: number;
 }
 
 export type RatingStatement = { sql: string; args: (string | number | null)[] };
@@ -133,6 +183,13 @@ export const initialRatingState = (): RatingState => ({
   games: 0,
   wins: 0,
   modules: emptyModuleTallies(),
+  lastEventId: null,
+});
+
+const initialSkillRatingState = (): SkillRatingState => ({
+  ...initialGlickoState(),
+  games: 0,
+  wins: 0,
   lastEventId: null,
 });
 
@@ -159,10 +216,23 @@ const applyRatingEvent = (state: RatingState, event: RatingEvent): RatingState =
 const rowToEvent = (row: Row): RatingEvent => ({
   id: String(row.id),
   module: String(row.module) as RatingModule,
+  skillType: String(row.skill_type ?? 'unclassified') as RatingSkillType | 'unclassified',
   puzzleRating: toNumber(row, 'puzzle_rating', DEFAULT_RATING),
   puzzleDeviation: toNumber(row, 'puzzle_deviation'),
   score: toNumber(row, 'score') >= 0.5 ? 1 : 0,
   playedAt: toNumber(row, 'played_at'),
+});
+
+const applySkillRatingEvent = (state: SkillRatingState, event: RatingEvent): SkillRatingState => ({
+  ...updateGlicko2(state, {
+    rating: event.puzzleRating,
+    deviation: event.puzzleDeviation,
+    score: event.score,
+  }),
+  games: state.games + 1,
+  wins: state.wins + event.score,
+  lastEventId: event.id,
+  updatedAt: event.playedAt,
 });
 
 const loadRatingState = async (db: Db, userId: string): Promise<RatingState | null> => {
@@ -249,6 +319,105 @@ const ratingStateStatement = (userId: string, state: RatingState): RatingStateme
   ],
 });
 
+const loadSkillRatingState = async (
+  db: Db,
+  userId: string,
+  skillType: RatingSkillType,
+): Promise<SkillRatingState | null> => {
+  const res = await db.execute({
+    sql: 'SELECT * FROM app_rating_skill_state WHERE user_id = ? AND skill_type = ?',
+    args: [userId, skillType],
+  });
+  const row = res.rows[0];
+  if (!row) return null;
+  return {
+    rating: toNumber(row, 'rating', DEFAULT_RATING),
+    deviation: toNumber(row, 'deviation', DEFAULT_DEVIATION),
+    volatility: toNumber(row, 'volatility', DEFAULT_VOLATILITY),
+    games: toNumber(row, 'games'),
+    wins: toNumber(row, 'wins'),
+    lastEventId: row.last_event_id == null ? null : String(row.last_event_id),
+    ...(row.updated_at == null ? {} : { updatedAt: toNumber(row, 'updated_at') }),
+  };
+};
+
+const replaySkillRatingState = async (
+  db: Db,
+  userId: string,
+  skillType: RatingSkillType,
+): Promise<SkillRatingState> => {
+  const res = await db.execute({
+    sql: `SELECT id, module, skill_type, puzzle_rating, puzzle_deviation, score, played_at
+          FROM app_rating_events
+          WHERE user_id = ? AND skill_type = ?
+          ORDER BY played_at, id`,
+    args: [userId, skillType],
+  });
+  let state = initialSkillRatingState();
+  for (const row of res.rows) state = applySkillRatingEvent(state, rowToEvent(row));
+  return state;
+};
+
+const skillRatingStateIsCurrent = async (
+  db: Db,
+  userId: string,
+  skillType: RatingSkillType,
+  state: SkillRatingState,
+): Promise<boolean> => {
+  const res = await db.execute({
+    sql: `SELECT
+            (SELECT COUNT(*) FROM app_rating_events WHERE user_id = ? AND skill_type = ?) AS total,
+            (SELECT id FROM app_rating_events WHERE user_id = ? AND skill_type = ?
+              ORDER BY played_at DESC, id DESC LIMIT 1) AS latest_id`,
+    args: [userId, skillType, userId, skillType],
+  });
+  const row = res.rows[0];
+  if (!row) return false;
+  const latestId = row.latest_id == null ? null : String(row.latest_id);
+  return toNumber(row, 'total') === state.games && latestId === state.lastEventId;
+};
+
+const skillRatingStateStatement = (
+  userId: string,
+  skillType: RatingSkillType,
+  state: SkillRatingState,
+): RatingStatement => ({
+  sql: `INSERT INTO app_rating_skill_state
+          (user_id, skill_type, rating, deviation, volatility, games, wins, last_event_id, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, skill_type) DO UPDATE SET
+          rating = excluded.rating,
+          deviation = excluded.deviation,
+          volatility = excluded.volatility,
+          games = excluded.games,
+          wins = excluded.wins,
+          last_event_id = excluded.last_event_id,
+          updated_at = excluded.updated_at`,
+  args: [
+    userId,
+    skillType,
+    state.rating,
+    state.deviation,
+    state.volatility,
+    state.games,
+    state.wins,
+    state.lastEventId,
+    state.updatedAt ?? null,
+  ],
+});
+
+const syncSkillRatingState = async (
+  db: Db,
+  userId: string,
+  skillType: RatingSkillType,
+): Promise<SkillRatingState> => {
+  const stored = await loadSkillRatingState(db, userId, skillType);
+  if (stored && (await skillRatingStateIsCurrent(db, userId, skillType, stored))) return stored;
+  const replayed = await replaySkillRatingState(db, userId, skillType);
+  await db.execute(skillRatingStateStatement(userId, skillType, replayed));
+  return replayed;
+};
+
 // Lazy backfill: existing users have no state row yet, so replay once and cache
 // the result. Later reads return the cached state unless the ledger moved.
 export const syncRatingState = async (db: Db, userId: string): Promise<RatingState> => {
@@ -259,15 +428,18 @@ export const syncRatingState = async (db: Db, userId: string): Promise<RatingSta
   return replayed;
 };
 
-// Returns the ledger insert plus the matching running-state update. They must
-// stay adjacent in a batch: changes() = 1 only when the insert above actually
-// added the event (INSERT OR IGNORE), and games = ? makes a concurrent update
-// leave the state stale instead of losing one of the two events.
+// The ledger insert and both materialized-state updates must stay in this
+// order in a batch. changes() gates the pooled update on a newly inserted
+// event, and then gates the skill update on that successful pooled update.
+// A games mismatch leaves state stale for deterministic replay rather than
+// losing an event under concurrent writes.
 export const ratingEventStatements = async (
   db: Db,
   attemptId: string,
   userId: string,
   module: RatingModule,
+  skillType: RatingSkillType,
+  dedupeKey: string,
   puzzleRating: number,
   puzzleDeviation: number,
   solved: boolean,
@@ -276,6 +448,7 @@ export const ratingEventStatements = async (
   const event: RatingEvent = {
     id: attemptId,
     module,
+    skillType,
     puzzleRating: Math.max(0, Math.min(4000, Math.round(puzzleRating))),
     puzzleDeviation: Math.max(0, Math.min(350, puzzleDeviation)),
     score: solved ? 1 : 0,
@@ -283,15 +456,19 @@ export const ratingEventStatements = async (
   };
   const current = await syncRatingState(db, userId);
   const next = applyRatingEvent(current, event);
+  const currentSkill = await syncSkillRatingState(db, userId, skillType);
+  const nextSkill = applySkillRatingEvent(currentSkill, event);
   return [
     {
       sql: `INSERT OR IGNORE INTO app_rating_events
-              (id, user_id, module, puzzle_rating, puzzle_deviation, score, played_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)`,
+              (id, user_id, module, dedupe_key, skill_type, puzzle_rating, puzzle_deviation, score, played_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         event.id,
         userId,
         event.module,
+        dedupeKey,
+        event.skillType,
         event.puzzleRating,
         event.puzzleDeviation,
         event.score,
@@ -316,11 +493,44 @@ export const ratingEventStatements = async (
         current.games,
       ],
     },
+    {
+      sql: `UPDATE app_rating_skill_state
+            SET rating = ?, deviation = ?, volatility = ?, games = ?, wins = ?,
+                last_event_id = ?, updated_at = ?
+            WHERE user_id = ? AND skill_type = ? AND games = ? AND changes() = 1`,
+      args: [
+        nextSkill.rating,
+        nextSkill.deviation,
+        nextSkill.volatility,
+        nextSkill.games,
+        nextSkill.wins,
+        nextSkill.lastEventId,
+        nextSkill.updatedAt ?? null,
+        userId,
+        skillType,
+        currentSkill.games,
+      ],
+    },
   ];
 };
 
 export const ratingOverview = async (db: Db, userId: string): Promise<AppRatingOverview> => {
   const state = await syncRatingState(db, userId);
+  const skillStates = await Promise.all(
+    RATING_SKILL_TYPES.map(skillType => syncSkillRatingState(db, userId, skillType)),
+  );
+  const unclassifiedRes = await db.execute({
+    sql: `SELECT COUNT(*) AS games, COALESCE(SUM(score), 0) AS wins
+          FROM app_rating_events WHERE user_id = ? AND skill_type = 'unclassified'`,
+    args: [userId],
+  });
+  const unclassifiedRow = unclassifiedRes.rows[0];
+  const unclassifiedGames = toNumber(unclassifiedRow ?? {}, 'games');
+  const legacyUnclassified: RatingUnclassifiedSummary = {
+    games: unclassifiedGames,
+    wins: toNumber(unclassifiedRow ?? {}, 'wins'),
+    losses: unclassifiedGames - toNumber(unclassifiedRow ?? {}, 'wins'),
+  };
   const modules: RatingModuleSummary[] = MODULES.map(module => {
     const tally = state.modules[module];
     return { module, games: tally.games, wins: tally.wins, losses: tally.games - tally.wins };
@@ -332,6 +542,18 @@ export const ratingOverview = async (db: Db, userId: string): Promise<AppRatingO
     wins: state.wins,
     losses: state.games - state.wins,
     modules,
+    skillTypes: RATING_SKILL_TYPES.map((skillType, index): RatingSkillSummary => {
+      const skill = skillStates[index]!;
+      return {
+        skillType,
+        rating: Math.round(skill.rating),
+        ratingDeviation: Math.round(skill.deviation),
+        games: skill.games,
+        wins: skill.wins,
+        losses: skill.games - skill.wins,
+      };
+    }),
+    legacyUnclassified,
     ...(state.updatedAt === undefined ? {} : { updatedAt: state.updatedAt }),
   };
 };

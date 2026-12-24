@@ -195,6 +195,15 @@ describe('review api', () => {
     expect(solved.due).toBe(0);
     expect(solved.nextDueAt).toBe(solved.dueAt);
 
+    const duplicate = await postAttempt(app, cookie, {
+      puzzleId: 'p1',
+      durationMs: 1500,
+      result: 'solved',
+      movesPlayed: 1,
+      moves: USER_MOVES,
+    });
+    expect(duplicate.status).toBe(409);
+
     const done = await getJson<ReviewNext>(app, cookie, '/api/review/next');
     expect(done.done).toBe(true);
 
@@ -215,6 +224,13 @@ describe('review api', () => {
     expect(Number(card.rows[0].lapses)).toBe(1);
     expect(Number(card.rows[0].reps)).toBe(0);
     expect(String(card.rows[0].last_result)).toBe('failed');
+    const ratings = await db.execute({
+      sql: `SELECT module, skill_type, COUNT(*) AS games FROM app_rating_events
+            WHERE user_id = 'alice' GROUP BY module, skill_type`,
+    });
+    expect(ratings.rows.map(row => [String(row.module), String(row.skill_type), Number(row.games)])).toEqual([
+      ['review', 'normalTactics', 2],
+    ]);
   });
 
   it('queues review results for Lichess and exposes the sync status', async () => {

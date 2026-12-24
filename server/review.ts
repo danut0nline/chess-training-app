@@ -8,7 +8,7 @@ import { readJsonBody, toInt } from './internal.ts';
 import { puzzlesByIds, themesForPuzzles } from './puzzles.ts';
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
-import { ratingEventStatements } from './rating.ts';
+import { ratingEventKey, ratingEventStatements } from './rating.ts';
 import type {
   ReviewAttemptInput,
   ReviewAttemptResult,
@@ -231,6 +231,7 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
     });
     const card = cardRes.rows[0];
     if (!card) return c.json({ error: 'Not found' }, 404);
+    if (Number(card.due_at) > Date.now()) return c.json({ error: 'Review card is not due' }, 409);
 
     // SEC-16: verify the played moves match the puzzle solution.
     const [puzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
@@ -248,6 +249,12 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
           prepared.attemptId,
           userId,
           'review',
+          'normalTactics',
+          ratingEventKey(
+            'reviewCard',
+            userId,
+            `${parsed.puzzleId}:${card.last_reviewed_at ?? card.created_at}`,
+          ),
           puzzle.rating,
           puzzle.ratingDeviation,
           parsed.result === 'solved',

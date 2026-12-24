@@ -7,7 +7,7 @@ import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
 import { answersMatch, parseHangType, readJsonBody } from './internal.ts';
 import { generateExercise } from './hangingExercises.ts';
-import { ratingEventStatements } from './rating.ts';
+import { ratingEventKey, ratingEventStatements, skillTypeForHangingType } from './rating.ts';
 import { HANG_PATTERN, HANG_POINTS, HANG_TIME_LIMIT_MS, HANG_WRONG_LIMIT } from '../shared/hanging.ts';
 import type {
   HangingAnswer,
@@ -323,6 +323,8 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     if (!exercise) return c.json({ error: 'Not found' }, 404);
     if (exercise.solved_at != null || exercise.gave_up_at != null)
       return c.json({ error: 'Exercise already finished' }, 409);
+    const skillType = skillTypeForHangingType(String(exercise.type));
+    if (!skillType) return c.json({ error: 'Unsupported hanging exercise type' }, 500);
 
     const parsed = parseAnswer(input.answer);
     if ('error' in parsed) return c.json({ error: parsed.error }, 422);
@@ -342,6 +344,8 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
             exerciseId,
             userId,
             'hanging',
+            skillType,
+            ratingEventKey('hanging', userId, exerciseId),
             Number(exercise.puzzle_rating),
             Number(exercise.puzzle_deviation),
             false,
@@ -408,6 +412,8 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
           exerciseId,
           userId,
           'hanging',
+          skillType,
+          ratingEventKey('hanging', userId, exerciseId),
           Number(exercise.puzzle_rating),
           Number(exercise.puzzle_deviation),
           true,
