@@ -280,6 +280,17 @@ export const SCHEMA: string[] = [
     UNIQUE (run_id, position)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_hanging_exercises_run ON hanging_exercises(run_id, position)`,
+  `CREATE TABLE IF NOT EXISTS hanging_attempts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    exercise_id TEXT NOT NULL,
+    selected_squares TEXT NOT NULL,
+    result TEXT NOT NULL,
+    duration_ms INTEGER,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_hanging_attempts_user ON hanging_attempts(user_id, exercise_id)`,
   `CREATE TABLE IF NOT EXISTS app_rating_events (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
