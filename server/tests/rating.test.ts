@@ -342,7 +342,7 @@ describe('app puzzle rating', () => {
     const instrumentedDbs = Array.from({ length: 2 }, () => {
       const execute = db.execute.bind(db);
       return new Proxy(db, {
-        get(target, property, receiver) {
+        get(target, property) {
           if (property === 'execute') {
             return (statement: string | { sql: string; args?: unknown[] }) => {
               const sql = typeof statement === 'string' ? statement : statement.sql;
@@ -350,7 +350,8 @@ describe('app puzzle rating', () => {
               return Reflect.apply(execute, undefined, [statement]);
             };
           }
-          return Reflect.get(target, property, receiver);
+          const value = Reflect.get(target, property, target);
+          return typeof value === 'function' ? value.bind(target) : value;
         },
       });
     });
@@ -373,7 +374,7 @@ describe('app puzzle rating', () => {
     let failHistoryQuery = true;
     const execute = db.execute.bind(db);
     const failingDb = new Proxy(db, {
-      get(target, property, receiver) {
+      get(target, property) {
         if (property === 'execute') {
           return (statement: string | { sql: string; args?: unknown[] }) => {
             const sql = typeof statement === 'string' ? statement : statement.sql;
@@ -384,7 +385,8 @@ describe('app puzzle rating', () => {
             return Reflect.apply(execute, undefined, [statement]);
           };
         }
-        return Reflect.get(target, property, receiver);
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
       },
     });
 
@@ -395,6 +397,75 @@ describe('app puzzle rating', () => {
     );
     expect(Number(remainingLocks.rows[0].count)).toBe(0);
     expect((await ratingOverview(db, 'alice')).games).toBe(0);
+  });
+
+  it('does not let a stale lease owner overwrite a replacement cache entry', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    const now = Date.now();
+    await db.execute({
+      sql: `INSERT INTO app_rating_events
+              (id, user_id, module, skill_type, puzzle_rating, puzzle_deviation, score, played_at)
+            VALUES ('event-1', 'alice', 'solve', 'normalTactics', 1500, 50, 1, ?)`,
+      args: [now],
+    });
+    await ratingOverview(db, 'alice', now);
+
+    let unblockFirstQuery!: () => void;
+    let signalFirstQuery!: () => void;
+    const firstQueryStarted = new Promise<void>(resolve => {
+      signalFirstQuery = resolve;
+    });
+    const firstQueryCanFinish = new Promise<void>(resolve => {
+      unblockFirstQuery = resolve;
+    });
+    let pauseFirstQuery = true;
+    const execute = db.execute.bind(db);
+    const staleOwnerDb = new Proxy(db, {
+      get(target, property) {
+        if (property === 'execute') {
+          return async (statement: string | { sql: string; args?: unknown[] }) => {
+            const sql = typeof statement === 'string' ? statement : statement.sql;
+            const result = await Reflect.apply(execute, undefined, [statement]);
+            if (pauseFirstQuery && sql.includes('FROM app_rating_events e')) {
+              pauseFirstQuery = false;
+              signalFirstQuery();
+              await firstQueryCanFinish;
+            }
+            return result;
+          };
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+
+    const staleRequest = ratingOverview(staleOwnerDb, 'alice', now + 10 * 60 * 1000 + 1);
+    await firstQueryStarted;
+    await db.execute({
+      sql: 'UPDATE app_rating_performance_locks SET expires_at = 0 WHERE user_id = ?',
+      args: ['alice'],
+    });
+    await db.execute({
+      sql: `INSERT INTO app_rating_events
+              (id, user_id, module, skill_type, puzzle_rating, puzzle_deviation, score, played_at)
+            VALUES ('event-2', 'alice', 'solve', 'normalTactics', 1500, 50, 0, ?)`,
+      args: [now + 1],
+    });
+
+    const replacement = await ratingOverview(db, 'alice', now + 10 * 60 * 1000 + 1);
+    unblockFirstQuery();
+    const stale = await staleRequest;
+
+    expect(replacement.games).toBe(2);
+    expect(stale.games).toBe(1);
+    const cache = await db.execute(
+      'SELECT games, summary_json FROM app_rating_performance_cache WHERE user_id = ?',
+      ['alice'],
+    );
+    expect(Number(cache.rows[0].games)).toBe(2);
+    expect(JSON.parse(String(cache.rows[0].summary_json)).overall.attempts).toBe(2);
   });
 
   it('excludes zero-duration attempts from response-time medians', async () => {
