@@ -19,6 +19,21 @@ export interface RatingModuleSummary {
   losses: number;
 }
 
+export interface RatingTrendSummary {
+  /** null represents the full history since the initial 1500 rating. */
+  periodDays: 30 | 90 | null;
+  startRating: number;
+  currentRating: number;
+  ratingChange: number;
+  ratedAttempts: number;
+}
+
+export interface RatingTrendOverview {
+  days30: RatingTrendSummary;
+  days90: RatingTrendSummary;
+  allTime: RatingTrendSummary;
+}
+
 export interface RatingSkillSummary {
   skillType: RatingSkillType;
   rating: number;
@@ -26,6 +41,16 @@ export interface RatingSkillSummary {
   games: number;
   wins: number;
   losses: number;
+  /** Accepted first-result rating events; practice and ineligible repeats are excluded. */
+  attempts: number;
+  /** Number of rated results represented by this skill's solve-rate sample. */
+  sampleSize: number;
+  firstTrySolveRate: number | null;
+  medianResponseTimeMs: number | null;
+  responseTimeSampleSize: number;
+  provisional: boolean;
+  comparisonEligible: boolean;
+  trends: RatingTrendOverview;
 }
 
 export interface RatingUnclassifiedSummary {
@@ -40,6 +65,14 @@ export interface AppRatingOverview {
   games: number;
   wins: number;
   losses: number;
+  attempts: number;
+  sampleSize: number;
+  firstTrySolveRate: number | null;
+  medianResponseTimeMs: number | null;
+  responseTimeSampleSize: number;
+  provisional: boolean;
+  comparisonEligible: boolean;
+  trends: RatingTrendOverview;
   modules: RatingModuleSummary[];
   skillTypes: RatingSkillSummary[];
   /** Historical ledger events whose skill could not be reliably recovered. */

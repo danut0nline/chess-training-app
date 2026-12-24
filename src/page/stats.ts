@@ -43,6 +43,15 @@ const MODULE_NAMES: Record<RatingModule, string> = {
   hanging: "Don't hang your pieces",
 };
 
+const SKILL_NAMES: Record<AppRatingOverview['skillTypes'][number]['skillType'], string> = {
+  normalTactics: 'Standard tactics',
+  fullCalculation: 'Full calculation',
+  blindTactics: 'Blind tactics',
+  hangingAfterMove: 'After-your-move refutations',
+  hangingAfterVariation: 'Variation exercises',
+  undefendedPieces: 'Undefended pieces',
+};
+
 export class StatsPage {
   readonly app: App;
   days = 30;
@@ -121,6 +130,7 @@ export class StatsPage {
   loadAppRating = async () => {
     try {
       this.appRating = await fetchAppRatingOverview();
+      this.appRatingError = undefined;
     } catch (err) {
       this.appRatingError = errorMessage(err);
     }
@@ -163,8 +173,11 @@ export class StatsPage {
           breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Ratings & stats' }]),
           h('h1.mt-3', 'Ratings & stats'),
           h('p.lead', 'Your local app rating and Lichess puzzle performance, together in one place.'),
-          this.appRatingError ? h('div.alert.alert-warning', this.appRatingError) : undefined,
-          this.appRating ? this.renderAppRating(this.appRating) : this.renderAppRatingLoading(),
+          this.appRatingError
+            ? this.renderAppRatingError()
+            : this.appRating
+              ? this.renderAppRating(this.appRating)
+              : this.renderAppRatingLoading(),
           this.renderEndgameStatistics(),
           h('h2.mt-4', 'Lichess puzzle stats'),
           h(
@@ -184,12 +197,16 @@ export class StatsPage {
     );
 
   renderAppRatingLoading = () =>
-    this.appRatingError
-      ? undefined
-      : h('div.d-flex.align-items-center.gap-2.text-body-secondary.mb-4', [
-          h('div.spinner-border.spinner-border-sm', { attrs: { role: 'status' } }),
-          'Loading app rating…',
-        ]);
+    h('div.d-flex.align-items-center.gap-2.text-body-secondary.mb-4', [
+      h('div.spinner-border.spinner-border-sm', { attrs: { role: 'status' } }),
+      'Loading app rating…',
+    ]);
+
+  renderAppRatingError = () =>
+    h('div.alert.alert-warning.mb-4', [
+      h('div.mb-2', `Could not load your app rating: ${this.appRatingError}`),
+      h('button.btn.btn-sm.btn-outline-primary', { on: { click: () => void this.loadAppRating() } }, 'Retry'),
+    ]);
 
   renderAppRating = (data: AppRatingOverview) =>
     h('section.card.mb-4', [
@@ -209,18 +226,154 @@ export class StatsPage {
             'col-6 col-md-3',
           ),
         ]),
+        this.renderConfidence(data.provisional, data.comparisonEligible, data.sampleSize),
+        h('div.row.mb-3', [
+          statCard(
+            'First-try solve rate',
+            data.firstTrySolveRate === null ? '—' : formatPercent(data.firstTrySolveRate),
+            'col-6 col-md-3',
+          ),
+          statCard(
+            'Median attempt time',
+            data.medianResponseTimeMs === null ? '—' : formatDuration(data.medianResponseTimeMs),
+            'col-6 col-md-3',
+          ),
+          statCard('Time samples', data.responseTimeSampleSize.toLocaleString(), 'col-6 col-md-3'),
+          statCard('Rated sample size', data.sampleSize.toLocaleString(), 'col-6 col-md-3'),
+        ]),
         data.games === 0
           ? h('div.alert.alert-info', 'Your rating starts at 1500 and will update as you solve puzzles.')
           : undefined,
+        h('h3.h5', 'Overall rating trend'),
+        this.renderRatingTrends(data.trends),
+        h('h3.h5.mt-4', 'Rated results by puzzle skill'),
+        h(
+          'p.text-body-secondary.small',
+          'Each skill has its own rating and sample. Practice and ineligible retries or repetitions do not count as rated attempts.',
+        ),
+        this.renderSkillRatings(data),
+        this.renderUnclassifiedResults(data.legacyUnclassified),
         this.renderModuleChart(data),
-        h('h3.h5', 'Rated results by module'),
+        h('h3.h5', 'Rated results by source module'),
         this.renderModuleTable(data),
         h(
           'p.text-body-secondary.small.mb-0',
-          'This rating is stored by this app and does not change your Lichess rating. Puzzle difficulty and uncertainty use the imported Lichess puzzle ratings.',
+          'Solve rate is wins divided by rated attempts; each rating event records the first eligible result. Median attempt time uses only rated results with a recorded duration (the hanging exercises currently do not record one). The 30- and 90-day trends compare the rolling-window starting rating with today; all-time compares with the initial rating. Source modules describe where results came from and do not change skill attribution. This app rating is separate from your unchanged Lichess rating.',
         ),
       ]),
     ]);
+
+  renderUnclassifiedResults = (legacy: AppRatingOverview['legacyUnclassified']) =>
+    legacy.games > 0
+      ? h('div.alert.alert-info', [
+          h('strong', 'Unclassified legacy results'),
+          ` — ${legacy.games} rated results (${legacy.wins} wins, ${legacy.losses} ${legacy.losses === 1 ? 'loss' : 'losses'}) are included in overall metrics but are not assigned to a puzzle skill.`,
+        ])
+      : undefined;
+
+  renderConfidence = (provisional: boolean, comparisonEligible: boolean, sampleSize: number) =>
+    h(
+      `div.alert.${provisional ? 'alert-warning' : 'alert-success'}.py-2`,
+      provisional || !comparisonEligible
+        ? [
+            h('strong', sampleSize === 0 ? 'Starting rating' : 'Provisional / low confidence'),
+            ` — sample size ${sampleSize}. Avoid cross-skill comparisons until there are at least 10 rated results and rating deviation is 100 or lower.`,
+          ]
+        : [
+            h('strong', 'Sample is sufficient for cautious comparison'),
+            ` — ${sampleSize} rated results; rating deviation meets the confidence threshold.`,
+          ],
+    );
+
+  renderRatingTrends = (trends: AppRatingOverview['trends']) =>
+    h('div.table-responsive.mb-3', [
+      h('table.table.table-sm.mb-0', [
+        h(
+          'thead',
+          h(
+            'tr',
+            ['Period', 'Rating change', 'Rated results'].map(label => h('th', label)),
+          ),
+        ),
+        h(
+          'tbody',
+          [
+            { label: '30 days', value: trends.days30 },
+            { label: '90 days', value: trends.days90 },
+            { label: 'All time', value: trends.allTime },
+          ].map(({ label, value }) =>
+            h('tr', [
+              h('th', label),
+              h(
+                'td',
+                value.ratedAttempts
+                  ? `${value.ratingChange > 0 ? '+' : ''}${value.ratingChange} (${value.startRating} → ${value.currentRating})`
+                  : 'No rated results in this period',
+              ),
+              h('td', String(value.ratedAttempts)),
+            ]),
+          ),
+        ),
+      ]),
+    ]);
+
+  renderSkillRatings = (data: AppRatingOverview) =>
+    h(
+      'div.row.g-3.mb-4',
+      data.skillTypes.map(skill => {
+        const label = SKILL_NAMES[skill.skillType];
+        return h('div.col-12.col-lg-6', [
+          h('section.card.h-100', [
+            h('div.card-body', [
+              h('h4.h6', label),
+              h('div.d-flex.flex-wrap.align-items-baseline.gap-2.mb-2', [
+                h('strong.fs-4', String(skill.rating)),
+                h('span.text-body-secondary', `±${skill.ratingDeviation} RD`),
+                skill.provisional
+                  ? h('span.badge.text-bg-warning', 'Provisional')
+                  : h('span.badge.text-bg-success', 'Comparison-ready sample'),
+              ]),
+              skill.games === 0
+                ? h('p.text-body-secondary.small', 'No rated attempts yet; this is the starting rating.')
+                : undefined,
+              h('div.small.mb-2', [
+                `${skill.attempts} rated attempts · ${skill.wins} wins · ${skill.losses} losses`,
+              ]),
+              h('div.small.mb-2', [
+                'First-try solve rate: ',
+                skill.firstTrySolveRate === null ? '—' : formatPercent(skill.firstTrySolveRate),
+                ` (n = ${skill.sampleSize})`,
+              ]),
+              h(
+                'div.small.mb-2',
+                `Median attempt time: ${
+                  skill.medianResponseTimeMs === null
+                    ? 'not available'
+                    : formatDuration(skill.medianResponseTimeMs)
+                } (n = ${skill.responseTimeSampleSize})`,
+              ),
+              skill.provisional
+                ? h(
+                    'p.text-body-secondary.small',
+                    'Avoid comparing this rating with other skills until the sample and rating deviation meet the confidence threshold.',
+                  )
+                : undefined,
+              h('div.small.text-body-secondary', [
+                'Trend: ',
+                this.formatTrend(skill.trends.days30, '30d'),
+                ' · ',
+                this.formatTrend(skill.trends.days90, '90d'),
+                ' · ',
+                this.formatTrend(skill.trends.allTime, 'all-time'),
+              ]),
+            ]),
+          ]),
+        ]);
+      }),
+    );
+
+  formatTrend = (item: AppRatingOverview['trends']['days30'], label: string) =>
+    `${label} ${item.ratedAttempts ? `${item.ratingChange > 0 ? '+' : ''}${item.ratingChange} (${item.ratedAttempts} rated)` : '— (no rated results)'}`;
 
   renderEndgameStatistics = () =>
     h('section.card.mb-4', [

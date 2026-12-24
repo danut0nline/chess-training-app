@@ -47,12 +47,55 @@ const sampleStats = (overrides: Partial<StatsDashboard> = {}): StatsDashboard =>
   ...overrides,
 });
 
+const trends: AppRatingOverview['trends'] = {
+  days30: { periodDays: 30, startRating: 1500, currentRating: 1500, ratingChange: 0, ratedAttempts: 0 },
+  days90: { periodDays: 90, startRating: 1500, currentRating: 1500, ratingChange: 0, ratedAttempts: 0 },
+  allTime: { periodDays: null, startRating: 1500, currentRating: 1500, ratingChange: 0, ratedAttempts: 0 },
+};
+
+const skillSummary = (
+  skillType: AppRatingOverview['skillTypes'][number]['skillType'],
+): AppRatingOverview['skillTypes'][number] => ({
+  skillType,
+  rating: 1500,
+  ratingDeviation: 350,
+  games: 0,
+  wins: 0,
+  losses: 0,
+  attempts: 0,
+  sampleSize: 0,
+  firstTrySolveRate: null,
+  medianResponseTimeMs: null,
+  responseTimeSampleSize: 0,
+  provisional: true,
+  comparisonEligible: false,
+  trends,
+});
+
 const sampleAppRating: AppRatingOverview = {
   rating: 1662,
   ratingDeviation: 88,
   games: 20,
   wins: 14,
   losses: 6,
+  attempts: 20,
+  sampleSize: 20,
+  firstTrySolveRate: 0.7,
+  medianResponseTimeMs: 12000,
+  responseTimeSampleSize: 18,
+  provisional: false,
+  comparisonEligible: true,
+  trends: {
+    days30: { periodDays: 30, startRating: 1640, currentRating: 1662, ratingChange: 22, ratedAttempts: 4 },
+    days90: { periodDays: 90, startRating: 1600, currentRating: 1662, ratingChange: 62, ratedAttempts: 10 },
+    allTime: {
+      periodDays: null,
+      startRating: 1500,
+      currentRating: 1662,
+      ratingChange: 162,
+      ratedAttempts: 20,
+    },
+  },
   modules: [
     { module: 'dailyPlan', games: 5, wins: 4, losses: 1 },
     { module: 'solve', games: 5, wins: 3, losses: 2 },
@@ -60,14 +103,16 @@ const sampleAppRating: AppRatingOverview = {
     { module: 'review', games: 3, wins: 2, losses: 1 },
     { module: 'hanging', games: 3, wins: 2, losses: 1 },
   ],
-  skillTypes: [
-    { skillType: 'normalTactics', rating: 1500, ratingDeviation: 350, games: 0, wins: 0, losses: 0 },
-    { skillType: 'fullCalculation', rating: 1500, ratingDeviation: 350, games: 0, wins: 0, losses: 0 },
-    { skillType: 'blindTactics', rating: 1500, ratingDeviation: 350, games: 0, wins: 0, losses: 0 },
-    { skillType: 'hangingAfterMove', rating: 1500, ratingDeviation: 350, games: 0, wins: 0, losses: 0 },
-    { skillType: 'hangingAfterVariation', rating: 1500, ratingDeviation: 350, games: 0, wins: 0, losses: 0 },
-    { skillType: 'undefendedPieces', rating: 1500, ratingDeviation: 350, games: 0, wins: 0, losses: 0 },
-  ],
+  skillTypes: (
+    [
+      'normalTactics',
+      'fullCalculation',
+      'blindTactics',
+      'hangingAfterMove',
+      'hangingAfterVariation',
+      'undefendedPieces',
+    ] as const
+  ).map(skillSummary),
   legacyUnclassified: { games: 0, wins: 0, losses: 0 },
 };
 
@@ -173,7 +218,11 @@ describe('Stats page', () => {
     expect(text).toContain('Theme accuracy');
     expect(text).toContain('App puzzle rating');
     expect(text).toContain('1662');
-    expect(text).toContain('Rated results by module');
+    expect(text).toContain('Rated results by source module');
+    expect(text).toContain('Rated results by puzzle skill');
+    expect(text).toContain('First-try solve rate');
+    expect(text).toContain('Standard tactics');
+    expect(text).toContain('+22 (1640 → 1662)');
     expect(document.querySelector('.theme-radar-chart .radar-area')).toBeTruthy();
     expect(document.querySelector('.theme-radar-chart')?.getAttribute('viewBox')).toBe('0 0 720 560');
     expect(
@@ -182,6 +231,71 @@ describe('Stats page', () => {
     expect(document.querySelectorAll('.progress-bar.bg-primary')).toHaveLength(2);
     expect(text).toContain('Fork');
     expect(text).toContain('Pin');
+  });
+
+  it('shows a loading state while the app rating request is pending', async () => {
+    vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats());
+    vi.mocked(fetchAppRatingOverview).mockReturnValueOnce(new Promise(() => {}));
+    await render();
+
+    expect(document.body.textContent).toContain('Loading app rating…');
+    expect(document.querySelector('[role="status"]')).toBeTruthy();
+  });
+
+  it('shows a retryable error when the app rating overview fails', async () => {
+    vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats());
+    vi.mocked(fetchAppRatingOverview)
+      .mockRejectedValueOnce(new Error('Rating service unavailable'))
+      .mockResolvedValueOnce(sampleAppRating);
+    await render();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Rating service unavailable'));
+    const retry = [...document.querySelectorAll('button')].find(button => button.textContent === 'Retry');
+    expect(retry).toBeTruthy();
+    retry!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('App puzzle rating'));
+    expect(document.body.textContent).not.toContain('Rating service unavailable');
+  });
+
+  it('explains empty rating and skill states without showing a zero-percent solve rate', async () => {
+    vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats());
+    vi.mocked(fetchAppRatingOverview).mockResolvedValueOnce({
+      ...sampleAppRating,
+      rating: 1500,
+      ratingDeviation: 350,
+      games: 0,
+      wins: 0,
+      losses: 0,
+      attempts: 0,
+      sampleSize: 0,
+      firstTrySolveRate: null,
+      medianResponseTimeMs: null,
+      responseTimeSampleSize: 0,
+      provisional: true,
+      comparisonEligible: false,
+      trends,
+      skillTypes: sampleAppRating.skillTypes.map(skill => skillSummary(skill.skillType)),
+    });
+    await render();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Your rating starts at 1500'));
+    expect(document.body.textContent).toContain('No rated attempts yet');
+    expect(document.body.textContent).toContain('First-try solve rate: — (n = 0)');
+    expect(document.body.textContent).toContain('No rated results in this period');
+  });
+
+  it('explains legacy results that contribute only to the overall rating', async () => {
+    vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats());
+    vi.mocked(fetchAppRatingOverview).mockResolvedValueOnce({
+      ...sampleAppRating,
+      legacyUnclassified: { games: 3, wins: 2, losses: 1 },
+    });
+    await render();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Unclassified legacy results'));
+    expect(document.body.textContent).toContain(
+      '3 rated results (2 wins, 1 loss) are included in overall metrics but are not assigned to a puzzle skill.',
+    );
   });
 
   it('shows endgame summary cards and family/recent-attempt graphs', async () => {

@@ -5,6 +5,7 @@ import { loadConfig } from '../config.ts';
 import { createDb, migrate } from '../db.ts';
 import { createSession } from '../sessions.ts';
 import {
+  consumeRatingOverviewRequest,
   initialGlickoState,
   ratingEventKey,
   ratingEventStatements,
@@ -147,6 +148,11 @@ describe('app puzzle rating', () => {
     });
 
     expect((await app.request('http://localhost/api/rating/overview')).status).toBe(401);
+    const untouchedLimit = await db.execute(
+      'SELECT request_count FROM app_rating_overview_rate_limits WHERE user_id = ?',
+      ['alice'],
+    );
+    expect(untouchedLimit.rows).toHaveLength(0);
     const response = await app.request('http://localhost/api/rating/overview', {
       headers: { Cookie: cookie },
     });
@@ -155,6 +161,415 @@ describe('app puzzle rating', () => {
     expect(overview.rating).toBe(1500);
     expect(overview.ratingDeviation).toBe(350);
     expect(overview.games).toBe(0);
+    expect(overview.attempts).toBe(0);
+    expect(overview.sampleSize).toBe(0);
+    expect(overview.firstTrySolveRate).toBeNull();
+    expect(overview.medianResponseTimeMs).toBeNull();
+    expect(overview.provisional).toBe(true);
+    expect(overview.trends.allTime.ratedAttempts).toBe(0);
+
+    const windowStartedAt = Math.floor(now / 60_000) * 60_000;
+    await db.execute({
+      sql: `INSERT INTO app_rating_overview_rate_limits (user_id, window_started_at, request_count)
+            VALUES (?, ?, 30)
+            ON CONFLICT(user_id) DO UPDATE SET
+              window_started_at = excluded.window_started_at,
+              request_count = excluded.request_count`,
+      args: ['alice', windowStartedAt],
+    });
+    const limited = await app.request('http://localhost/api/rating/overview', {
+      headers: { Cookie: cookie },
+    });
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('Retry-After')).toMatch(/^[1-9]\d*$/);
+    expect(Number(limited.headers.get('Retry-After'))).toBeLessThanOrEqual(60);
+    expect(await limited.json()).toEqual({ error: 'Too many requests' });
+  });
+
+  it('atomically limits each user to 30 overview requests per fixed minute and then resets', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    const now = Date.now();
+    const requests = await Promise.all(
+      Array.from({ length: 36 }, () => consumeRatingOverviewRequest(db, 'alice', now)),
+    );
+
+    expect(requests.filter(request => request.allowed)).toHaveLength(30);
+    expect(requests.filter(request => !request.allowed)).toHaveLength(6);
+    expect(requests.filter(request => !request.allowed).every(request => request.retryAfterSeconds > 0)).toBe(
+      true,
+    );
+    expect((await consumeRatingOverviewRequest(db, 'bob', now)).allowed).toBe(true);
+    expect((await consumeRatingOverviewRequest(db, 'alice', now + 60_000)).allowed).toBe(true);
+
+    const rows = await db.execute(
+      'SELECT user_id, window_started_at, request_count FROM app_rating_overview_rate_limits ORDER BY user_id',
+    );
+    expect(rows.rows.map(row => [String(row.user_id), Number(row.request_count)])).toEqual([
+      ['alice', 1],
+      ['bob', 1],
+    ]);
+  });
+
+  it('aggregates skill performance, response-time samples and rating trends from the user-scoped ledger', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    const now = Date.now();
+    const day = 24 * 60 * 60 * 1000;
+    const attempts: {
+      id: string;
+      module: RatingModule;
+      skillType: RatingSkillType;
+      solved: boolean;
+      playedAt: number;
+      duration: number | null;
+    }[] = [
+      {
+        id: 'normal-attempt',
+        module: 'solve',
+        skillType: 'normalTactics',
+        solved: true,
+        playedAt: now - 40 * day,
+        duration: 10_000,
+      },
+      {
+        id: 'calculation-attempt',
+        module: 'dailyPlan',
+        skillType: 'fullCalculation',
+        solved: false,
+        playedAt: now - 10 * day,
+        duration: 30_000,
+      },
+      {
+        id: 'hanging-attempt',
+        module: 'hanging',
+        skillType: 'hangingAfterMove',
+        solved: true,
+        playedAt: now - 2 * day,
+        duration: null,
+      },
+    ];
+    for (const attempt of attempts) {
+      if (attempt.module === 'solve') {
+        await db.execute({
+          sql: `INSERT INTO solve_attempts
+                  (id, session_id, user_id, puzzle_id, started_at, duration_ms, result)
+                VALUES (?, 'session', 'alice', 'p1', ?, ?, ?)`,
+          args: [
+            attempt.id,
+            attempt.playedAt - attempt.duration!,
+            attempt.duration,
+            attempt.solved ? 'solved' : 'failed',
+          ],
+        });
+      } else if (attempt.module === 'dailyPlan') {
+        await db.execute({
+          sql: `INSERT INTO daily_plan_attempts
+                  (id, user_id, plan_date, puzzle_id, kind, started_at, duration_ms, result)
+                VALUES (?, 'alice', '2026-01-01', 'p2', 'calculation', ?, ?, ?)`,
+          args: [
+            attempt.id,
+            attempt.playedAt - attempt.duration!,
+            attempt.duration,
+            attempt.solved ? 'solved' : 'failed',
+          ],
+        });
+      }
+      await db.batch(
+        await ratingEventStatements(
+          db,
+          attempt.id,
+          'alice',
+          attempt.module,
+          attempt.skillType,
+          ratingEventKey(attempt.module, 'alice', attempt.id),
+          1500,
+          50,
+          attempt.solved,
+          attempt.playedAt,
+        ),
+        'write',
+      );
+    }
+
+    const overview = await ratingOverview(db, 'alice', now);
+    expect(overview.attempts).toBe(3);
+    expect(overview.sampleSize).toBe(3);
+    expect(overview.wins).toBe(2);
+    expect(overview.losses).toBe(1);
+    expect(overview.firstTrySolveRate).toBeCloseTo(2 / 3);
+    expect(overview.medianResponseTimeMs).toBe(20_000);
+    expect(overview.responseTimeSampleSize).toBe(2);
+    expect(overview.trends.days30.ratedAttempts).toBe(2);
+    expect(overview.trends.days90.ratedAttempts).toBe(3);
+    expect(overview.trends.allTime.ratedAttempts).toBe(3);
+    expect(overview.trends.allTime.currentRating).toBe(overview.rating);
+    expect(overview.modules.map(module => module.games)).toEqual([1, 1, 0, 0, 1]);
+    expect(overview.skillTypes.map(skill => [skill.skillType, skill.games, skill.firstTrySolveRate])).toEqual(
+      [
+        ['normalTactics', 1, 1],
+        ['fullCalculation', 1, 0],
+        ['blindTactics', 0, null],
+        ['hangingAfterMove', 1, 1],
+        ['hangingAfterVariation', 0, null],
+        ['undefendedPieces', 0, null],
+      ],
+    );
+    expect(overview.skillTypes[0]?.medianResponseTimeMs).toBe(10_000);
+    expect(overview.skillTypes[3]?.medianResponseTimeMs).toBeNull();
+    expect(overview.skillTypes[3]?.responseTimeSampleSize).toBe(0);
+    expect(overview.skillTypes.every(skill => skill.provisional)).toBe(true);
+    expect(overview.skillTypes.every(skill => !skill.comparisonEligible)).toBe(true);
+  });
+
+  it('caches trend replay until the event ledger changes', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    const now = Date.now();
+    await db.execute({
+      sql: `INSERT INTO solve_attempts
+              (id, session_id, user_id, puzzle_id, started_at, duration_ms, result)
+            VALUES ('event-1', 'session', 'alice', 'p1', ?, 10000, 'solved')`,
+      args: [now - 10_000],
+    });
+    await db.execute({
+      sql: `INSERT INTO app_rating_events
+              (id, user_id, module, skill_type, puzzle_rating, puzzle_deviation, score, played_at)
+            VALUES ('event-1', 'alice', 'solve', 'normalTactics', 1500, 50, 1, ?)`,
+      args: [now],
+    });
+
+    await ratingOverview(db, 'alice', now);
+    const firstCache = await db.execute(
+      'SELECT computed_at FROM app_rating_performance_cache WHERE user_id = ?',
+      ['alice'],
+    );
+    const firstComputedAt = Number(firstCache.rows[0].computed_at);
+    expect(firstComputedAt).toBeGreaterThanOrEqual(now);
+
+    await ratingOverview(db, 'alice', now + 1000);
+    const hitCache = await db.execute(
+      'SELECT computed_at FROM app_rating_performance_cache WHERE user_id = ?',
+      ['alice'],
+    );
+    expect(Number(hitCache.rows[0].computed_at)).toBe(firstComputedAt);
+
+    await db.execute({
+      sql: `INSERT INTO solve_attempts
+              (id, session_id, user_id, puzzle_id, started_at, duration_ms, result)
+            VALUES ('event-2', 'session', 'alice', 'p2', ?, 20000, 'failed')`,
+      args: [now - 19_000],
+    });
+    await db.execute({
+      sql: `INSERT INTO app_rating_events
+              (id, user_id, module, skill_type, puzzle_rating, puzzle_deviation, score, played_at)
+            VALUES ('event-2', 'alice', 'solve', 'normalTactics', 1500, 50, 0, ?)`,
+      args: [now + 2000],
+    });
+
+    const refreshed = await ratingOverview(db, 'alice', now + 2000);
+    expect(refreshed.attempts).toBe(2);
+    expect(refreshed.medianResponseTimeMs).toBe(15_000);
+    const refreshedCache = await db.execute(
+      'SELECT computed_at FROM app_rating_performance_cache WHERE user_id = ?',
+      ['alice'],
+    );
+    expect(Number(refreshedCache.rows[0].computed_at)).toBeGreaterThanOrEqual(now + 2000);
+  });
+
+  it('coalesces concurrent performance-cache misses across database clients', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    const now = Date.now();
+    await ratingOverview(db, 'alice', now);
+
+    let historyQueryCount = 0;
+    const instrumentedDbs = Array.from({ length: 2 }, () => {
+      const execute = db.execute.bind(db);
+      return new Proxy(db, {
+        get(target, property) {
+          if (property === 'execute') {
+            return (statement: string | { sql: string; args?: unknown[] }) => {
+              const sql = typeof statement === 'string' ? statement : statement.sql;
+              if (sql.includes('FROM app_rating_events e')) historyQueryCount++;
+              return Reflect.apply(execute, undefined, [statement]);
+            };
+          }
+          const value = Reflect.get(target, property, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+    });
+
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        ratingOverview(instrumentedDbs[index % instrumentedDbs.length]!, 'alice', now + 10 * 60 * 1000 + 1),
+      ),
+    );
+
+    expect(results).toHaveLength(8);
+    expect(results.every(result => result.games === 0)).toBe(true);
+    expect(historyQueryCount).toBe(1);
+  });
+
+  it('releases the shared performance lock when history calculation fails', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    let failHistoryQuery = true;
+    const execute = db.execute.bind(db);
+    const failingDb = new Proxy(db, {
+      get(target, property) {
+        if (property === 'execute') {
+          return (statement: string | { sql: string; args?: unknown[] }) => {
+            const sql = typeof statement === 'string' ? statement : statement.sql;
+            if (failHistoryQuery && sql.includes('FROM app_rating_events e')) {
+              failHistoryQuery = false;
+              throw new Error('simulated history query failure');
+            }
+            return Reflect.apply(execute, undefined, [statement]);
+          };
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+
+    await expect(ratingOverview(failingDb, 'alice')).rejects.toThrow('simulated history query failure');
+    const remainingLocks = await db.execute(
+      'SELECT COUNT(*) AS count FROM app_rating_performance_locks WHERE user_id = ?',
+      ['alice'],
+    );
+    expect(Number(remainingLocks.rows[0].count)).toBe(0);
+    expect((await ratingOverview(db, 'alice')).games).toBe(0);
+  });
+
+  it('does not let a stale lease owner overwrite a replacement cache entry', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    const now = Date.now();
+    await db.execute({
+      sql: `INSERT INTO app_rating_events
+              (id, user_id, module, skill_type, puzzle_rating, puzzle_deviation, score, played_at)
+            VALUES ('event-1', 'alice', 'solve', 'normalTactics', 1500, 50, 1, ?)`,
+      args: [now],
+    });
+    await ratingOverview(db, 'alice', now);
+
+    let unblockFirstQuery!: () => void;
+    let signalFirstQuery!: () => void;
+    const firstQueryStarted = new Promise<void>(resolve => {
+      signalFirstQuery = resolve;
+    });
+    const firstQueryCanFinish = new Promise<void>(resolve => {
+      unblockFirstQuery = resolve;
+    });
+    let pauseFirstQuery = true;
+    const execute = db.execute.bind(db);
+    const staleOwnerDb = new Proxy(db, {
+      get(target, property) {
+        if (property === 'execute') {
+          return async (statement: string | { sql: string; args?: unknown[] }) => {
+            const sql = typeof statement === 'string' ? statement : statement.sql;
+            const result = await Reflect.apply(execute, undefined, [statement]);
+            if (pauseFirstQuery && sql.includes('FROM app_rating_events e')) {
+              pauseFirstQuery = false;
+              signalFirstQuery();
+              await firstQueryCanFinish;
+            }
+            return result;
+          };
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+
+    const staleRequest = ratingOverview(staleOwnerDb, 'alice', now + 10 * 60 * 1000 + 1);
+    await firstQueryStarted;
+    await db.execute({
+      sql: 'UPDATE app_rating_performance_locks SET expires_at = 0 WHERE user_id = ?',
+      args: ['alice'],
+    });
+    await db.execute({
+      sql: `INSERT INTO app_rating_events
+              (id, user_id, module, skill_type, puzzle_rating, puzzle_deviation, score, played_at)
+            VALUES ('event-2', 'alice', 'solve', 'normalTactics', 1500, 50, 0, ?)`,
+      args: [now + 1],
+    });
+
+    const replacement = await ratingOverview(db, 'alice', now + 10 * 60 * 1000 + 1);
+    unblockFirstQuery();
+    const stale = await staleRequest;
+
+    expect(replacement.games).toBe(2);
+    expect(stale.games).toBe(1);
+    const cache = await db.execute(
+      'SELECT games, summary_json FROM app_rating_performance_cache WHERE user_id = ?',
+      ['alice'],
+    );
+    expect(Number(cache.rows[0].games)).toBe(2);
+    expect(JSON.parse(String(cache.rows[0].summary_json)).overall.attempts).toBe(2);
+  });
+
+  it('excludes zero-duration attempts from response-time medians', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    const now = Date.now();
+    await db.execute({
+      sql: `INSERT INTO solve_attempts
+              (id, session_id, user_id, puzzle_id, started_at, duration_ms, result)
+            VALUES ('instant-event', 'session', 'alice', 'p1', ?, 0, 'solved')`,
+      args: [now],
+    });
+    await db.execute({
+      sql: `INSERT INTO app_rating_events
+              (id, user_id, module, skill_type, puzzle_rating, puzzle_deviation, score, played_at)
+            VALUES ('instant-event', 'alice', 'solve', 'normalTactics', 1500, 50, 1, ?)`,
+      args: [now],
+    });
+
+    const overview = await ratingOverview(db, 'alice', now);
+    expect(overview.medianResponseTimeMs).toBeNull();
+    expect(overview.responseTimeSampleSize).toBe(0);
+    expect(overview.skillTypes[0]?.medianResponseTimeMs).toBeNull();
+    expect(overview.skillTypes[0]?.responseTimeSampleSize).toBe(0);
+  });
+
+  it('marks a skill comparison-ready only after enough rated results and a lower rating deviation', async () => {
+    const db = createDb('file::memory:');
+    await migrate(db);
+    await insertUser(db, 'alice');
+    const now = Date.now();
+    for (let index = 0; index < 20; index++) {
+      await db.batch(
+        await ratingEventStatements(
+          db,
+          `normal-${index}`,
+          'alice',
+          'solve',
+          'normalTactics',
+          ratingEventKey('solve', 'alice', `normal-${index}`),
+          1500,
+          0,
+          index % 2 === 0,
+          now - (20 - index) * 1000,
+        ),
+        'write',
+      );
+    }
+
+    const overview = await ratingOverview(db, 'alice', now);
+    const normal = overview.skillTypes[0]!;
+    expect(normal.sampleSize).toBe(20);
+    expect(normal.ratingDeviation).toBeLessThanOrEqual(100);
+    expect(normal.comparisonEligible).toBe(true);
+    expect(normal.provisional).toBe(false);
   });
 
   it('persists the running state for each event and matches a full ledger replay', async () => {

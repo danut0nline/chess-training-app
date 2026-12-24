@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import type { Row } from '@libsql/client';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
@@ -10,6 +11,8 @@ import type {
   RatingModuleSummary,
   RatingSkillSummary,
   RatingSkillType,
+  RatingTrendOverview,
+  RatingTrendSummary,
   RatingUnclassifiedSummary,
 } from '../shared/rating.ts';
 
@@ -19,6 +22,14 @@ const DEFAULT_VOLATILITY = 0.06;
 const SCALE = 173.7178;
 const TAU = 0.5;
 const EPSILON = 0.000001;
+const MIN_COMPARISON_ATTEMPTS = 10;
+const MAX_COMPARISON_DEVIATION = 100;
+const PERFORMANCE_CACHE_TTL_MS = 5 * 60 * 1000;
+const PERFORMANCE_LOCK_TTL_MS = 2 * 60 * 1000;
+const PERFORMANCE_LOCK_RENEW_INTERVAL_MS = 30 * 1000;
+const PERFORMANCE_LOCK_POLL_MS = 250;
+const RATING_OVERVIEW_RATE_WINDOW_MS = 60 * 1000;
+const RATING_OVERVIEW_RATE_LIMIT = 30;
 const MODULES: RatingModule[] = ['dailyPlan', 'solve', 'woodpecker', 'review', 'hanging'];
 
 export const skillTypeForDailyPlanKind = (kind: string): RatingSkillType | undefined => {
@@ -170,6 +181,12 @@ interface SkillRatingState extends GlickoState {
   updatedAt?: number;
 }
 
+interface PerformanceAggregate {
+  games: number;
+  wins: number;
+  responseTimes: number[];
+}
+
 export type RatingStatement = { sql: string; args: (string | number | null)[] };
 
 const emptyModuleTallies = (): Record<RatingModule, ModuleTally> => {
@@ -222,6 +239,431 @@ const rowToEvent = (row: Row): RatingEvent => ({
   score: toNumber(row, 'score') >= 0.5 ? 1 : 0,
   playedAt: toNumber(row, 'played_at'),
 });
+
+const emptyPerformanceAggregate = (): PerformanceAggregate => ({ games: 0, wins: 0, responseTimes: [] });
+
+const median = (values: number[]): number | null => {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return Math.round(sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!);
+};
+
+const trend = (
+  periodDays: 30 | 90 | null,
+  startRating: number,
+  currentRating: number,
+  ratedAttempts: number,
+): RatingTrendSummary => {
+  const roundedStart = Math.round(startRating);
+  const roundedCurrent = Math.round(currentRating);
+  return {
+    periodDays,
+    startRating: roundedStart,
+    currentRating: roundedCurrent,
+    ratingChange: roundedCurrent - roundedStart,
+    ratedAttempts,
+  };
+};
+
+/** Replays rated results only to calculate historical rating movement. */
+const ratingTrends = async (
+  rows: Row[],
+  now: number,
+  renewLease: () => Promise<void>,
+): Promise<RatingTrendOverview> => {
+  const periods = [{ cutoff: now - 30 * 24 * 60 * 60 * 1000 }, { cutoff: now - 90 * 24 * 60 * 60 * 1000 }];
+  let state = initialGlickoState();
+  let allTimeAttempts = 0;
+  const starts: (number | undefined)[] = [undefined, undefined];
+  const attempts = [0, 0];
+
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
+    const row = rows[rowIndex]!;
+    const event = rowToEvent(row);
+    for (let index = 0; index < periods.length; index++) {
+      if (event.playedAt >= periods[index]!.cutoff) {
+        starts[index] ??= state.rating;
+        attempts[index] = attempts[index]! + 1;
+      }
+    }
+    state = updateGlicko2(state, {
+      rating: event.puzzleRating,
+      deviation: event.puzzleDeviation,
+      score: event.score,
+    });
+    allTimeAttempts++;
+    if ((rowIndex + 1) % 256 === 0) {
+      // Yield so the lease heartbeat can renew while replaying large histories.
+      await yieldToEventLoop();
+      await renewLease();
+    }
+  }
+
+  return {
+    days30: trend(30, starts[0] ?? state.rating, state.rating, attempts[0]!),
+    days90: trend(90, starts[1] ?? state.rating, state.rating, attempts[1]!),
+    allTime: trend(null, DEFAULT_RATING, state.rating, allTimeAttempts),
+  };
+};
+
+const skillRatingTrends = (
+  rows: Row[],
+  skillType: RatingSkillType,
+  now: number,
+  renewLease: () => Promise<void>,
+): Promise<RatingTrendOverview> =>
+  ratingTrends(
+    rows.filter(row => String(row.skill_type) === skillType),
+    now,
+    renewLease,
+  );
+
+const ratingPerformanceRows = async (db: Db, userId: string): Promise<Row[]> => {
+  const result = await db.execute({
+    sql: `SELECT e.id, e.module, e.skill_type, e.puzzle_rating, e.puzzle_deviation, e.score, e.played_at,
+            CASE e.module
+              WHEN 'dailyPlan' THEN COALESCE(
+                (SELECT a.duration_ms FROM daily_plan_attempts a
+                 WHERE a.id = e.id AND a.user_id = e.user_id),
+                (SELECT a.duration_ms FROM review_attempts a
+                 WHERE a.id = e.id AND a.user_id = e.user_id)
+              )
+              WHEN 'solve' THEN
+                (SELECT a.duration_ms FROM solve_attempts a
+                 WHERE a.id = e.id AND a.user_id = e.user_id)
+              WHEN 'woodpecker' THEN
+                (SELECT a.duration_ms FROM attempts a
+                 JOIN runs r ON r.id = a.run_id AND r.user_id = e.user_id
+                 JOIN sets s ON s.id = r.set_id AND s.user_id = e.user_id
+                 WHERE a.id = e.id)
+              WHEN 'review' THEN
+                (SELECT a.duration_ms FROM review_attempts a
+                 WHERE a.id = e.id AND a.user_id = e.user_id)
+              ELSE NULL
+            END AS response_time_ms
+          FROM app_rating_events e
+          WHERE e.user_id = ?
+          ORDER BY e.played_at, e.id`,
+    args: [userId],
+  });
+  return result.rows;
+};
+
+const performanceSummary = (
+  aggregate: PerformanceAggregate,
+  ratingDeviation: number,
+  trends: RatingTrendOverview,
+) => {
+  const comparisonEligible =
+    aggregate.games >= MIN_COMPARISON_ATTEMPTS && ratingDeviation <= MAX_COMPARISON_DEVIATION;
+  return {
+    attempts: aggregate.games,
+    sampleSize: aggregate.games,
+    firstTrySolveRate: aggregate.games ? aggregate.wins / aggregate.games : null,
+    medianResponseTimeMs: median(aggregate.responseTimes),
+    responseTimeSampleSize: aggregate.responseTimes.length,
+    provisional: !comparisonEligible,
+    comparisonEligible,
+    trends,
+  };
+};
+
+type PerformanceSummary = ReturnType<typeof performanceSummary>;
+
+interface RatingPerformanceOverview {
+  overall: PerformanceSummary;
+  skills: Record<RatingSkillType, PerformanceSummary>;
+}
+
+const performanceOverviewInflight = new WeakMap<
+  Db,
+  Map<string, Map<string, Promise<RatingPerformanceOverview>>>
+>();
+
+const loadPerformanceCache = async (
+  db: Db,
+  userId: string,
+  state: RatingState,
+  now: number,
+): Promise<RatingPerformanceOverview | null> => {
+  const result = await db.execute({
+    sql: `SELECT games, last_event_id, computed_at, summary_json
+          FROM app_rating_performance_cache WHERE user_id = ?`,
+    args: [userId],
+  });
+  const row = result.rows[0];
+  if (!row) return null;
+  const cachedGames = toNumber(row, 'games', -1);
+  const cachedLastEventId = row.last_event_id == null ? null : String(row.last_event_id);
+  const computedAt = toNumber(row, 'computed_at', -1);
+  if (
+    cachedGames !== state.games ||
+    cachedLastEventId !== state.lastEventId ||
+    computedAt > now ||
+    now - computedAt >= PERFORMANCE_CACHE_TTL_MS
+  ) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(String(row.summary_json));
+    if (typeof parsed !== 'object' || parsed === null) return null;
+    const record = parsed as Record<string, unknown>;
+    const skills = record.skills;
+    if (
+      !('overall' in record) ||
+      typeof skills !== 'object' ||
+      skills === null ||
+      !RATING_SKILL_TYPES.every(skillType => skillType in skills)
+    ) {
+      return null;
+    }
+    return record as unknown as RatingPerformanceOverview;
+  } catch {
+    return null;
+  }
+};
+
+const savePerformanceCache = async (
+  db: Db,
+  userId: string,
+  state: RatingState,
+  now: number,
+  summary: RatingPerformanceOverview,
+  lockToken: string,
+): Promise<boolean> => {
+  const results = await db.batch(
+    [
+      {
+        sql: `UPDATE app_rating_performance_locks
+              SET expires_at = ?
+              WHERE user_id = ? AND lock_token = ? AND expires_at > ?`,
+        args: [now + PERFORMANCE_LOCK_TTL_MS, userId, lockToken, now],
+      },
+      {
+        sql: `INSERT INTO app_rating_performance_cache
+            (user_id, games, last_event_id, computed_at, summary_json)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET
+            games = excluded.games,
+            last_event_id = excluded.last_event_id,
+            computed_at = excluded.computed_at,
+            summary_json = excluded.summary_json
+          WHERE changes() = 1`,
+        args: [userId, state.games, state.lastEventId, now, JSON.stringify(summary)],
+      },
+    ],
+    'write',
+  );
+  return results[1]?.rowsAffected === 1;
+};
+
+const acquirePerformanceLock = async (
+  db: Db,
+  userId: string,
+  lockToken: string,
+  now: number,
+): Promise<boolean> => {
+  const existing = await db.execute({
+    sql: 'SELECT expires_at FROM app_rating_performance_locks WHERE user_id = ?',
+    args: [userId],
+  });
+  if (existing.rows[0] && toNumber(existing.rows[0], 'expires_at') > now) return false;
+
+  const result = await db.execute({
+    sql: `INSERT INTO app_rating_performance_locks (user_id, lock_token, expires_at)
+          VALUES (?, ?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET
+            lock_token = excluded.lock_token,
+            expires_at = excluded.expires_at
+          WHERE app_rating_performance_locks.expires_at <= ?`,
+    args: [userId, lockToken, now + PERFORMANCE_LOCK_TTL_MS, now],
+  });
+  return result.rowsAffected === 1;
+};
+
+const renewPerformanceLock = async (
+  db: Db,
+  userId: string,
+  lockToken: string,
+  now: number,
+): Promise<boolean> => {
+  const result = await db.execute({
+    sql: `UPDATE app_rating_performance_locks
+          SET expires_at = ?
+          WHERE user_id = ? AND lock_token = ? AND expires_at > ?`,
+    args: [now + PERFORMANCE_LOCK_TTL_MS, userId, lockToken, now],
+  });
+  return result.rowsAffected === 1;
+};
+
+const releasePerformanceLock = async (db: Db, userId: string, lockToken: string): Promise<void> => {
+  await db.execute({
+    sql: 'DELETE FROM app_rating_performance_locks WHERE user_id = ? AND lock_token = ?',
+    args: [userId, lockToken],
+  });
+};
+
+const waitForPerformanceLock = (): Promise<void> =>
+  new Promise(resolve => setTimeout(resolve, PERFORMANCE_LOCK_POLL_MS));
+
+const calculatePerformanceOverview = async (
+  rows: Row[],
+  state: RatingState,
+  skillStates: SkillRatingState[],
+  now: number,
+  renewLease: () => Promise<void>,
+): Promise<RatingPerformanceOverview> => {
+  const overall = emptyPerformanceAggregate();
+  const skills = new Map<RatingSkillType, PerformanceAggregate>(
+    RATING_SKILL_TYPES.map(skillType => [skillType, emptyPerformanceAggregate()]),
+  );
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
+    const row = rows[rowIndex]!;
+    const score = toNumber(row, 'score') >= 0.5 ? 1 : 0;
+    overall.games++;
+    overall.wins += score;
+    const skillType = String(row.skill_type) as RatingSkillType;
+    const skillAggregate = skills.get(skillType);
+    if (skillAggregate) {
+      skillAggregate.games++;
+      skillAggregate.wins += score;
+    }
+    if (row.response_time_ms != null) {
+      const duration = Number(row.response_time_ms);
+      if (Number.isFinite(duration) && duration > 0) {
+        overall.responseTimes.push(duration);
+        skillAggregate?.responseTimes.push(duration);
+      }
+    }
+    if ((rowIndex + 1) % 512 === 0) {
+      await yieldToEventLoop();
+      await renewLease();
+    }
+  }
+
+  const perSkill = {} as Record<RatingSkillType, PerformanceSummary>;
+  for (const [index, skillType] of RATING_SKILL_TYPES.entries()) {
+    perSkill[skillType] = performanceSummary(
+      skills.get(skillType)!,
+      skillStates[index]!.deviation,
+      await skillRatingTrends(rows, skillType, now, renewLease),
+    );
+  }
+  return {
+    overall: performanceSummary(overall, state.deviation, await ratingTrends(rows, now, renewLease)),
+    skills: perSkill,
+  };
+};
+
+const loadOrCalculatePerformanceOverview = async (
+  db: Db,
+  userId: string,
+  state: RatingState,
+  skillStates: SkillRatingState[],
+  now: number,
+): Promise<RatingPerformanceOverview> => {
+  const startedAt = Date.now();
+  const cacheNow = () => now + (Date.now() - startedAt);
+  let userRequests = performanceOverviewInflight.get(db);
+  if (!userRequests) {
+    userRequests = new Map();
+    performanceOverviewInflight.set(db, userRequests);
+  }
+  let stateRequests = userRequests.get(userId);
+  if (!stateRequests) {
+    stateRequests = new Map();
+    userRequests.set(userId, stateRequests);
+  }
+  const stateKey = JSON.stringify([state.games, state.lastEventId]);
+  const existing = stateRequests.get(stateKey);
+  if (existing) return existing;
+
+  const pending = (async () => {
+    for (;;) {
+      const cached = await loadPerformanceCache(db, userId, state, cacheNow());
+      if (cached) return cached;
+
+      const lockToken = randomUUID();
+      if (!(await acquirePerformanceLock(db, userId, lockToken, cacheNow()))) {
+        await waitForPerformanceLock();
+        continue;
+      }
+
+      try {
+        const freshCache = await loadPerformanceCache(db, userId, state, cacheNow());
+        if (freshCache) return freshCache;
+
+        let lastRenewedAt = Date.now();
+        let renewalFailure: unknown;
+        let renewalPromise: Promise<void> | undefined;
+        const renewLease = (): Promise<void> => {
+          if (renewalPromise) return renewalPromise;
+          renewalPromise = renewPerformanceLock(db, userId, lockToken, Date.now())
+            .then(renewed => {
+              if (!renewed) throw new Error('Rating performance cache lease was lost');
+              lastRenewedAt = Date.now();
+            })
+            .catch(error => {
+              renewalFailure = error;
+              throw error;
+            })
+            .finally(() => {
+              renewalPromise = undefined;
+            });
+          return renewalPromise;
+        };
+        const renewLeaseIfNeeded = async (): Promise<void> => {
+          if (renewalPromise) await renewalPromise;
+          if (renewalFailure) throw renewalFailure;
+          if (Date.now() - lastRenewedAt >= PERFORMANCE_LOCK_RENEW_INTERVAL_MS) await renewLease();
+        };
+        const heartbeat = setInterval(() => {
+          if (
+            !renewalPromise &&
+            !renewalFailure &&
+            Date.now() - lastRenewedAt >= PERFORMANCE_LOCK_RENEW_INTERVAL_MS
+          ) {
+            void renewLease().catch(() => undefined);
+          }
+        }, PERFORMANCE_LOCK_RENEW_INTERVAL_MS);
+
+        try {
+          const rows = await ratingPerformanceRows(db, userId);
+          await renewLeaseIfNeeded();
+          const calculatedAt = cacheNow();
+          const performance = await calculatePerformanceOverview(
+            rows,
+            state,
+            skillStates,
+            calculatedAt,
+            renewLeaseIfNeeded,
+          );
+          await renewLeaseIfNeeded();
+          const saved = await savePerformanceCache(db, userId, state, cacheNow(), performance, lockToken);
+          if (!saved) {
+            return (await loadPerformanceCache(db, userId, state, cacheNow())) ?? performance;
+          }
+          return performance;
+        } finally {
+          clearInterval(heartbeat);
+          if (renewalPromise) await renewalPromise.catch(() => undefined);
+        }
+      } finally {
+        await releasePerformanceLock(db, userId, lockToken);
+      }
+    }
+  })();
+  stateRequests.set(stateKey, pending);
+
+  try {
+    return await pending;
+  } finally {
+    if (stateRequests.get(stateKey) === pending) stateRequests.delete(stateKey);
+    if (stateRequests.size === 0) userRequests.delete(userId);
+    if (userRequests.size === 0) performanceOverviewInflight.delete(db);
+  }
+};
 
 const applySkillRatingEvent = (state: SkillRatingState, event: RatingEvent): SkillRatingState => ({
   ...updateGlicko2(state, {
@@ -514,11 +956,16 @@ export const ratingEventStatements = async (
   ];
 };
 
-export const ratingOverview = async (db: Db, userId: string): Promise<AppRatingOverview> => {
+export const ratingOverview = async (
+  db: Db,
+  userId: string,
+  now = Date.now(),
+): Promise<AppRatingOverview> => {
   const state = await syncRatingState(db, userId);
   const skillStates = await Promise.all(
     RATING_SKILL_TYPES.map(skillType => syncSkillRatingState(db, userId, skillType)),
   );
+  const performance = await loadOrCalculatePerformanceOverview(db, userId, state, skillStates, now);
   const unclassifiedRes = await db.execute({
     sql: `SELECT COUNT(*) AS games, COALESCE(SUM(score), 0) AS wins
           FROM app_rating_events WHERE user_id = ? AND skill_type = 'unclassified'`,
@@ -541,6 +988,7 @@ export const ratingOverview = async (db: Db, userId: string): Promise<AppRatingO
     games: state.games,
     wins: state.wins,
     losses: state.games - state.wins,
+    ...performance.overall,
     modules,
     skillTypes: RATING_SKILL_TYPES.map((skillType, index): RatingSkillSummary => {
       const skill = skillStates[index]!;
@@ -551,6 +999,7 @@ export const ratingOverview = async (db: Db, userId: string): Promise<AppRatingO
         games: skill.games,
         wins: skill.wins,
         losses: skill.games - skill.wins,
+        ...performance.skills[skillType],
       };
     }),
     legacyUnclassified,
@@ -558,9 +1007,51 @@ export const ratingOverview = async (db: Db, userId: string): Promise<AppRatingO
   };
 };
 
+export const consumeRatingOverviewRequest = async (
+  db: Db,
+  userId: string,
+  now = Date.now(),
+): Promise<{ allowed: boolean; retryAfterSeconds: number }> => {
+  const windowStartedAt = Math.floor(now / RATING_OVERVIEW_RATE_WINDOW_MS) * RATING_OVERVIEW_RATE_WINDOW_MS;
+  const result = await db.execute({
+    sql: `INSERT INTO app_rating_overview_rate_limits (user_id, window_started_at, request_count)
+          VALUES (?, ?, 1)
+          ON CONFLICT(user_id) DO UPDATE SET
+            request_count = CASE
+              WHEN app_rating_overview_rate_limits.window_started_at < excluded.window_started_at THEN 1
+              WHEN app_rating_overview_rate_limits.request_count < ? THEN
+                app_rating_overview_rate_limits.request_count + 1
+              ELSE app_rating_overview_rate_limits.request_count
+            END,
+            window_started_at = MAX(
+              app_rating_overview_rate_limits.window_started_at,
+              excluded.window_started_at
+            )
+          RETURNING request_count, window_started_at`,
+    args: [userId, windowStartedAt, RATING_OVERVIEW_RATE_LIMIT + 1],
+  });
+  const row = result.rows[0];
+  const requestCount = Number(row?.request_count ?? RATING_OVERVIEW_RATE_LIMIT + 1);
+  const actualWindowStart = Number(row?.window_started_at ?? windowStartedAt);
+  return {
+    allowed: requestCount <= RATING_OVERVIEW_RATE_LIMIT,
+    retryAfterSeconds: Math.max(
+      1,
+      Math.ceil((actualWindowStart + RATING_OVERVIEW_RATE_WINDOW_MS - now) / 1000),
+    ),
+  };
+};
+
 export const ratingRoutes = (deps: { db: Db }): Hono<Env> => {
   const app = new Hono<Env>();
   app.use('*', requireUser(deps.db));
-  app.get('/overview', async c => c.json(await ratingOverview(deps.db, c.get('user').id)));
+  app.get('/overview', async c => {
+    const limit = await consumeRatingOverviewRequest(deps.db, c.get('user').id);
+    if (!limit.allowed) {
+      c.header('Retry-After', String(limit.retryAfterSeconds));
+      return c.json({ error: 'Too many requests' }, 429);
+    }
+    return c.json(await ratingOverview(deps.db, c.get('user').id));
+  });
   return app;
 };
