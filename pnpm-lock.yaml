@@ -27,7 +27,7 @@ importers:
         version: 1.4.0
       drizzle-orm:
         specifier: ^0.45.4
-        version: 0.45.4(@libsql/client@0.18.0)(pg@8.23.1)
+        version: 0.45.4(@libsql/client@0.18.0)(@types/pg@8.23.1)(pg@8.23.1)
       hono:
         specifier: ^5.0.3
         version: 5.0.3
@@ -41,12 +41,18 @@ importers:
         specifier: ~3.6.3
         version: 3.6.3
     devDependencies:
+      '@libsql/client':
+        specifier: ^0.18.0
+        version: 0.18.0
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
       '@types/page':
         specifier: ^1.11.9
         version: 1.11.9
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
       jsdom:
         specifier: ^27.0.0
         version: 27.0.0(postcss@8.5.6)
@@ -588,6 +594,9 @@ packages:
 
   '@types/page@1.11.9':
     resolution: {integrity: sha512-Ki8IZMwg63i7+tF3UpfDIl4rwBN1B1kWQjZCUzaWoohfMB0m9CYap/dExbz7W21uS2WPoA/8lvlDuwX0X/YfIQ==}
+
+  '@types/pg@8.23.1':
+    resolution: {integrity: sha512-fKVHpikPdg4GKks3JuLEhvwSyvwzF23hnabPy6DD8ljVbC7+6J5dQzdv4arV6jqq57djnMgs1HKBxX4P8aBI3A==}
 
   '@types/ws@8.18.2':
     resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
@@ -1421,12 +1430,10 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
-    optional: true
 
   '@libsql/core@0.18.0':
     dependencies:
       js-base64: 3.9.10
-    optional: true
 
   '@libsql/darwin-arm64@0.5.29':
     optional: true
@@ -1441,7 +1448,6 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
-    optional: true
 
   '@libsql/isomorphic-ws@0.1.5':
     dependencies:
@@ -1450,7 +1456,6 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
-    optional: true
 
   '@libsql/linux-arm-gnueabihf@0.5.29':
     optional: true
@@ -1475,8 +1480,7 @@ snapshots:
 
   '@lichess-org/chessground@10.5.0': {}
 
-  '@neon-rs/load@0.0.4':
-    optional: true
+  '@neon-rs/load@0.0.4': {}
 
   '@parcel/watcher-android-arm64@2.5.1':
     optional: true
@@ -1635,10 +1639,15 @@ snapshots:
 
   '@types/page@1.11.9': {}
 
+  '@types/pg@8.23.1':
+    dependencies:
+      '@types/node': 26.6.12
+      pg-protocol: 1.16.1
+      pg-types: 2.2.0
+
   '@types/ws@8.18.2':
     dependencies:
       '@types/node': 26.6.12
-    optional: true
 
   '@vitest/expect@3.2.7':
     dependencies:
@@ -1755,12 +1764,12 @@ snapshots:
   detect-libc@1.0.3:
     optional: true
 
-  detect-libc@2.0.2:
-    optional: true
+  detect-libc@2.0.2: {}
 
-  drizzle-orm@0.45.4(@libsql/client@0.18.0)(pg@8.23.1):
+  drizzle-orm@0.45.4(@libsql/client@0.18.0)(@types/pg@8.23.1)(pg@8.23.1):
     optionalDependencies:
       '@libsql/client': 0.18.0
+      '@types/pg': 8.23.1
       pg: 8.23.1
 
   entities@6.0.1: {}
@@ -1855,8 +1864,7 @@ snapshots:
 
   isarray@0.0.1: {}
 
-  js-base64@3.9.10:
-    optional: true
+  js-base64@3.9.10: {}
 
   js-tokens@9.0.1: {}
 
@@ -1902,7 +1910,6 @@ snapshots:
       '@libsql/linux-x64-gnu': 0.5.29
       '@libsql/linux-x64-musl': 0.5.29
       '@libsql/win32-x64-msvc': 0.5.29
-    optional: true
 
   loupe@3.2.1: {}
 
@@ -2003,8 +2010,7 @@ snapshots:
 
   prettier@3.6.2: {}
 
-  promise-limit@2.7.0:
-    optional: true
+  promise-limit@2.7.0: {}
 
   punycode@2.3.1: {}
 
