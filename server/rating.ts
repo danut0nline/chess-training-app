@@ -1,7 +1,7 @@
-import { Hono } from 'hono';
+﻿import { Hono } from 'hono';
 import { createHash, randomUUID } from 'node:crypto';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
-import type { Row } from '@libsql/client';
+import type { Row } from './db.ts';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
 import { RATING_SKILL_TYPES } from '../shared/rating.ts';

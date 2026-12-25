@@ -5,12 +5,13 @@
   "license": "GPL-3.0-or-later",
   "dependencies": {
     "@hono/node-server": "^2.1.13",
-    "@libsql/client": "^0.18.0",
     "@lichess-org/chessground": "^10.5.0",
     "bootstrap": "~5.3.8",
     "chess.js": "^1.4.0",
+    "drizzle-orm": "^0.45.4",
     "hono": "^5.0.3",
     "page": "~1.11.6",
+    "pg": "^8.23.1",
     "snabbdom": "~3.6.3"
   },
   "devDependencies": {

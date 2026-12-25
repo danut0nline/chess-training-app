@@ -1,6 +1,6 @@
-import { Hono } from 'hono';
+﻿import { Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
-import type { Row } from '@libsql/client';
+import type { Row } from './db.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
@@ -38,7 +38,7 @@ export interface ReviewSchedule extends ReviewState {
 }
 
 // SM-2 adapted to binary puzzle outcomes: a solved puzzle advances the
-// interval (1 day, 6 days, then interval × ease), a failed one resets it to a
+// interval (1 day, 6 days, then interval Ã— ease), a failed one resets it to a
 // single day and lowers the ease factor.
 export function nextSchedule(state: ReviewState, result: ReviewResult, now: number): ReviewSchedule {
   if (result === 'failed') {
