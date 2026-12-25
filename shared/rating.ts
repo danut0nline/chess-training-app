@@ -1,4 +1,4 @@
-export type RatingModule = 'dailyPlan' | 'solve' | 'woodpecker' | 'review' | 'hanging';
+export type RatingModule = 'dailyPlan' | 'solve' | 'woodpecker' | 'review' | 'hanging' | 'attackedPieces';
 
 /** Stable training skills; these are intentionally independent of source modules. */
 export const RATING_SKILL_TYPES = [
@@ -8,6 +8,7 @@ export const RATING_SKILL_TYPES = [
   'hangingAfterMove',
   'hangingAfterVariation',
   'undefendedPieces',
+  'attackedPieces',
 ] as const;
 
 export type RatingSkillType = (typeof RATING_SKILL_TYPES)[number];

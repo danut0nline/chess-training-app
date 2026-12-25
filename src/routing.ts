@@ -127,6 +127,22 @@ export default function (app: App) {
         ),
     ),
   );
+  page('/endpoint/attacked-pieces', _ =>
+    withAuth(
+      () =>
+        void load(import('./page/attackedPieces'), ({ AttackedPiecesPage }) =>
+          new AttackedPiecesPage(app).redraw(),
+        ),
+    ),
+  );
+  page('/endpoint/attacked-pieces/run/:id', ctx =>
+    withAuth(
+      () =>
+        void load(import('./page/attackedPiecesRun'), ({ AttackedPiecesRunPage }) =>
+          new AttackedPiecesRunPage(app, ctx.params.id).redraw(),
+        ),
+    ),
+  );
   page('/endpoint/endgame', _ =>
     withAuth(() => void load(import('./page/endgame'), ({ EndgamePage }) => new EndgamePage(app).redraw())),
   );
