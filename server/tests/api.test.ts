@@ -504,7 +504,7 @@ describe('woodpecker', () => {
     const { app, db } = await setup();
     const cookie = await login(app);
     await db.execute({
-      sql: 'INSERT OR IGNORE INTO puzzle_themes (puzzle_id, theme) VALUES (?, ?)',
+      sql: 'INSERT INTO puzzle_themes (puzzle_id, theme) VALUES (?, ?) ON CONFLICT (puzzle_id, theme) DO NOTHING',
       args: ['p1', 'swallowstailMate'],
     });
 

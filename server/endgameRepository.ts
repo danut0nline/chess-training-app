@@ -371,7 +371,7 @@ export async function recordEndgameAttempt(
               SELECT id FROM endgame_attempts
               WHERE user_id = ?
               ORDER BY started_at DESC, id DESC
-              LIMIT -1 OFFSET ?
+              OFFSET ?
             )`,
       args: [input.userId, input.userId, MAX_RETAINED_ENDGAME_ATTEMPTS_PER_USER],
     });

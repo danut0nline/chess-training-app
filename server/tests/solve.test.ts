@@ -378,11 +378,16 @@ describe('puzzle solving api', () => {
     const session = await jsonOf<SolveSessionSummary>(res);
 
     // Simulate a concurrent delete slipping in between the finish write and the re-read.
-    await db.execute(`CREATE TRIGGER delete_finished_session AFTER UPDATE OF finished_at ON solve_sessions
-      WHEN NEW.finished_at IS NOT NULL
+    await db.execute(`
+      CREATE OR REPLACE FUNCTION delete_finished_session() RETURNS trigger AS $$
       BEGIN
         DELETE FROM solve_sessions WHERE id = NEW.id;
-      END`);
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql`);
+    await db.execute(`CREATE TRIGGER delete_finished_session AFTER UPDATE OF finished_at ON solve_sessions
+      FOR EACH ROW WHEN (NEW.finished_at IS NOT NULL)
+      EXECUTE FUNCTION delete_finished_session()`);
 
     const finishRes = await postJson(app, cookie, `/api/solve/sessions/${session.id}/finish`, {});
     expect(finishRes.status).toBe(404);

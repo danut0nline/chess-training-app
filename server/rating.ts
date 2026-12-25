@@ -469,12 +469,6 @@ const acquirePerformanceLock = async (
   lockToken: string,
   now: number,
 ): Promise<boolean> => {
-  const existing = await db.execute({
-    sql: 'SELECT expires_at FROM app_rating_performance_locks WHERE user_id = ?',
-    args: [userId],
-  });
-  if (existing.rows[0] && toNumber(existing.rows[0], 'expires_at') > now) return false;
-
   const result = await db.execute({
     sql: `INSERT INTO app_rating_performance_locks (user_id, lock_token, expires_at)
           VALUES (?, ?, ?)
@@ -570,10 +564,11 @@ const loadOrCalculatePerformanceOverview = async (
 ): Promise<RatingPerformanceOverview> => {
   const startedAt = Date.now();
   const cacheNow = () => now + (Date.now() - startedAt);
-  let userRequests = performanceOverviewInflight.get(db);
+  const inflightKey = ((db as unknown as { $client?: object }).$client ?? db) as Db;
+  let userRequests = performanceOverviewInflight.get(inflightKey);
   if (!userRequests) {
     userRequests = new Map();
-    performanceOverviewInflight.set(db, userRequests);
+    performanceOverviewInflight.set(inflightKey, userRequests);
   }
   let stateRequests = userRequests.get(userId);
   if (!stateRequests) {

@@ -78,6 +78,10 @@ describe('endgame persistence', () => {
 
   it('backfills durable receipts and move storage for databases with legacy attempt rows', async () => {
     const db = await createTestDb();
+    await db.execute('DROP TABLE IF EXISTS endgame_attempt_receipts');
+    await db.execute('DROP TABLE IF EXISTS endgame_attempts');
+    await db.execute('DROP TABLE IF EXISTS endgame_progress');
+    await db.execute('DROP TABLE IF EXISTS endgame_challenges');
     await db.execute(`CREATE TABLE endgame_challenges (
       challenge_id TEXT PRIMARY KEY,
       material_family TEXT NOT NULL,
@@ -130,12 +134,17 @@ describe('endgame persistence', () => {
       args: ['alice', 'legacy-attempt'],
     });
     expect(attempt.rows[0]?.moves_json).toBe('[]');
-    const challengeColumns = await db.execute(`PRAGMA table_info('endgame_challenges')`);
-    expect(challengeColumns.rows.some(row => String(row.name) === 'optimal_move_count')).toBe(true);
+    const challengeColumns = await db.execute(
+      `SELECT column_name FROM information_schema.columns WHERE table_name = 'endgame_challenges'`,
+    );
+    expect(challengeColumns.rows.some(row => String(row.column_name) === 'optimal_move_count')).toBe(true);
   });
 
   it('backfills durable trainee move counts from retained attempt histories', async () => {
     const db = await createTestDb();
+    await db.execute('DROP TABLE IF EXISTS endgame_attempt_receipts');
+    await db.execute('DROP TABLE IF EXISTS endgame_attempts');
+    await db.execute('DROP TABLE IF EXISTS endgame_progress');
     await db.execute(`CREATE TABLE endgame_attempts (
       id TEXT NOT NULL,
       user_id TEXT NOT NULL,

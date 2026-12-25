@@ -651,7 +651,7 @@ describe('app puzzle rating', () => {
       puzzle_rating INTEGER NOT NULL,
       puzzle_deviation REAL NOT NULL DEFAULT 0,
       score INTEGER NOT NULL,
-      played_at INTEGER NOT NULL
+      played_at BIGINT NOT NULL
     )`);
 
     const now = Date.now();
