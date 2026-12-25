@@ -1,5 +1,5 @@
 {
-  "id": "2121a6a5-6718-4230-8584-3417139fa949",
+  "id": "99c23abf-6b3d-445b-b20f-72b47b6ce8d4",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -353,7 +353,10 @@
       "compositePrimaryKeys": {
         "app_rating_skill_state_user_id_skill_type_pk": {
           "name": "app_rating_skill_state_user_id_skill_type_pk",
-          "columns": ["user_id", "skill_type"]
+          "columns": [
+            "user_id",
+            "skill_type"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -1266,7 +1269,11 @@
       "compositePrimaryKeys": {
         "daily_plan_items_user_id_plan_date_position_pk": {
           "name": "daily_plan_items_user_id_plan_date_position_pk",
-          "columns": ["user_id", "plan_date", "position"]
+          "columns": [
+            "user_id",
+            "plan_date",
+            "position"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -1321,7 +1328,7 @@
         },
         "endgame_enabled": {
           "name": "endgame_enabled",
-          "type": "boolean",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "default": true
@@ -1429,21 +1436,21 @@
         },
         "hanging_ready": {
           "name": "hanging_ready",
-          "type": "boolean",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "default": false
         },
         "blind_ready": {
           "name": "blind_ready",
-          "type": "boolean",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "default": false
         },
         "settings_applied": {
           "name": "settings_applied",
-          "type": "boolean",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "default": true
@@ -1466,7 +1473,10 @@
       "compositePrimaryKeys": {
         "daily_plans_user_id_plan_date_pk": {
           "name": "daily_plans_user_id_plan_date_pk",
-          "columns": ["user_id", "plan_date"]
+          "columns": [
+            "user_id",
+            "plan_date"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -1523,7 +1533,7 @@
         },
         "optimal": {
           "name": "optimal",
-          "type": "boolean",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "default": false
@@ -1556,7 +1566,10 @@
       "compositePrimaryKeys": {
         "endgame_attempt_receipts_user_id_id_pk": {
           "name": "endgame_attempt_receipts_user_id_id_pk",
-          "columns": ["user_id", "id"]
+          "columns": [
+            "user_id",
+            "id"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -1666,7 +1679,10 @@
       "compositePrimaryKeys": {
         "endgame_attempts_user_id_id_pk": {
           "name": "endgame_attempts_user_id_id_pk",
-          "columns": ["user_id", "id"]
+          "columns": [
+            "user_id",
+            "id"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -1795,7 +1811,10 @@
       "compositePrimaryKeys": {
         "endgame_progress_user_id_challenge_id_pk": {
           "name": "endgame_progress_user_id_challenge_id_pk",
-          "columns": ["user_id", "challenge_id"]
+          "columns": [
+            "user_id",
+            "challenge_id"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -2141,7 +2160,10 @@
       "compositePrimaryKeys": {
         "lichess_dashboard_user_id_days_pk": {
           "name": "lichess_dashboard_user_id_days_pk",
-          "columns": ["user_id", "days"]
+          "columns": [
+            "user_id",
+            "days"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -2222,7 +2244,7 @@
         },
         "needs_reconnect": {
           "name": "needs_reconnect",
-          "type": "boolean",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "default": false
@@ -2385,7 +2407,10 @@
       "compositePrimaryKeys": {
         "puzzle_themes_puzzle_id_theme_pk": {
           "name": "puzzle_themes_puzzle_id_theme_pk",
-          "columns": ["puzzle_id", "theme"]
+          "columns": [
+            "puzzle_id",
+            "theme"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -2735,7 +2760,10 @@
       "compositePrimaryKeys": {
         "review_cards_user_id_puzzle_id_pk": {
           "name": "review_cards_user_id_puzzle_id_pk",
-          "columns": ["user_id", "puzzle_id"]
+          "columns": [
+            "user_id",
+            "puzzle_id"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -2929,7 +2957,10 @@
       "compositePrimaryKeys": {
         "set_puzzles_set_id_puzzle_id_pk": {
           "name": "set_puzzles_set_id_puzzle_id_pk",
-          "columns": ["set_id", "puzzle_id"]
+          "columns": [
+            "set_id",
+            "puzzle_id"
+          ]
         }
       },
       "uniqueConstraints": {},
@@ -3278,7 +3309,10 @@
       "compositePrimaryKeys": {
         "solve_session_items_session_id_position_pk": {
           "name": "solve_session_items_session_id_position_pk",
-          "columns": ["session_id", "position"]
+          "columns": [
+            "session_id",
+            "position"
+          ]
         }
       },
       "uniqueConstraints": {},

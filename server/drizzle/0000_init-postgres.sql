@@ -165,7 +165,7 @@ CREATE TABLE "daily_plan_settings" (
 	"calculation_count" integer DEFAULT 5 NOT NULL,
 	"blind_count" integer DEFAULT 5 NOT NULL,
 	"hanging_count" integer DEFAULT 5 NOT NULL,
-	"endgame_enabled" boolean DEFAULT true NOT NULL,
+	"endgame_enabled" integer DEFAULT true NOT NULL,
 	"endgame_material_family" text DEFAULT 'KPvK' NOT NULL,
 	"endgame_side" text DEFAULT 'white' NOT NULL,
 	"endgame_objective" text DEFAULT 'win' NOT NULL
@@ -184,9 +184,9 @@ CREATE TABLE "daily_plans" (
 	"puzzle_rating" integer,
 	"rating_min" integer,
 	"rating_max" integer,
-	"hanging_ready" boolean DEFAULT false NOT NULL,
-	"blind_ready" boolean DEFAULT false NOT NULL,
-	"settings_applied" boolean DEFAULT true NOT NULL,
+	"hanging_ready" integer DEFAULT false NOT NULL,
+	"blind_ready" integer DEFAULT false NOT NULL,
+	"settings_applied" integer DEFAULT true NOT NULL,
 	"created_at" bigint NOT NULL,
 	"updated_at" bigint NOT NULL,
 	CONSTRAINT "daily_plans_user_id_plan_date_pk" PRIMARY KEY("user_id","plan_date")
@@ -200,7 +200,7 @@ CREATE TABLE "endgame_attempt_receipts" (
 	"request_hash" text NOT NULL,
 	"started_at" bigint NOT NULL,
 	"training_move_count" integer DEFAULT 0 NOT NULL,
-	"optimal" boolean DEFAULT false NOT NULL,
+	"optimal" integer DEFAULT false NOT NULL,
 	CONSTRAINT "endgame_attempt_receipts_user_id_id_pk" PRIMARY KEY("user_id","id")
 );
 --> statement-breakpoint
@@ -296,7 +296,7 @@ CREATE TABLE "lichess_submissions" (
 	"puzzle_id" text NOT NULL,
 	"status" text NOT NULL,
 	"error" text,
-	"needs_reconnect" boolean DEFAULT false NOT NULL,
+	"needs_reconnect" integer DEFAULT false NOT NULL,
 	"submitted_at" bigint,
 	"updated_at" bigint NOT NULL
 );
