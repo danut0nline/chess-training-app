@@ -76,9 +76,9 @@ export const queueFailedPuzzleStatement = (userId: string, puzzleId: string, now
   sql: `INSERT INTO review_cards (user_id, puzzle_id, due_at, interval_days, ease, reps, lapses, last_result, created_at)
         VALUES (?, ?, ?, 1, 2.5, 0, 1, 'failed', ?)
         ON CONFLICT(user_id, puzzle_id) DO UPDATE SET
-          due_at = MIN(review_cards.due_at, excluded.due_at),
+          due_at = LEAST(review_cards.due_at, excluded.due_at),
           interval_days = 1,
-          ease = MAX(1.3, review_cards.ease - 0.2),
+          ease = GREATEST(1.3, review_cards.ease - 0.2),
           reps = 0,
           lapses = review_cards.lapses + 1,
           last_result = 'failed'`,

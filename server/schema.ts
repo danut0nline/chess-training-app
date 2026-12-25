@@ -616,4 +616,3 @@ export const endgameProgress = pgTable(
   },
   t => [primaryKey({ columns: [t.userId, t.challengeId] })],
 );
-

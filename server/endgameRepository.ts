@@ -339,8 +339,8 @@ export async function recordEndgameAttempt(
             ON CONFLICT(user_id, challenge_id) DO UPDATE SET
               attempts = endgame_progress.attempts + 1,
               solved = endgame_progress.solved + excluded.solved,
-              first_attempted_at = MIN(endgame_progress.first_attempted_at, excluded.first_attempted_at),
-              last_attempted_at = MAX(endgame_progress.last_attempted_at, excluded.last_attempted_at),
+              first_attempted_at = LEAST(endgame_progress.first_attempted_at, excluded.first_attempted_at),
+              last_attempted_at = GREATEST(endgame_progress.last_attempted_at, excluded.last_attempted_at),
               last_result = CASE
                 WHEN excluded.last_attempted_at >= endgame_progress.last_attempted_at
                 THEN excluded.last_result
