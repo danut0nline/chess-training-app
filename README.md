@@ -130,11 +130,16 @@ Then set the environment variables in Vercel and deploy. The OAuth redirect URL 
 
 ## Tests
 
+Server tests run against a real Postgres database. Start the local database with Docker Compose, then run tests:
+
 ```bash
+docker compose up -d
 pnpm test
 ## or
 pnpm test:watch
 ```
+
+By default tests connect to `postgres://postgres:postgres@127.0.0.1:5432/postgres` and create an ephemeral database per test. Override with `TEST_DATABASE_URL` if needed.
 
 ```bash
 # run prettier

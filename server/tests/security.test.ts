@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.ts';
 import { loadConfig } from '../config.ts';
-import { createDb, migrate } from '../db.ts';
+import { createTestDb } from './helpers/testDb.ts';
 import { encrypt, isValidEncryptionKey } from '../crypto.ts';
 import { validatePlayedMoves } from '../puzzleValidation.ts';
 import { CSP_HEADER } from '../../shared/csp.ts';
@@ -70,8 +70,7 @@ describe('SEC-09 - strict key derivation', () => {
 });
 
 const setup = async () => {
-  const db = createDb('file::memory:');
-  await migrate(db);
+  const db = await createTestDb();
   await db.execute({
     sql: 'INSERT INTO puzzles (id, fen, moves, rating) VALUES (?, ?, ?, ?)',
     args: ['p1', 'rk6/8/8/8/8/8/8/6K1 w - - 0 1', 'a1a2 a8a7', 1200],
