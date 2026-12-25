@@ -30,7 +30,7 @@ const PERFORMANCE_LOCK_RENEW_INTERVAL_MS = 30 * 1000;
 const PERFORMANCE_LOCK_POLL_MS = 250;
 const RATING_OVERVIEW_RATE_WINDOW_MS = 60 * 1000;
 const RATING_OVERVIEW_RATE_LIMIT = 30;
-const MODULES: RatingModule[] = ['dailyPlan', 'solve', 'woodpecker', 'review', 'hanging'];
+const MODULES: RatingModule[] = ['dailyPlan', 'solve', 'woodpecker', 'review', 'hanging', 'attackedPieces'];
 
 export const skillTypeForDailyPlanKind = (kind: string): RatingSkillType | undefined => {
   switch (kind) {

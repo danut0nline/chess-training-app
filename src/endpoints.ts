@@ -36,6 +36,11 @@ export const endpoints: Endpoint[] = [
     path: '/endpoint/hanging',
   },
   {
+    name: 'Attacked pieces',
+    desc: 'Spot how many times each piece is attacked, level by level',
+    path: '/endpoint/attacked-pieces',
+  },
+  {
     name: 'Endgame training',
     desc: 'Generate Syzygy-backed endgame challenges with 3–7 pieces',
     path: '/endpoint/endgame',

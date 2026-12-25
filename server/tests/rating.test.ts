@@ -104,7 +104,14 @@ describe('app puzzle rating', () => {
       sql: 'INSERT INTO users (id, username, created_at, updated_at) VALUES (?, ?, ?, ?)',
       args: ['alice', 'Alice', now, now],
     });
-    const modules: RatingModule[] = ['dailyPlan', 'solve', 'woodpecker', 'review', 'hanging'];
+    const modules: RatingModule[] = [
+      'dailyPlan',
+      'solve',
+      'woodpecker',
+      'review',
+      'hanging',
+      'attackedPieces',
+    ];
     for (let i = 0; i < modules.length; i++) {
       await db.execute({
         sql: `INSERT INTO app_rating_events
@@ -121,12 +128,12 @@ describe('app puzzle rating', () => {
     });
 
     const overview = await ratingOverview(db, 'alice');
-    expect(overview.games).toBe(5);
-    expect(overview.wins).toBe(2);
+    expect(overview.games).toBe(6);
+    expect(overview.wins).toBe(3);
     expect(overview.losses).toBe(3);
-    expect(overview.modules.map(module => module.games)).toEqual([1, 1, 1, 1, 1]);
-    expect(overview.modules.map(module => module.wins)).toEqual([0, 1, 0, 1, 0]);
-    expect(overview.updatedAt).toBe(now + 4);
+    expect(overview.modules.map(module => module.games)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(overview.modules.map(module => module.wins)).toEqual([0, 1, 0, 1, 0, 1]);
+    expect(overview.updatedAt).toBe(now + 5);
   });
 
   it('protects the rating API and returns an initial rating for a new user', async () => {
@@ -305,7 +312,7 @@ describe('app puzzle rating', () => {
     expect(overview.trends.days90.ratedAttempts).toBe(3);
     expect(overview.trends.allTime.ratedAttempts).toBe(3);
     expect(overview.trends.allTime.currentRating).toBe(overview.rating);
-    expect(overview.modules.map(module => module.games)).toEqual([1, 1, 0, 0, 1]);
+    expect(overview.modules.map(module => module.games)).toEqual([1, 1, 0, 0, 1, 0]);
     expect(overview.skillTypes.map(skill => [skill.skillType, skill.games, skill.firstTrySolveRate])).toEqual(
       [
         ['normalTactics', 1, 1],
@@ -314,6 +321,7 @@ describe('app puzzle rating', () => {
         ['hangingAfterMove', 1, 1],
         ['hangingAfterVariation', 0, null],
         ['undefendedPieces', 0, null],
+        ['attackedPieces', 0, null],
       ],
     );
     expect(overview.skillTypes[0]?.medianResponseTimeMs).toBe(10_000);
@@ -612,7 +620,7 @@ describe('app puzzle rating', () => {
     expect(overview.games).toBe(5);
     expect(overview.wins).toBe(3);
     expect(overview.updatedAt).toBe(now + 4);
-    expect(overview.skillTypes.map(skill => skill.games)).toEqual([1, 1, 1, 1, 0, 1]);
+    expect(overview.skillTypes.map(skill => skill.games)).toEqual([1, 1, 1, 1, 0, 1, 0]);
     expect(overview.legacyUnclassified.games).toBe(0);
   });
 
@@ -737,6 +745,7 @@ describe('app puzzle rating', () => {
       woodpecker: { games: 1, wins: 0 },
       review: { games: 1, wins: 1 },
       hanging: { games: 1, wins: 0 },
+      attackedPieces: { games: 0, wins: 0 },
     };
     await db.execute({
       sql: `INSERT INTO app_rating_state
@@ -773,7 +782,7 @@ describe('app puzzle rating', () => {
     expect(after.rows[0]).toEqual(before.rows[0]);
     expect(overview.games).toBe(pooled.games);
     expect(overview.legacyUnclassified).toEqual({ games: 1, wins: 1, losses: 0 });
-    expect(overview.skillTypes.map(skill => skill.games)).toEqual([1, 2, 1, 0, 0, 1]);
+    expect(overview.skillTypes.map(skill => skill.games)).toEqual([1, 2, 1, 0, 0, 1, 0]);
 
     await migrate(db);
     const rerun = await db.execute({

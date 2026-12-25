@@ -291,6 +291,34 @@ export const SCHEMA: string[] = [
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_hanging_attempts_user ON hanging_attempts(user_id, exercise_id)`,
+  `CREATE TABLE IF NOT EXISTS attacked_runs (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    status TEXT NOT NULL,
+    score INTEGER NOT NULL DEFAULT 0,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_attacked_runs_user ON attacked_runs(user_id, status, score)`,
+  `CREATE TABLE IF NOT EXISTS attacked_exercises (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    fen TEXT NOT NULL,
+    orientation TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    puzzle_rating INTEGER NOT NULL DEFAULT 1500,
+    puzzle_deviation REAL NOT NULL DEFAULT 0,
+    served_at INTEGER NOT NULL,
+    solved_at INTEGER,
+    gave_up_at INTEGER,
+    wrong_clicks INTEGER NOT NULL DEFAULT 0,
+    level_index INTEGER NOT NULL DEFAULT 0,
+    found TEXT NOT NULL DEFAULT '[]',
+    UNIQUE (run_id, position)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_attacked_exercises_run ON attacked_exercises(run_id, position)`,
   `CREATE TABLE IF NOT EXISTS app_rating_events (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,

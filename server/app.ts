@@ -11,6 +11,7 @@ import { solveRoutes } from './solve.ts';
 import { woodpeckerRoutes } from './woodpecker.ts';
 import { reviewRoutes } from './review.ts';
 import { hangingRoutes } from './hanging.ts';
+import { attackedPiecesRoutes } from './attackedPieces.ts';
 import { ratingRoutes } from './rating.ts';
 import { endgameRoutes } from './endgame.ts';
 import { tacticsRoutes } from './tacticsMetrics.ts';
@@ -65,6 +66,17 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
     }),
   );
 
+  // Attacked-pieces drill: same shape as hanging (CPU generation + per-click writes).
+  const attackedLimiter = rateLimit({ windowMs: 60_000, max: 240 });
+  app.use('/api/attacked-pieces/*', attackedLimiter);
+  app.use(
+    '/api/attacked-pieces/*',
+    bodyLimit({
+      maxSize: 16 * 1024,
+      onError: c => c.json({ error: 'Request body too large' }, 413),
+    }),
+  );
+
   // Daily-plan reads may lazily generate several chess exercises for a date.
   app.use('/api/daily-plan/*', rateLimit({ windowMs: 60_000, max: 60 }));
   app.use(
@@ -92,6 +104,7 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
   app.route('/api/woodpecker', woodpeckerRoutes({ db, config, fetch }));
   app.route('/api/review', reviewRoutes({ db, config, fetch }));
   app.route('/api/hanging', hangingRoutes({ db }));
+  app.route('/api/attacked-pieces', attackedPiecesRoutes({ db }));
   app.route('/api/rating', ratingRoutes({ db }));
   app.route('/api/endgame', endgameRoutes({ db, fetch }));
   app.route('/api/stats', statsRoutes({ db, config, fetch }));

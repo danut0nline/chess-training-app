@@ -41,6 +41,7 @@ const MODULE_NAMES: Record<RatingModule, string> = {
   woodpecker: 'Woodpecker training',
   review: 'Puzzle review',
   hanging: "Don't hang your pieces",
+  attackedPieces: 'Attacked pieces',
 };
 
 const SKILL_NAMES: Record<AppRatingOverview['skillTypes'][number]['skillType'], string> = {
@@ -50,6 +51,7 @@ const SKILL_NAMES: Record<AppRatingOverview['skillTypes'][number]['skillType'], 
   hangingAfterMove: 'After-your-move refutations',
   hangingAfterVariation: 'Variation exercises',
   undefendedPieces: 'Undefended pieces',
+  attackedPieces: 'Attacked pieces',
 };
 
 export class StatsPage {
