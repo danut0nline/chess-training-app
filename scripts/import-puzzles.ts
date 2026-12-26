@@ -2,13 +2,13 @@
 //   pnpm import-puzzles                        # full official dump from database.lichess.org
 //   pnpm import-puzzles --file sample.csv       # local CSV
 //   pnpm import-puzzles --limit 1000            # cap rows
-//   pnpm import-puzzles --db postgres://...     # override DATABASE_URL
+//   pnpm import-puzzles --db postgres://...     # override DATABASE_URL / TURSO_DATABASE_URL
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { createZstdDecompress } from 'node:zlib';
 import { loadConfig } from '../server/config.ts';
-import { closeDb, createDb, migrate } from '../server/db.ts';
+import { closeDb, createDb, databaseLabel, migrate } from '../server/db.ts';
 import { importPuzzles } from '../server/puzzleImport.ts';
 import { stripZstdSkippableFrames } from '../server/zstd.ts';
 
@@ -19,8 +19,9 @@ const arg = (name: string): string | undefined => {
   return idx >= 0 ? process.argv[idx + 1] : undefined;
 };
 
-const config = loadConfig();
-const databaseUrl = arg('db') ?? config.databaseUrl;
+const dbArg = arg('db');
+const envDbUrl = process.env.DATABASE_URL?.trim() || process.env.TURSO_DATABASE_URL?.trim() || undefined;
+const databaseUrl = dbArg ?? envDbUrl ?? loadConfig().databaseUrl;
 const limit = Number(arg('limit') ?? 0);
 const file = arg('file');
 const url = arg('url') ?? DEFAULT_URL;
@@ -55,5 +56,7 @@ const { rows, themes } = await importPuzzles(db, lines, {
 // With --limit, stop the stream so the rest of the download is aborted.
 lines.close();
 source.destroy();
-console.log(`Imported ${rows.toLocaleString()} puzzle rows (${themes.length} themes) into ${databaseUrl}`);
+console.log(
+  `Imported ${rows.toLocaleString()} puzzle rows (${themes.length} themes) into ${databaseLabel(databaseUrl)}`,
+);
 await closeDb(db);

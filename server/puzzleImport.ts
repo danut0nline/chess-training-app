@@ -135,15 +135,15 @@ export async function importPuzzles(
   await db.batch(
     [
       {
-        sql: `INSERT INTO meta (key, value) VALUES ('puzzle_count', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        sql: `INSERT INTO meta (key, value) VALUES ('puzzle_count', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
         args: [String(count.rows[0]?.n ?? 0)],
       },
       {
-        sql: `INSERT INTO meta (key, value) VALUES ('themes', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        sql: `INSERT INTO meta (key, value) VALUES ('themes', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
         args: [JSON.stringify([...mergedThemes].sort())],
       },
       {
-        sql: `INSERT INTO meta (key, value) VALUES ('imported_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        sql: `INSERT INTO meta (key, value) VALUES ('imported_at', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
         args: [String(now)],
       },
     ],
