@@ -1,6 +1,5 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "pnpm migrate && pnpm build",
   "outputDirectory": "dist",
   "functions": {
     "api/index.ts": {
