@@ -383,10 +383,12 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
     );
 
     // Best-effort sync, like Woodpecker attempts: the local review already
-    // succeeded at this point. Fire-and-forget so the response is not delayed.
-    void flushPendingSubmissions(db, config, fetchImpl, userId).catch(err =>
-      console.warn('Failed to sync review result to Lichess', err),
-    );
+    // succeeded at this point.
+    try {
+      await flushPendingSubmissions(db, config, fetchImpl, userId);
+    } catch (err) {
+      console.warn('Failed to sync review result to Lichess', err);
+    }
 
     const counts = await countsFor(userId);
     return c.json({

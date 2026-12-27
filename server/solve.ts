@@ -541,11 +541,12 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
 
     // Infinite sessions are finished explicitly by the user.
 
-    // Best-effort sync: the local attempt has already been recorded. Fire and
-    // forget so the response is not blocked on the Lichess sync.
-    flushPendingSubmissions(db, config, fetchImpl, userId).catch(err => {
+    // Best-effort sync: the local attempt has already been recorded.
+    try {
+      await flushPendingSubmissions(db, config, fetchImpl, userId);
+    } catch (err) {
       console.warn('Failed to sync puzzle result to Lichess', err);
-    });
+    }
 
     const updated = await getSessionRow(userId, sessionId);
     if (!updated) return c.json({ error: 'Not found' }, 404);
