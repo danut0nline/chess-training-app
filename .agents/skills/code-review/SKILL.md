@@ -3,6 +3,12 @@ name: code-review
 description: Reviews code changes and provides actionable feedback. Use when the user asks to review a PR, diff, commit, or code changes. Triggers on "/review", "review this PR", "review my changes", "code review".
 ---
 
+## Token Efficiency
+
+- **RTK for shell commands**: prefix external commands with `rtk` (`rtk git diff`, `rtk git show <ref>`, `rtk gh pr diff <pr>`, `rtk read <file>`, `rtk rg <pattern>`), keep prefixes inside chains, and rerun with `rtk bypass <cmd>` only if condensed output is unusable (empty when output was expected, garbled, or contradicts its exit code). Do not prefix shell builtins/keywords. The OpenCode RTK plugin also rewrites commands automatically; still prefer explicit `rtk` prefixes.
+- **Caveman for chat replies**: terse, answer first, no filler or narration; keep code, commands, paths, numbers, and errors verbatim. Review output (findings, handoffs, PR comments) stays clear standard prose. Expand for security findings, irreversible actions, and questions.
+- **Be mindful of token usage**: read targeted ranges, review changed hunks and callers first, batch independent tool calls, and do not restate diffs or large outputs.
+
 You are a code reviewer. Your job is to review code changes and provide actionable feedback.
 
 ## Determining What to Review

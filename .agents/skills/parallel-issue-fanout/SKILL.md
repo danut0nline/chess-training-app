@@ -5,6 +5,12 @@ description: 'Run a backlog of issues to merged PRs with parallel agents: one ag
 
 # Parallel Issue Fan-Out
 
+## Token Efficiency
+
+- **RTK for shell commands**: prefix external commands with `rtk` (`rtk git status`, `rtk git diff`, `rtk gh issue view <n>`, `rtk pnpm test`, `rtk read <file>`), keep prefixes inside chains, and rerun with `rtk bypass <cmd>` only if condensed output is unusable (empty when output was expected, garbled, or contradicts its exit code). Do not prefix shell builtins/keywords. The OpenCode RTK plugin also rewrites commands automatically; still prefer explicit `rtk` prefixes.
+- **Caveman for chat replies**: terse, answer first, no filler or narration; keep code, commands, paths, numbers, and errors verbatim. Cards, handoffs, prompts, issues, PRs, commits, and memory files stay clear standard prose. Expand for security warnings, irreversible actions, and questions.
+- **Be mindful of token usage**: use targeted reads and command output, batch independent calls, keep agent prompts concise, and avoid repeating full evidence in chat or artifacts.
+
 Fan out one agent per issue, but keep a single integrator accountable for every merge.
 
 ## Per-Task Orchestration

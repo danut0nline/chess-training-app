@@ -415,8 +415,7 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
       dbThemesMap = themesMap;
     }
     if (dbPuzzle) {
-      const dbThemes =
-        dbThemesMap?.get(puzzleId) ?? themes ?? payload?.themes ?? [];
+      const dbThemes = dbThemesMap?.get(puzzleId) ?? themes ?? payload?.themes ?? [];
       payload = {
         ...dbPuzzle,
         popularity: payload?.popularity ?? null,

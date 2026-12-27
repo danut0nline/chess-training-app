@@ -6,6 +6,12 @@ allowed-tools: Read, Grep, Glob, Bash
 
 # Security Review Scan
 
+## Token Efficiency
+
+- **RTK for shell commands**: prefix external commands with `rtk` (`rtk git diff`, `rtk rg <pattern>`, `rtk read <file>`, `rtk gh pr diff <pr>`, `rtk pnpm audit`), keep prefixes inside chains, and rerun with `rtk bypass <cmd>` only if condensed output is unusable (empty when output was expected, garbled, or contradicts its exit code). Do not prefix shell builtins/keywords. The OpenCode RTK plugin also rewrites commands automatically; still prefer explicit `rtk` prefixes.
+- **Caveman for chat replies**: terse, answer first, no filler or narration; keep code, commands, paths, numbers, and errors verbatim. Security reports and written findings stay clear standard prose. Expand to plain sentences for security warnings, severity/exploit-path explanations, irreversible actions, and questions.
+- **Be mindful of token usage**: use targeted searches and file ranges, trace only relevant sources-to-sinks, batch independent calls, and avoid dumping large files or repeating evidence.
+
 Perform a **read-only, Checkmarx-inspired security scan** of this repository. Discover the actual languages, frameworks, entry points, and deployment model before reviewing; do not assume a particular stack. If applicable, consider repository context such as Node.js, Hono, Snabbdom, libSQL, OAuth/PKCE, encrypted tokens, sessions, and Vercel, but verify it in the code.
 
 ## Rules

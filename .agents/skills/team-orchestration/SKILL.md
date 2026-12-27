@@ -7,6 +7,12 @@ metadata:
 
 # Team Agent Orchestration
 
+## Token Efficiency
+
+- **RTK for shell commands**: prefix external commands with `rtk` (`rtk git status`, `rtk git diff`, `rtk gh pr view <n>`, `rtk pnpm test`, `rtk read <file>`), keep prefixes inside chains, and rerun with `rtk bypass <cmd>` only if condensed output is unusable (empty when output was expected, garbled, or contradicts its exit code). Do not prefix shell builtins/keywords. The OpenCode RTK plugin also rewrites commands automatically; still prefer explicit `rtk` prefixes.
+- **Caveman for chat replies**: terse, answer first, no filler or narration; keep code, commands, paths, numbers, and errors verbatim. Cards, handoffs, prompts, issues, PRs, commits, reviews, and memory files stay clear standard prose. Expand for security warnings, irreversible actions, and questions.
+- **Be mindful of token usage**: use targeted reads and evidence, batch independent calls, keep prompts and handoffs concise, and do not restate full diffs or outputs.
+
 Use this skill when agents are managed like a team rather than a single assistant. Make team-based work reliable through clear work items, explicit ownership, visible state, branch isolation, code and security review, evidence, and merge gates.
 
 ## When To Activate

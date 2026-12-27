@@ -1,5 +1,13 @@
 # AGENTS.md
 
+## Token Efficiency (Required)
+
+Be mindful of token usage in all interactions. These defaults apply to every task and skill:
+
+- **RTK for shell commands**: prefix external commands with `rtk` (`rtk git status`, `rtk pnpm test`, `rtk tsc`, `rtk prettier --check .`, `rtk read <file>`, `rtk rg <pattern>`) and keep the prefix inside command chains (`rtk git add . && rtk git commit -m "msg"`). Do not prefix shell builtins or keywords (`cd`, `echo`, `export`, `test`, `[`, `read`, `printf`, `eval`, `source`). Programs without an RTK filter pass through unchanged, so prefixing is safe. If condensed output is unusable (empty when output was expected, garbled, or contradicts its exit code), rerun with `rtk bypass <cmd>`. The OpenCode RTK plugin also rewrites commands automatically; still prefer explicit `rtk` prefixes.
+- **Caveman for chat replies**: answer first, terse, no filler or narration. Use short sentences and bullets over prose; no greetings, recaps, or closers. Keep technical payload verbatim: code, commands, paths, numbers, errors. Never perform caveman ("me fix code"). Code, docs, issues, PRs, commits, and other persisted text stay clear, standard prose. Expand to plain sentences for security warnings, irreversible actions, or when compression could cause ambiguity; ask questions in full sentences.
+- **General discipline**: grep/glob before reading, read only needed file ranges, batch independent tool calls, and avoid repeating large outputs in chat.
+
 ## Request-to-Issue Workflow
 
 - Create a GitHub issue for every user request, framed as a user story where applicable, with context and acceptance criteria. Check for an existing issue first to avoid duplicates. If issue creation is blocked by missing access or tooling, explain the blocker and wait rather than silently proceeding.

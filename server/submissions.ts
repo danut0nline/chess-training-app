@@ -125,7 +125,7 @@ export async function flushPendingSubmissions(
       });
       await db.execute({ sql: 'DELETE FROM lichess_dashboard WHERE user_id = ?', args: [userId] });
       await invalidatePuzzleRating(db, userId);
-       invalidatePuzzleRatingCache(db, userId);
+      invalidatePuzzleRatingCache(db, userId);
     }
     for (const group of rejected) {
       const placeholders = group.attemptIds.map(() => '?').join(', ');
