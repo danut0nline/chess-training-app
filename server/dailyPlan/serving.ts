@@ -4,6 +4,7 @@
 import type { Config } from '../config.ts';
 import type { Db } from '../db.ts';
 import { themesForPuzzles } from '../puzzles.ts';
+import { parsePuzzlePayload } from '../lichessPuzzleBatch.ts';
 import type {
   DailyPlan,
   DailyPlanCounts,
@@ -182,7 +183,7 @@ export const loadPlan = async (
   await syncReviewCompletions(db, userId, planDate, createdAt);
 
   const res = await db.execute({
-    sql: `SELECT i.position, i.kind, i.puzzle_id, i.completed_at, i.result,
+    sql: `SELECT i.position, i.kind, i.puzzle_id, i.puzzle_payload, i.completed_at, i.result,
                  COALESCE(p.rating, h.puzzle_rating) AS item_rating, h.type AS hanging_type
           FROM daily_plan_items i LEFT JOIN puzzles p ON p.id = i.puzzle_id
           LEFT JOIN daily_plan_hanging_exercises h
@@ -191,17 +192,23 @@ export const loadPlan = async (
           ORDER BY i.position`,
     args: [userId, planDate],
   });
-  const ids = res.rows.map(row => String(row.puzzle_id));
-  const themes = await themesForPuzzles(db, ids);
+  // Fallback theme lookup for legacy/review items without payload.
+  const needsThemeLookup = res.rows
+    .filter(row => row.puzzle_payload == null && row.kind !== 'hanging' && row.kind !== 'endgame')
+    .map(row => String(row.puzzle_id));
+  const themes = needsThemeLookup.length
+    ? await themesForPuzzles(db, needsThemeLookup)
+    : new Map<string, string[]>();
   const items: DailyPlanItem[] = res.rows.map(row => {
     const puzzleId = String(row.puzzle_id);
+    const payload = parsePuzzlePayload(row.puzzle_payload == null ? undefined : String(row.puzzle_payload));
     return {
       position: Number(row.position),
       kind: parseKind(row.kind),
       puzzleId,
       ...(row.hanging_type == null ? {} : { hangingType: parseHangType(row.hanging_type) }),
-      rating: row.item_rating == null ? 0 : Number(row.item_rating),
-      themes: themes.get(puzzleId) ?? [],
+      rating: payload?.rating ?? (row.item_rating == null ? 0 : Number(row.item_rating)),
+      themes: payload?.themes ?? themes.get(puzzleId) ?? [],
       completed: row.completed_at != null,
       ...(row.result == null ? {} : { result: parseResult(row.result) }),
       ...(row.completed_at == null ? {} : { completedAt: Number(row.completed_at) }),
@@ -226,8 +233,6 @@ export const loadFor = async (
   return loadPlan(db, userId, planDate, error);
 };
 
-// Summary-only counterpart to loadFor, for /next which only needs the counts
-// and metadata rather than every item and its themes.
 export const loadSummaryFor = async (
   db: Db,
   config: Config,

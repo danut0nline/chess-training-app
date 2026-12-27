@@ -1,11 +1,11 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Chess, type Square } from 'chess.js';
 import { createApp } from '../app.ts';
 import { loadConfig } from '../config.ts';
 import { createTestDb } from './helpers/testDb.ts';
 import { createSession } from '../sessions.ts';
-import { generateExercise, seeCapture, type GeneratedExercise } from '../hangingExercises.ts';
+import { generateExerciseFromPuzzles, seeCapture, type GeneratedExercise } from '../hangingExercises.ts';
 import { HANG_POINTS, HANG_TIME_LIMIT_MS, HANG_WRONG_LIMIT } from '../../shared/hanging.ts';
 import type {
   HangingAnswer,
@@ -15,6 +15,32 @@ import type {
   HangingRunState,
   HangingStartResult,
 } from '../../shared/hanging.ts';
+
+vi.mock('../lichessPuzzleBatch.ts', async importOriginal => {
+  const actual = await importOriginal<typeof import('../lichessPuzzleBatch.ts')>();
+  return {
+    ...actual,
+    fetchPuzzleBatch: vi.fn(async (db: any, _config: any, _userId: string, _fetch: any, opts: any) => {
+      const res = await db.execute({
+        sql: 'SELECT id, fen, moves, rating, rating_deviation FROM puzzles ORDER BY id ASC',
+      });
+      const rows = res.rows as any[];
+      const nb = Math.max(1, Math.min(50, Math.floor(opts.nb)));
+      return rows.slice(0, nb).map((row: any) => ({
+        id: String(row.id),
+        fen: String(row.fen),
+        moves: String(row.moves),
+        rating: Number(row.rating),
+        ratingDeviation: Number(row.rating_deviation ?? 0),
+        popularity: null,
+        plays: null,
+        gameUrl: null,
+        openingTags: null,
+        themes: [],
+      }));
+    }),
+  };
+});
 
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 
@@ -192,11 +218,26 @@ describe('seeCapture', () => {
 describe('exercise generation', () => {
   it('produces exercises of every type that satisfy the invariants', async () => {
     const { db } = await setup(seedPositions());
+    const res = await db.execute({
+      sql: 'SELECT id, fen, moves, rating, rating_deviation FROM puzzles ORDER BY id ASC',
+    });
+    const puzzles = res.rows.map((row: any) => ({
+      id: String(row.id),
+      fen: String(row.fen),
+      moves: String(row.moves),
+      rating: Number(row.rating),
+      ratingDeviation: Number(row.rating_deviation ?? 0),
+      popularity: null,
+      plays: null,
+      gameUrl: null,
+      openingTags: null,
+      themes: [],
+    }));
     const types = ['oneMoveBlunder', 'variationBlunder', 'loosePieces'] as const;
     for (const type of types) {
       let produced = 0;
       for (let i = 0; i < 12; i++) {
-        const exercise = await generateExercise(db, type, 2);
+        const exercise = generateExerciseFromPuzzles(puzzles, type, 2);
         if (!exercise) continue;
         produced++;
         expect(exercise.type).toBe(type);
@@ -207,8 +248,7 @@ describe('exercise generation', () => {
   }, 60_000);
 
   it('returns undefined when the puzzle library is empty', async () => {
-    const { db } = await setup();
-    expect(await generateExercise(db, 'oneMoveBlunder')).toBeUndefined();
+    expect(generateExerciseFromPuzzles([], 'oneMoveBlunder')).toBeUndefined();
   });
 });
 

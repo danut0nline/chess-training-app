@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.ts';
 import { loadConfig } from '../config.ts';
 import { createTestDb } from './helpers/testDb.ts';
@@ -11,6 +11,32 @@ import type {
   AttackedOverview,
   AttackedStartResult,
 } from '../../shared/attackedPieces.ts';
+
+vi.mock('../lichessPuzzleBatch.ts', async importOriginal => {
+  const actual = await importOriginal<typeof import('../lichessPuzzleBatch.ts')>();
+  return {
+    ...actual,
+    fetchPuzzleBatch: vi.fn(async (db: any, _config: any, _userId: string, _fetch: any, opts: any) => {
+      const res = await db.execute({
+        sql: 'SELECT id, fen, moves, rating, rating_deviation FROM puzzles ORDER BY id ASC',
+      });
+      const rows = res.rows as any[];
+      const nb = Math.max(1, Math.min(50, Math.floor(opts.nb)));
+      return rows.slice(0, nb).map((row: any) => ({
+        id: String(row.id),
+        fen: String(row.fen),
+        moves: String(row.moves),
+        rating: Number(row.rating),
+        ratingDeviation: Number(row.rating_deviation ?? 0),
+        popularity: null,
+        plays: null,
+        gameUrl: null,
+        openingTags: null,
+        themes: [],
+      }));
+    }),
+  };
+});
 
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 const jsonOf = <T>(res: Response): Promise<T> => res.json() as Promise<T>;

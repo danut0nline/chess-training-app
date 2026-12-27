@@ -4,9 +4,11 @@ import { Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
 import type { Row } from './db.ts';
 import type { Db } from './db.ts';
+import type { Config } from './config.ts';
 import { requireUser, type Env } from './middleware.ts';
 import { readJsonBody } from './internal.ts';
 import { generateAttackedExercise } from './attackedPiecesExercises.ts';
+import { encodePuzzlePayload, parsePuzzlePayload, upsertPlayedPuzzle } from './lichessPuzzleBatch.ts';
 import { ratingEventKey, ratingEventStatements } from './rating.ts';
 import {
   ATTACKED_SCORE,
@@ -61,8 +63,8 @@ const levelState = (
   };
 };
 
-export function attackedPiecesRoutes(deps: { db: Db }): Hono<Env> {
-  const { db } = deps;
+export function attackedPiecesRoutes(deps: { db: Db; config: Config; fetch: typeof fetch }): Hono<Env> {
+  const { db, config, fetch: fetchImpl } = deps;
   const app = new Hono<Env>();
   app.use('*', requireUser(db));
 
@@ -139,13 +141,13 @@ export function attackedPiecesRoutes(deps: { db: Db }): Hono<Env> {
       args: [runId, userId],
     });
     const position = Number(countRes.rows[0]?.n ?? 0) + 1;
-    const generated = await generateAttackedExercise(db);
+    const generated = await generateAttackedExercise(db, config, userId, fetchImpl, 20);
     if (!generated) return undefined;
     const id = randomUUID();
     await db.execute({
       sql: `INSERT INTO attacked_exercises
-              (id, run_id, position, fen, orientation, answer, puzzle_rating, puzzle_deviation, served_at, level_index, found)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '[]')`,
+              (id, run_id, position, fen, orientation, answer, puzzle_rating, puzzle_deviation, source_puzzle_id, source_puzzle_payload, served_at, level_index, found)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '[]')`,
       args: [
         id,
         runId,
@@ -155,6 +157,8 @@ export function attackedPiecesRoutes(deps: { db: Db }): Hono<Env> {
         JSON.stringify(generated.solution),
         generated.puzzleRating ?? 1500,
         generated.puzzleDeviation ?? 0,
+        generated.sourcePuzzleId,
+        encodePuzzlePayload(generated.sourcePuzzlePayload),
         Date.now(),
       ],
     });
@@ -371,6 +375,10 @@ export function attackedPiecesRoutes(deps: { db: Db }): Hono<Env> {
     const wrongClicks = Number(wrongRes.rows[0]?.wrong_clicks ?? 0);
     const points = ATTACKED_SCORE(wrongClicks);
     const now = Date.now();
+    const sourcePayload = parsePuzzlePayload(
+      exercise.source_puzzle_payload == null ? undefined : String(exercise.source_puzzle_payload),
+    );
+    if (sourcePayload) await upsertPlayedPuzzle(db, sourcePayload);
     const solved = await db.execute({
       sql: `UPDATE attacked_exercises SET solved_at = ?, found = ?
             WHERE id = ? AND solved_at IS NULL AND gave_up_at IS NULL`,
@@ -445,6 +453,10 @@ export function attackedPiecesRoutes(deps: { db: Db }): Hono<Env> {
     }
 
     const now = Date.now();
+    const sourcePayload = parsePuzzlePayload(
+      exercise.source_puzzle_payload == null ? undefined : String(exercise.source_puzzle_payload),
+    );
+    if (sourcePayload) await upsertPlayedPuzzle(db, sourcePayload);
     const gaveUp = await db.execute({
       sql: 'UPDATE attacked_exercises SET gave_up_at = ? WHERE id = ? AND solved_at IS NULL AND gave_up_at IS NULL',
       args: [now, exerciseId],

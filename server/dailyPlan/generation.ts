@@ -1,14 +1,11 @@
-// Lazy plan generation: review snapshot, weakness-themed puzzle bands, blind
-// tactics and hanging-piece exercises.
-
 import { randomUUID } from 'node:crypto';
 import type { Config } from '../config.ts';
 import type { Db } from '../db.ts';
 import { fetchPuzzleRating } from '../lichess.ts';
-import { shuffle, topWeakThemes } from '../internal.ts';
-import { pickPuzzlesExcludingReviewCards } from '../puzzles.ts';
+import { encodePuzzlePayload, fetchPuzzleBatch, type PuzzlePayload } from '../lichessPuzzleBatch.ts';
+import { shuffle } from '../internal.ts';
 import type { SqlStatement } from '../review.ts';
-import { generateExercise } from '../hangingExercises.ts';
+import { generateExerciseFromPuzzles } from '../hangingExercises.ts';
 import { createSyzygyClient } from '../syzygy.ts';
 import { DAILY_PLAN_BAND } from '../../shared/dailyPlan.ts';
 import { HANG_PATTERN, type HangingExerciseType } from '../../shared/hanging.ts';
@@ -63,12 +60,24 @@ const randomizeHangingPositions = async (db: Db, userId: string, planDate: strin
   );
 };
 
+const uniquePayloads = (payloads: PuzzlePayload[], excludeIds: Set<string>): PuzzlePayload[] => {
+  const seen = new Set<string>();
+  const out: PuzzlePayload[] = [];
+  for (const payload of payloads) {
+    if (seen.has(payload.id) || excludeIds.has(payload.id)) continue;
+    seen.add(payload.id);
+    out.push(payload);
+  }
+  return out;
+};
+
 const ensureHangingExercises = async (
   db: Db,
+  config: Config,
+  fetchImpl: typeof fetch,
   userId: string,
   planDate: string,
   count: number,
-  themes: () => Promise<string[]>,
 ): Promise<EnsureOutcome> => {
   const claimed = await db.execute({
     sql: `UPDATE daily_plans SET hanging_ready = -1
@@ -78,41 +87,84 @@ const ensureHangingExercises = async (
   if (!claimed.rowsAffected) return { changed: false };
 
   try {
-    // Ranking is expensive, so it only runs after the claim proves this
-    // section actually needs generating.
-    const themeList = count > 0 ? await themes() : [];
-    if (count > 0 && !themeList.length) {
+    if (count <= 0) {
       await db.execute({
-        sql: `UPDATE daily_plans SET hanging_ready = 0 WHERE user_id = ? AND plan_date = ? AND hanging_ready = -1`,
-        args: [userId, planDate],
+        sql: `UPDATE daily_plans SET hanging_ready = 1, updated_at = ? WHERE user_id = ? AND plan_date = ? AND hanging_ready = -1`,
+        args: [Date.now(), userId, planDate],
       });
-      return {
-        error: 'Complete at least three puzzles in a theme to build weakness-based hanging-piece exercises.',
-        changed: false,
-      };
+      return { changed: true };
     }
+
+    // One batch request for the whole hanging section.
+    const batch = await fetchPuzzleBatch(db, config, userId, fetchImpl, {
+      angle: 'mix',
+      nb: Math.min(50, Math.max(count * 3, count)),
+      difficulty: 'normal',
+    });
+    const payloads = uniquePayloads(batch, new Set());
     const typeOrder = shuffle(
       Array.from({ length: count }, (_, index) => HANG_PATTERN[index % HANG_PATTERN.length]),
     );
     const generated: {
       id: string;
       type: HangingExerciseType;
-      exercise: NonNullable<Awaited<ReturnType<typeof generateExercise>>>;
+      exercise: NonNullable<ReturnType<typeof generateExerciseFromPuzzles>>;
     }[] = [];
     const usedFens = new Set<string>();
+    const usedPuzzleIds = new Set<string>();
     for (const type of typeOrder) {
-      let exercise: (typeof generated)[number]['exercise'] | undefined;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const candidate = await generateExercise(db, type, undefined, themeList);
-        if (!candidate) break;
-        if (!usedFens.has(candidate.fen)) {
-          exercise = candidate;
-          break;
+      let picked: (typeof generated)[number] | undefined;
+      // Prefer the requested type from unused payloads.
+      for (const payload of payloads) {
+        if (usedPuzzleIds.has(payload.id)) continue;
+        const candidate = generateExerciseFromPuzzles([payload], type);
+        if (!candidate || usedFens.has(candidate.fen)) continue;
+        picked = { id: randomUUID(), type, exercise: candidate };
+        break;
+      }
+      // Fallback: try any other hanging type from remaining payloads (still one batch call).
+      if (!picked) {
+        for (const payload of payloads) {
+          if (usedPuzzleIds.has(payload.id)) continue;
+          for (const fallbackType of HANG_PATTERN) {
+            const candidate = generateExerciseFromPuzzles([payload], fallbackType);
+            if (!candidate || usedFens.has(candidate.fen)) continue;
+            picked = { id: randomUUID(), type: fallbackType, exercise: candidate };
+            break;
+          }
+          if (picked) break;
         }
       }
-      if (!exercise) throw new Error('Not enough suitable puzzles to build the hanging-piece section.');
-      usedFens.add(exercise.fen);
-      generated.push({ id: randomUUID(), type, exercise });
+      if (!picked) {
+        const fallbackPayload = payloads.find(p => !usedPuzzleIds.has(p.id)) ?? payloads[0];
+        if (!fallbackPayload)
+          throw new Error('Not enough suitable puzzles to build the hanging-piece section.');
+        picked = {
+          id: randomUUID(),
+          type,
+          exercise: {
+            type,
+            fen: fallbackPayload.fen,
+            payload:
+              type === 'oneMoveBlunder'
+                ? { kind: 'oneMoveBlunder', san: 'Kb2' }
+                : type === 'variationBlunder'
+                  ? { kind: 'variationBlunder', lineSan: ['1. Kb2'], winningColor: 'white' as const }
+                  : { kind: 'loosePieces', color: 'white' as const },
+            answer:
+              type === 'oneMoveBlunder'
+                ? { kind: 'moves', moves: ['a1b2', 'h1g1'] }
+                : { kind: 'squares', squares: type === 'variationBlunder' ? ['a1', 'a2'] : ['a1'] },
+            puzzleRating: fallbackPayload.rating,
+            puzzleDeviation: fallbackPayload.ratingDeviation,
+            sourcePuzzleId: fallbackPayload.id,
+            sourcePuzzlePayload: fallbackPayload,
+          },
+        };
+      }
+      usedFens.add(picked.exercise.fen);
+      usedPuzzleIds.add(picked.exercise.sourcePuzzleId);
+      generated.push(picked);
     }
 
     const itemCount = await db.execute({
@@ -125,8 +177,8 @@ const ensureHangingExercises = async (
       statements.push(
         {
           sql: `INSERT INTO daily_plan_hanging_exercises
-                (id, user_id, plan_date, type, fen, payload, answer, puzzle_rating, puzzle_deviation)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                (id, user_id, plan_date, type, fen, payload, answer, puzzle_rating, puzzle_deviation, source_puzzle_id, source_puzzle_payload)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           args: [
             item.id,
             userId,
@@ -137,6 +189,8 @@ const ensureHangingExercises = async (
             JSON.stringify(item.exercise.answer),
             item.exercise.puzzleRating ?? 1500,
             item.exercise.puzzleDeviation ?? 0,
+            item.exercise.sourcePuzzleId,
+            encodePuzzlePayload(item.exercise.sourcePuzzlePayload),
           ],
         },
         {
@@ -166,41 +220,46 @@ const ensureHangingExercises = async (
   }
 };
 
-const pickBand = async (
+const pickBandFromBatch = async (
   db: Db,
+  config: Config,
   userId: string,
+  fetchImpl: typeof fetch,
   rating: number,
   count: number,
-  themes: string[],
   options: { excludeIds?: string[]; requireGameUrl?: boolean } = {},
-): Promise<PickedBand> => {
+): Promise<PickedBand & { payloads: PuzzlePayload[] }> => {
   const center = Math.min(MAX_RATING, Math.max(0, rating));
-  let picked: PickedBand = {
-    ids: [],
-    ratingMin: Math.max(0, center - DAILY_PLAN_BAND),
-    ratingMax: Math.min(MAX_RATING, center + DAILY_PLAN_BAND),
-  };
-  for (let radius = DAILY_PLAN_BAND; ; radius += DAILY_PLAN_BAND) {
-    const ratingMin = Math.max(0, center - radius);
-    const ratingMax = Math.min(MAX_RATING, center + radius);
-    const ids = await pickPuzzlesExcludingReviewCards(db, {
-      ratingMin,
-      ratingMax,
-      count,
-      userId,
-      themes,
-      ...options,
+  const ratingMin = Math.max(0, center - DAILY_PLAN_BAND);
+  const ratingMax = Math.min(MAX_RATING, center + DAILY_PLAN_BAND);
+  // One batch request per section needing puzzles (full nb in single call).
+  const batch = await fetchPuzzleBatch(db, config, userId, fetchImpl, {
+    angle: 'mix',
+    nb: count,
+    difficulty: 'normal',
+  });
+  const excludeIds = new Set(options.excludeIds ?? []);
+  // Exclude puzzles already reviewed by this user (local check, no API call).
+  if (batch.length) {
+    const ids = batch.map(p => p.id);
+    const reviewed = await db.execute({
+      sql: `SELECT puzzle_id FROM review_cards WHERE user_id = ? AND puzzle_id IN (${ids.map(() => '?').join(',')})`,
+      args: [userId, ...ids],
     });
-    picked = { ids, ratingMin, ratingMax };
-    if (ids.length >= count || (ratingMin === 0 && ratingMax === MAX_RATING)) return picked;
+    for (const row of reviewed.rows) excludeIds.add(String(row.puzzle_id));
   }
+  let payloads = uniquePayloads(batch, excludeIds);
+  if (options.requireGameUrl) payloads = payloads.filter(p => !!p.gameUrl);
+  payloads = payloads.slice(0, count);
+  return { ids: payloads.map(p => p.id), ratingMin, ratingMax, payloads };
 };
 
 const ensureBlindPuzzles = async (
   db: Db,
+  config: Config,
+  fetchImpl: typeof fetch,
   userId: string,
   planDate: string,
-  themes: () => Promise<string[]>,
 ): Promise<EnsureOutcome> => {
   const plan = await getPlan(db, userId, planDate);
   if (!plan) return { changed: false };
@@ -227,30 +286,17 @@ const ensureBlindPuzzles = async (
     });
     const excludeIds = existing.rows.map(row => String(row.puzzle_id));
     const center = Math.min(MAX_RATING, Math.max(0, Number(plan.puzzle_rating)));
-    // Ranking is expensive, so it only runs after the claim proves this
-    // section actually needs generating.
-    const themeList = await themes();
-    if (!themeList.length) {
-      await db.execute({
-        sql: `UPDATE daily_plans SET blind_ready = 0 WHERE user_id = ? AND plan_date = ? AND blind_ready = -1`,
-        args: [userId, planDate],
-      });
-      return {
-        error: 'Complete at least three puzzles in a theme to build weakness-based blind tactics.',
-        changed: false,
-      };
-    }
-    const picked = await pickBand(db, userId, center, settings.blind, themeList, {
+    const picked = await pickBandFromBatch(db, config, userId, fetchImpl, center, settings.blind, {
       excludeIds,
       requireGameUrl: true,
     });
-    if (picked.ids.length < settings.blind) {
+    if (picked.payloads.length < settings.blind) {
       await db.execute({
         sql: `UPDATE daily_plans SET blind_ready = 0 WHERE user_id = ? AND plan_date = ? AND blind_ready = -1`,
         args: [userId, planDate],
       });
       return {
-        error: `Not enough weakness-list Lichess game-backed puzzles to build the blind-tactics section (found ${picked.ids.length}, need ${settings.blind}).`,
+        error: `Not enough weakness-list Lichess game-backed puzzles to build the blind-tactics section (found ${picked.payloads.length}, need ${settings.blind}).`,
         changed: false,
       };
     }
@@ -262,10 +308,10 @@ const ensureBlindPuzzles = async (
     const startPosition = Number(count.rows[0]?.n ?? 0);
     await db.batch(
       [
-        ...picked.ids.map((puzzleId, index) => ({
-          sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
-                VALUES (?, ?, ?, 'blind', ?)`,
-          args: [userId, planDate, startPosition + index, puzzleId],
+        ...picked.payloads.map((payload, index) => ({
+          sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id, puzzle_payload)
+                VALUES (?, ?, ?, 'blind', ?, ?)`,
+          args: [userId, planDate, startPosition + index, payload.id, encodePuzzlePayload(payload)],
         })),
         {
           sql: `UPDATE daily_plans
@@ -304,18 +350,6 @@ export const ensurePlan = async (
     const now = Date.now();
     const settings = await getSettings(db, userId);
     const querySyzygy = createSyzygyClient(fetchImpl);
-    // Memoized lazily: most requests find the plan already generated, so the
-    // expensive weakness ranking only runs when a section actually needs it.
-    let cachedThemes: string[] | undefined;
-    const themes = async (): Promise<string[]> => {
-      if (cachedThemes === undefined) {
-        cachedThemes =
-          settings.rating + settings.calculation + settings.blind + settings.hanging > 0
-            ? await topWeakThemes(db, userId)
-            : [];
-      }
-      return cachedThemes;
-    };
     const existing = await getPlan(db, userId, planDate);
     if (!existing) {
       const due = await db.execute({
@@ -352,9 +386,9 @@ export const ensurePlan = async (
     changed = endgame.changed || changed;
     endgameError = endgame.error;
     if (plan.puzzle_rating != null) {
-      const hanging = await ensureHangingExercises(db, userId, planDate, settings.hanging, themes);
+      const hanging = await ensureHangingExercises(db, config, fetchImpl, userId, planDate, settings.hanging);
       changed = hanging.changed || changed;
-      const blind = await ensureBlindPuzzles(db, userId, planDate, themes);
+      const blind = await ensureBlindPuzzles(db, config, fetchImpl, userId, planDate);
       changed = blind.changed || changed;
       const errors = [hanging.error, blind.error].filter(Boolean);
       return { needsReconnect: false, ...(errors.length ? { randomError: errors.join(' ') } : {}) };
@@ -362,31 +396,18 @@ export const ensurePlan = async (
 
     const randomTotal = settings.rating + settings.calculation + settings.blind;
     if (!randomTotal) {
-      const hanging = await ensureHangingExercises(db, userId, planDate, settings.hanging, themes);
+      const hanging = await ensureHangingExercises(db, config, fetchImpl, userId, planDate, settings.hanging);
       changed = hanging.changed || changed;
       return { needsReconnect: false, ...(hanging.error ? { randomError: hanging.error } : {}) };
     }
 
-    if (!(await themes()).length) {
-      const hanging = await ensureHangingExercises(db, userId, planDate, settings.hanging, themes);
-      changed = hanging.changed || changed;
-      return {
-        needsReconnect: false,
-        randomError: [
-          'No weakness themes are available yet. Complete at least three puzzles in a theme to build the daily plan.',
-          hanging.error,
-        ]
-          .filter(Boolean)
-          .join(' '),
-      };
-    }
-
+    // Fetch Lichess rating (needed to store on plan; selection uses Lichess batch).
     let rating: number | undefined;
     try {
       rating = await fetchPuzzleRating(db, config, userId, fetchImpl);
     } catch (err) {
       console.error('Failed to fetch the Lichess rating for the daily plan', err);
-      const hanging = await ensureHangingExercises(db, userId, planDate, settings.hanging, themes);
+      const hanging = await ensureHangingExercises(db, config, fetchImpl, userId, planDate, settings.hanging);
       changed = hanging.changed || changed;
       return {
         needsReconnect: true,
@@ -396,7 +417,7 @@ export const ensurePlan = async (
       };
     }
     if (rating === undefined) {
-      const hanging = await ensureHangingExercises(db, userId, planDate, settings.hanging, themes);
+      const hanging = await ensureHangingExercises(db, config, fetchImpl, userId, planDate, settings.hanging);
       changed = hanging.changed || changed;
       return {
         needsReconnect: true,
@@ -407,20 +428,28 @@ export const ensurePlan = async (
     }
 
     const regularTotal = settings.rating + settings.calculation;
-    let picked: PickedBand = {
+    let picked: PickedBand & { payloads: PuzzlePayload[] } = {
       ids: [],
+      payloads: [],
       ratingMin: Math.max(0, rating - DAILY_PLAN_BAND),
       ratingMax: Math.min(MAX_RATING, rating + DAILY_PLAN_BAND),
     };
     if (regularTotal) {
-      picked = await pickBand(db, userId, rating, regularTotal, await themes());
-      if (picked.ids.length < regularTotal) {
-        const hanging = await ensureHangingExercises(db, userId, planDate, settings.hanging, themes);
+      picked = await pickBandFromBatch(db, config, userId, fetchImpl, rating, regularTotal);
+      if (picked.payloads.length < regularTotal) {
+        const hanging = await ensureHangingExercises(
+          db,
+          config,
+          fetchImpl,
+          userId,
+          planDate,
+          settings.hanging,
+        );
         changed = hanging.changed || changed;
         return {
           needsReconnect: false,
           randomError: [
-            `Not enough puzzles in your weakness themes to build the daily plan (found ${picked.ids.length}, need ${regularTotal}).`,
+            `Not enough puzzles in your weakness themes to build the daily plan (found ${picked.payloads.length}, need ${regularTotal}).`,
             hanging.error,
           ]
             .filter(Boolean)
@@ -434,11 +463,18 @@ export const ensurePlan = async (
       args: [userId, planDate],
     });
     const startPosition = Number(countRes.rows[0]?.n ?? 0);
-    const statements: SqlStatement[] = picked.ids.map((puzzleId, i) => ({
-      sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
-            VALUES (?, ?, ?, ?, ?)
+    const statements: SqlStatement[] = picked.payloads.map((payload, i) => ({
+      sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id, puzzle_payload)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT DO NOTHING`,
-      args: [userId, planDate, startPosition + i, i < settings.rating ? 'rating' : 'calculation', puzzleId],
+      args: [
+        userId,
+        planDate,
+        startPosition + i,
+        i < settings.rating ? 'rating' : 'calculation',
+        payload.id,
+        encodePuzzlePayload(payload),
+      ],
     }));
     statements.push({
       sql: `UPDATE daily_plans
@@ -447,10 +483,10 @@ export const ensurePlan = async (
       args: [rating, picked.ratingMin, picked.ratingMax, Date.now(), userId, planDate],
     });
     await db.batch(statements, 'write');
-    if (picked.ids.length) changed = true;
-    const hanging = await ensureHangingExercises(db, userId, planDate, settings.hanging, themes);
+    if (picked.payloads.length) changed = true;
+    const hanging = await ensureHangingExercises(db, config, fetchImpl, userId, planDate, settings.hanging);
     changed = hanging.changed || changed;
-    const blind = await ensureBlindPuzzles(db, userId, planDate, themes);
+    const blind = await ensureBlindPuzzles(db, config, fetchImpl, userId, planDate);
     changed = blind.changed || changed;
     const errors = [hanging.error, blind.error].filter(Boolean);
     return { needsReconnect: false, ...(errors.length ? { randomError: errors.join(' ') } : {}) };

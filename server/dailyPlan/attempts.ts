@@ -8,6 +8,7 @@ import type { Db } from '../db.ts';
 import type { Env } from '../middleware.ts';
 import { answersMatch, readJsonBody } from '../internal.ts';
 import { puzzlesByIds } from '../puzzles.ts';
+import { parsePuzzlePayload, upsertPlayedPuzzle } from '../lichessPuzzleBatch.ts';
 import { validatePlayedMoves } from '../puzzleValidation.ts';
 import { prepareReviewAttempt, queueFailedPuzzleStatement, type SqlStatement } from '../review.ts';
 import { flushPendingSubmissions } from '../submissions.ts';
@@ -41,7 +42,7 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
   const userId = c.get('user').id;
   const planError = await ensurePlan(userId, parsed.date);
   const itemRes = await db.execute({
-    sql: `SELECT kind, completed_at FROM daily_plan_items
+    sql: `SELECT kind, completed_at, puzzle_payload FROM daily_plan_items
           WHERE user_id = ? AND plan_date = ? AND puzzle_id = ?`,
     args: [userId, parsed.date, parsed.puzzleId],
   });
@@ -50,10 +51,14 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
   if (item.completed_at != null) return c.json({ error: 'Plan item already completed' }, 409);
 
   // SEC-16: verify the played moves match the puzzle solution.
-  const [puzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
+  const payload = parsePuzzlePayload(item.puzzle_payload == null ? undefined : String(item.puzzle_payload));
+  const puzzle = payload ?? (await puzzlesByIds(db, [parsed.puzzleId]))[0];
   if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
   const moveError = validatePlayedMoves(puzzle.moves, parsed.result, parsed.moves, parsed.failedAtMove);
   if (moveError) return c.json({ error: moveError }, 422);
+
+  // Persist played puzzle to local DB only on attempt (not on fetch/show).
+  if (payload) await upsertPlayedPuzzle(db, payload);
 
   const kind = parseKind(item.kind);
   const skillType = skillTypeForDailyPlanKind(String(item.kind));
@@ -197,6 +202,10 @@ export const handleHangingAttempt = async (c: Context<Env>, deps: AttemptDeps): 
   if (!answersMatch(expected, parsed.answer)) return c.json({ correct: false });
 
   const now = Date.now();
+  const payload = parsePuzzlePayload(
+    exercise.source_puzzle_payload == null ? undefined : String(exercise.source_puzzle_payload),
+  );
+  if (payload) await upsertPlayedPuzzle(db, payload);
   const updated = await db.batch(
     [
       {

@@ -1,9 +1,10 @@
-// Exercise generation for the "Attacked pieces" drill. Positions come from the
-// imported Lichess puzzle library; answers stay on the server.
+// Exercise generation for the "Attacked pieces" drill. Positions come from
+// Lichess puzzle batches; answers stay on the server.
 import { Chess, type Square } from 'chess.js';
+import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { shuffle } from './internal.ts';
-import { pickPuzzles, puzzlesByIds } from './puzzles.ts';
+import { fetchPuzzleBatch, type PuzzlePayload } from './lichessPuzzleBatch.ts';
 import type { AttackedColor, AttackedLevelSolution } from '../shared/attackedPieces.ts';
 
 export interface GeneratedAttackedExercise {
@@ -13,11 +14,9 @@ export interface GeneratedAttackedExercise {
   solution: AttackedLevelSolution[];
   puzzleRating?: number;
   puzzleDeviation?: number;
+  sourcePuzzleId: string;
+  sourcePuzzlePayload: PuzzlePayload;
 }
-
-const CANDIDATE_RATING_MIN = 800;
-const CANDIDATE_RATING_MAX = 2400;
-const CANDIDATE_COUNT = 40;
 
 const parseFen = (fen: string): Chess | undefined => {
   try {
@@ -69,7 +68,9 @@ export const levelsFromAttackCounts = (counts: AttackCount[]): AttackedLevelSolu
     .map(level => ({ level, squares: (byLevel.get(level) ?? []).slice().sort() }));
 };
 
-export const attackedExerciseFromFen = (fen: string): GeneratedAttackedExercise | undefined => {
+export const attackedExerciseFromFen = (
+  fen: string,
+): Omit<GeneratedAttackedExercise, 'sourcePuzzleId' | 'sourcePuzzlePayload'> | undefined => {
   const game = parseFen(fen);
   if (!game) return undefined;
   const solution = levelsFromAttackCounts(attackedPiecesForSideToMove(fen));
@@ -81,26 +82,36 @@ export const attackedExerciseFromFen = (fen: string): GeneratedAttackedExercise 
   };
 };
 
-/** Picks a puzzle position that yields a non-empty attacked-pieces exercise. */
-export const generateAttackedExercise = async (db: Db): Promise<GeneratedAttackedExercise | undefined> => {
-  for (let batch = 0; batch < 4; batch++) {
-    const ids = await pickPuzzles(db, {
-      themes: [],
-      ratingMin: CANDIDATE_RATING_MIN,
-      ratingMax: CANDIDATE_RATING_MAX,
-      count: CANDIDATE_COUNT,
-    });
-    if (!ids.length) return undefined;
-    const puzzles = shuffle(await puzzlesByIds(db, ids));
-    for (const puzzle of puzzles) {
-      const exercise = attackedExerciseFromFen(puzzle.fen);
-      if (!exercise) continue;
-      return {
-        ...exercise,
-        puzzleRating: puzzle.rating,
-        puzzleDeviation: puzzle.ratingDeviation,
-      };
-    }
+export const generateAttackedExerciseFromPuzzles = (
+  puzzles: PuzzlePayload[],
+): GeneratedAttackedExercise | undefined => {
+  for (const puzzle of shuffle(puzzles)) {
+    const exercise = attackedExerciseFromFen(puzzle.fen);
+    if (!exercise) continue;
+    return {
+      ...exercise,
+      puzzleRating: puzzle.rating,
+      puzzleDeviation: puzzle.ratingDeviation,
+      sourcePuzzleId: puzzle.id,
+      sourcePuzzlePayload: puzzle,
+    };
   }
   return undefined;
+};
+
+/** Fetches one Lichess batch (single request) and builds an attacked-pieces exercise. */
+export const generateAttackedExercise = async (
+  db: Db,
+  config: Config,
+  userId: string,
+  fetchImpl: typeof fetch,
+  nb = 20,
+): Promise<GeneratedAttackedExercise | undefined> => {
+  const puzzles = await fetchPuzzleBatch(db, config, userId, fetchImpl, {
+    angle: 'mix',
+    nb: Math.max(1, Math.min(50, Math.floor(nb))),
+    difficulty: 'normal',
+  });
+  if (!puzzles.length) return undefined;
+  return generateAttackedExerciseFromPuzzles(puzzles);
 };
