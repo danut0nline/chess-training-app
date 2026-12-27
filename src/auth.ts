@@ -67,13 +67,15 @@ export class Auth {
     }
   }
 
-  // Keeps profile ratings in sync after a puzzle result was recorded. Both
-  // ratings refresh concurrently so neither waits on the other.
-  async refreshPuzzleRating(): Promise<void> {
+  // Keeps profile ratings in sync after a puzzle result was recorded. Normal
+  // attempt refreshes use the stale-while-revalidate endpoint; explicit
+  // refreshes pass refresh=true to force a synchronous Lichess revalidation.
+  // Both ratings refresh concurrently so neither waits on the other.
+  async refreshPuzzleRating(refresh = false): Promise<void> {
     if (!this.me) return;
     const puzzleRatingTask = (async () => {
       try {
-        const res = await apiFetch('/api/auth/puzzle-rating');
+        const res = await apiFetch(refresh ? '/api/auth/puzzle-rating?refresh=1' : '/api/auth/puzzle-rating');
         if (res.ok) {
           const { rating } = (await res.json()) as { rating?: number };
           if (typeof rating === 'number' && this.me) this.me.puzzleRating = rating;

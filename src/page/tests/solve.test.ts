@@ -145,4 +145,32 @@ describe('SolvePage', () => {
     )!;
     expect(start.disabled).toBe(true);
   });
+
+  it('starts history loading concurrently with overview and sessions', async () => {
+    let resolveOverview!: (value: SolveOverview) => void;
+    let resolveSessions!: (value: SolveSessionSummary[]) => void;
+    vi.mocked(apiGet).mockImplementation((path: string) => {
+      if (path === '/overview')
+        return new Promise<SolveOverview>(resolve => {
+          resolveOverview = resolve;
+        }) as never;
+      if (path === '/sessions')
+        return new Promise<SolveSessionSummary[]>(resolve => {
+          resolveSessions = resolve;
+        }) as never;
+      if (path.startsWith('/history')) return Promise.resolve([]) as never;
+      return Promise.reject(new Error(`unexpected ${path}`)) as never;
+    });
+
+    new SolvePage(app());
+    expect(apiGet).toHaveBeenCalledWith('/history?max=30');
+    expect(apiGet).toHaveBeenCalledWith('/overview');
+    expect(apiGet).toHaveBeenCalledWith('/sessions');
+
+    // History renders while overview and sessions are still pending.
+    await vi.waitFor(() => expect(document.body.textContent).toContain('No recent Lichess puzzle history.'));
+    resolveOverview(overview);
+    resolveSessions([session]);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Lichess puzzle rating 1500'));
+  });
 });

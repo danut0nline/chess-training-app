@@ -181,6 +181,30 @@ export const lichessPuzzleRating = pgTable('lichess_puzzle_rating', {
   fetchedAt: epochMs('fetched_at').notNull(),
 });
 
+export const lichessPuzzleActivity = pgTable(
+  'lichess_puzzle_activity',
+  {
+    userId: text('user_id').notNull(),
+    max: integer('max').notNull(),
+    payload: text('payload').notNull(),
+    fetchedAt: epochMs('fetched_at').notNull(),
+  },
+  t => [primaryKey({ columns: [t.userId, t.max] })],
+);
+
+export const lichessCacheLeases = pgTable(
+  'lichess_cache_leases',
+  {
+    userId: text('user_id').notNull(),
+    resource: text('resource').notNull(),
+    inFlightUntil: epochMs('in_flight_until').notNull().default(0),
+    lastRefreshAt: epochMs('last_refresh_at').notNull().default(0),
+    invalidatedAt: epochMs('invalidated_at'),
+    cooldownUntil: epochMs('cooldown_until'),
+  },
+  t => [primaryKey({ columns: [t.userId, t.resource] })],
+);
+
 export const lichessBatchCache = pgTable(
   'lichess_batch_cache',
   {
