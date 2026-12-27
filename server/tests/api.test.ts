@@ -531,6 +531,55 @@ describe('woodpecker', () => {
     expect(invalid.status).toBe(422);
   });
 
+  it('bulk-creates improvement sets with one shared Lichess batch fetch', async () => {
+    const { app, db, fetchMock } = await setup();
+    const cookie = await login(app);
+    const themes = ['fork', 'pin'];
+    const ratingLimits = [2000, 2500, 3000];
+    const res = await app.request(
+      'http://localhost/api/woodpecker/sets/bulk',
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sets: ratingLimits.map(ratingMax => ({
+            name: `Improvement up to ${ratingMax}`,
+            themes,
+            ratingMin: 0,
+            ratingMax,
+            puzzleCount: 4,
+            repetitions: 4,
+          })),
+        }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    const sets = await jsonOf<WoodpeckerSet[]>(res);
+    expect(sets).toHaveLength(3);
+    expect(sets.map(set => set.ratingMax)).toEqual(ratingLimits);
+    expect(sets.map(set => set.name)).toEqual(
+      ratingLimits.map(ratingMax => `Improvement up to ${ratingMax}`),
+    );
+    expect(sets.every(set => set.puzzleCount === 4 && set.themes.length === 2)).toBe(true);
+
+    const batchFetches = fetchMock.mock.calls.filter(([input]) =>
+      String(input).includes('/api/puzzle/batch/'),
+    );
+    expect(batchFetches).toHaveLength(1);
+    const setPuzzles = await db.execute('SELECT COUNT(*) AS n FROM set_puzzles');
+    expect(Number(setPuzzles.rows[0]?.n)).toBe(12);
+
+    const invalid = await app.request(
+      'http://localhost/api/woodpecker/sets/bulk',
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sets: [] }),
+      }),
+    );
+    expect(invalid.status).toBe(422);
+  });
+
   it('accepts the Lichess swallowstailMate theme key', async () => {
     const { app, db } = await setup();
     const cookie = await login(app);

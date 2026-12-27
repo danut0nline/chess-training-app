@@ -407,10 +407,11 @@ describe('Stats page', () => {
       },
     };
     vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats({ dashboard }));
-    vi.mocked(apiPost)
-      .mockResolvedValueOnce({ id: 'set1' } as WoodpeckerSet)
-      .mockResolvedValueOnce({ id: 'set2' } as WoodpeckerSet)
-      .mockResolvedValueOnce({ id: 'set3' } as WoodpeckerSet);
+    vi.mocked(apiPost).mockResolvedValueOnce([
+      { id: 'set1' } as WoodpeckerSet,
+      { id: 'set2' } as WoodpeckerSet,
+      { id: 'set3' } as WoodpeckerSet,
+    ]);
     await render();
 
     await vi.waitFor(() => expect(document.body.textContent).toContain('Improvement areas'));
@@ -420,18 +421,18 @@ describe('Stats page', () => {
     expect(button).toBeTruthy();
     button!.click();
 
-    await vi.waitFor(() => expect(apiPost).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalledOnce());
     const themes = ['fork', 'pin', 'skewer', 'trappedPiece', 'kingsideAttack'];
     const expected = [2000, 2500, 3000];
-    expected.forEach((ratingMax, index) => {
-      expect(apiPost).toHaveBeenNthCalledWith(index + 1, '/sets', {
+    expect(apiPost).toHaveBeenCalledWith('/sets/bulk', {
+      sets: expected.map(ratingMax => ({
         name: `Lichess improvement areas (30 days) up to ${ratingMax}`,
         themes,
         ratingMin: 0,
         ratingMax,
         puzzleCount: 100,
         repetitions: 4,
-      });
+      })),
     });
     await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/endpoint/woodpecker'));
   });
