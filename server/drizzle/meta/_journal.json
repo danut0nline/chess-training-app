@@ -43,6 +43,13 @@
       "when": 1798340175000,
       "tag": "0005_lichess_cache_swr",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798340176000,
+      "tag": "0006_set_difficulty",
+      "breakpoints": true
     }
   ]
 }

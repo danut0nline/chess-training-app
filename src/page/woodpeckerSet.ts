@@ -6,7 +6,14 @@ import { breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
 import { errorMessage } from '../util';
 import { apiDelete, apiGet, apiPost } from '../woodpecker/api';
-import { formatDelta, formatDuration, formatPercent, formatSeconds, themeLabel } from '../woodpecker/util';
+import {
+  difficultyLabel,
+  formatDelta,
+  formatDuration,
+  formatPercent,
+  formatSeconds,
+  themeLabel,
+} from '../woodpecker/util';
 import { progressBar, statCard, table } from '../view/components';
 import type { RoundStat, Run, WoodpeckerSet, WoodpeckerSetStats } from '../../shared/woodpecker';
 
@@ -91,7 +98,7 @@ export class WoodpeckerSetPage {
             ...(set.themes.length
               ? set.themes.map(t => h('span.badge.text-bg-secondary.me-1', themeLabel(t)))
               : [h('span.badge.text-bg-secondary.me-1', 'All themes')]),
-            h('span.text-body-secondary', `rating ${set.ratingMin}-${set.ratingMax}`),
+            h('span.text-body-secondary', ` ${difficultyLabel(set.difficulty)} difficulty`),
           ]),
           h('p.mb-3', [
             `${set.puzzleCount} puzzles, repeated ${set.repetitions} times per run.`,

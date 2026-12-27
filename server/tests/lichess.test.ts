@@ -279,8 +279,7 @@ const createRun = async (
       body: JSON.stringify({
         name: 'Sync set',
         themes: [],
-        ratingMin: 1000,
-        ratingMax: 3000,
+        difficulty: 'normal',
         puzzleCount,
         repetitions,
       }),

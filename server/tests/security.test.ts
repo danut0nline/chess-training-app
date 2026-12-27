@@ -428,8 +428,7 @@ describe('SEC-16 - played moves are verified against the solution', () => {
     const created = await postJson(app, cookie, '/api/woodpecker/sets', {
       name: 'Validation',
       themes: [],
-      ratingMin: 0,
-      ratingMax: 4000,
+      difficulty: 'normal',
       puzzleCount: 1,
       repetitions: 1,
     });

@@ -77,9 +77,9 @@ const seed = async (db: Db): Promise<void> => {
 
   // Woodpecker: one set with four runs, each with attempts in two rounds.
   await db.execute({
-    sql: `INSERT INTO sets (id, user_id, name, themes, rating_min, rating_max, puzzle_count, repetitions, mode, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    args: ['s1', 'alice', 'Set', '["fork"]', 1000, 2000, 2, 2, 'normal', now],
+    sql: `INSERT INTO sets (id, user_id, name, themes, difficulty, puzzle_count, repetitions, mode, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: ['s1', 'alice', 'Set', '["fork"]', 'normal', 2, 2, 'normal', now],
   });
   for (let i = 1; i <= 2; i++)
     await db.execute({

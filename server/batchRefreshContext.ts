@@ -49,7 +49,7 @@ export const decodeBatchRefreshHints = (value: unknown): BatchRefreshHint[] | un
     const angle = typeof rec.angle === 'string' ? rec.angle.trim() : '';
     const nb = typeof rec.nb === 'number' && Number.isFinite(rec.nb) ? Math.floor(rec.nb) : NaN;
     const difficulty = rec.difficulty;
-    if (!ANGLE_PATTERN.test(angle) || !Number.isInteger(nb) || nb < 1 || nb > 50) return undefined;
+    if (!ANGLE_PATTERN.test(angle) || !Number.isInteger(nb) || nb < 1 || nb > 500) return undefined;
     if (difficulty !== undefined && !DIFFICULTIES.includes(difficulty as BatchDifficulty)) return undefined;
     hints.push({
       angle,
