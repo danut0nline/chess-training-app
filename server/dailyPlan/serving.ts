@@ -196,7 +196,9 @@ export const loadPlan = async (
   const needsThemeLookup = res.rows
     .filter(row => row.puzzle_payload == null && row.kind !== 'hanging' && row.kind !== 'endgame')
     .map(row => String(row.puzzle_id));
-  const themes = needsThemeLookup.length ? await themesForPuzzles(db, needsThemeLookup) : new Map<string, string[]>();
+  const themes = needsThemeLookup.length
+    ? await themesForPuzzles(db, needsThemeLookup)
+    : new Map<string, string[]>();
   const items: DailyPlanItem[] = res.rows.map(row => {
     const puzzleId = String(row.puzzle_id);
     const payload = parsePuzzlePayload(row.puzzle_payload == null ? undefined : String(row.puzzle_payload));

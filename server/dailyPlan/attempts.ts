@@ -202,7 +202,9 @@ export const handleHangingAttempt = async (c: Context<Env>, deps: AttemptDeps): 
   if (!answersMatch(expected, parsed.answer)) return c.json({ correct: false });
 
   const now = Date.now();
-  const payload = parsePuzzlePayload(exercise.source_puzzle_payload == null ? undefined : String(exercise.source_puzzle_payload));
+  const payload = parsePuzzlePayload(
+    exercise.source_puzzle_payload == null ? undefined : String(exercise.source_puzzle_payload),
+  );
   if (payload) await upsertPlayedPuzzle(db, payload);
   const updated = await db.batch(
     [

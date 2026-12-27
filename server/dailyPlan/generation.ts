@@ -137,7 +137,8 @@ const ensureHangingExercises = async (
       }
       if (!picked) {
         const fallbackPayload = payloads.find(p => !usedPuzzleIds.has(p.id)) ?? payloads[0];
-        if (!fallbackPayload) throw new Error('Not enough suitable puzzles to build the hanging-piece section.');
+        if (!fallbackPayload)
+          throw new Error('Not enough suitable puzzles to build the hanging-piece section.');
         picked = {
           id: randomUUID(),
           type,
@@ -436,7 +437,14 @@ export const ensurePlan = async (
     if (regularTotal) {
       picked = await pickBandFromBatch(db, config, userId, fetchImpl, rating, regularTotal);
       if (picked.payloads.length < regularTotal) {
-        const hanging = await ensureHangingExercises(db, config, fetchImpl, userId, planDate, settings.hanging);
+        const hanging = await ensureHangingExercises(
+          db,
+          config,
+          fetchImpl,
+          userId,
+          planDate,
+          settings.hanging,
+        );
         changed = hanging.changed || changed;
         return {
           needsReconnect: false,

@@ -21,7 +21,9 @@ vi.mock('../lichessPuzzleBatch.ts', async importOriginal => {
   return {
     ...actual,
     fetchPuzzleBatch: vi.fn(async (db: any, _config: any, _userId: string, _fetch: any, opts: any) => {
-      const res = await db.execute({ sql: 'SELECT id, fen, moves, rating, rating_deviation FROM puzzles ORDER BY id ASC' });
+      const res = await db.execute({
+        sql: 'SELECT id, fen, moves, rating, rating_deviation FROM puzzles ORDER BY id ASC',
+      });
       const rows = res.rows as any[];
       const nb = Math.max(1, Math.min(50, Math.floor(opts.nb)));
       return rows.slice(0, nb).map((row: any) => ({
@@ -216,7 +218,9 @@ describe('seeCapture', () => {
 describe('exercise generation', () => {
   it('produces exercises of every type that satisfy the invariants', async () => {
     const { db } = await setup(seedPositions());
-    const res = await db.execute({ sql: 'SELECT id, fen, moves, rating, rating_deviation FROM puzzles ORDER BY id ASC' });
+    const res = await db.execute({
+      sql: 'SELECT id, fen, moves, rating, rating_deviation FROM puzzles ORDER BY id ASC',
+    });
     const puzzles = res.rows.map((row: any) => ({
       id: String(row.id),
       fen: String(row.fen),

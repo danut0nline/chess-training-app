@@ -26,12 +26,13 @@ vi.mock('../hangingExercises.ts', () => {
             : type === 'variationBlunder'
               ? { kind: 'variationBlunder', lineSan: ['1. Kb2'], winningColor: 'white' }
               : { kind: 'loosePieces', color: 'white' },
-        answer: (type === 'oneMoveBlunder'
-          ? { kind: 'moves', moves: ['a1b2', 'h1g1'] }
-          : {
-              kind: 'squares',
-              squares: type === 'variationBlunder' ? ['a1', 'a2'] : ['a1'],
-            }),
+        answer:
+          type === 'oneMoveBlunder'
+            ? { kind: 'moves', moves: ['a1b2', 'h1g1'] }
+            : {
+                kind: 'squares',
+                squares: type === 'variationBlunder' ? ['a1', 'a2'] : ['a1'],
+              },
         puzzleRating: 1500,
         puzzleDeviation: 0,
         sourcePuzzleId: `hang-src-${generated}`,
@@ -61,12 +62,13 @@ vi.mock('../hangingExercises.ts', () => {
             : type === 'variationBlunder'
               ? { kind: 'variationBlunder', lineSan: ['1. Kb2'], winningColor: 'white' }
               : { kind: 'loosePieces', color: 'white' },
-        answer: (type === 'oneMoveBlunder'
-          ? { kind: 'moves', moves: ['a1b2', 'h1g1'] }
-          : {
-              kind: 'squares',
-              squares: type === 'variationBlunder' ? ['a1', 'a2'] : ['a1'],
-            }),
+        answer:
+          type === 'oneMoveBlunder'
+            ? { kind: 'moves', moves: ['a1b2', 'h1g1'] }
+            : {
+                kind: 'squares',
+                squares: type === 'variationBlunder' ? ['a1', 'a2'] : ['a1'],
+              },
         puzzleRating: src.rating ?? 1500,
         puzzleDeviation: src.ratingDeviation ?? 0,
         sourcePuzzleId: src.id,
@@ -98,7 +100,13 @@ vi.mock('../lichessPuzzleBatch.ts', async importOriginal => {
       const rows = res.rows as any[];
       const nb = Math.max(1, Math.min(50, Math.floor(opts.nb)));
       const pick = rows.slice(0, nb);
-      const source = pick.length ? pick : (await db.execute({ sql: 'SELECT id, fen, moves, rating, rating_deviation, game_url FROM puzzles ORDER BY rating DESC, id ASC' })).rows as any[];
+      const source = pick.length
+        ? pick
+        : ((
+            await db.execute({
+              sql: 'SELECT id, fen, moves, rating, rating_deviation, game_url FROM puzzles ORDER BY rating DESC, id ASC',
+            })
+          ).rows as any[]);
       const HANG_FENS = [
         'r7/4k3/1n6/P7/Q7/8/8/4K3 w - - 0 1', // oneMoveBlunder
         '4k3/8/8/8/8/8/8/RN2K3 w - - 0 1', // loosePieces
@@ -362,8 +370,9 @@ describe('daily plan api', () => {
     });
     // Selection comes from Lichess batch (mocked) and is stored as payload on items.
     expect(
-      first.plan.items.filter(item => item.kind === 'rating' || item.kind === 'calculation' || item.kind === 'blind')
-        .length,
+      first.plan.items.filter(
+        item => item.kind === 'rating' || item.kind === 'calculation' || item.kind === 'blind',
+      ).length,
     ).toBe(4);
     expect(first.plan.items.every(item => item.puzzleId.length > 0)).toBe(true);
 
