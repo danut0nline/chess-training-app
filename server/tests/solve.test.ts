@@ -475,9 +475,9 @@ describe('puzzle solving api', () => {
     expect(attempted.status).toBe(404);
   });
 
-  it('stores payload on next and upserts puzzle only when an attempt is submitted', async () => {
+  it('stores fetched puzzle in DB on next (and keeps idempotent upsert on attempt)', async () => {
     const { app, db, cookie } = await setup({ puzzles: 2 });
-    // Remove seeded puzzles to prove /next uses batch payload, not local DB selection.
+    // Remove seeded puzzles to prove /next uses Lichess batch, not local DB selection.
     await db.execute('DELETE FROM puzzle_themes');
     await db.execute('DELETE FROM puzzles');
 
@@ -487,11 +487,12 @@ describe('puzzle solving api', () => {
     expect(next.done).toBe(false);
     const puzzleId = next.puzzle!.id;
 
+    // Correction #21: batch-fetched puzzles are saved to DB immediately.
     const before = await db.execute({
       sql: 'SELECT COUNT(*) AS n FROM puzzles WHERE id = ?',
       args: [puzzleId],
     });
-    expect(Number(before.rows[0]?.n ?? 0)).toBe(0);
+    expect(Number(before.rows[0]?.n ?? 0)).toBe(1);
 
     const stored = await db.execute({
       sql: 'SELECT puzzle_payload FROM solve_session_items WHERE session_id = ? AND puzzle_id = ?',

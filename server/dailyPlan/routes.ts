@@ -170,7 +170,25 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
       } satisfies DailyPlanNext);
     }
 
+    // DB is source of truth (correction #21); payload kept for backward compat.
+    const [puzzle] = await puzzlesByIds(db, [puzzleId]);
     const payload = parsePuzzlePayload(row.puzzle_payload == null ? undefined : String(row.puzzle_payload));
+    if (puzzle) {
+      const themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? payload?.themes ?? [];
+      return c.json({
+        done: false,
+        plan,
+        puzzle: {
+          ...puzzle,
+          themes,
+          kind,
+          mode: kind === 'calculation' ? 'completeCalculation' : 'normal',
+          position,
+          index: position + 1,
+          total: plan.counts.total,
+        },
+      } satisfies DailyPlanNext);
+    }
     if (payload) {
       return c.json({
         done: false,
@@ -189,24 +207,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
         },
       } satisfies DailyPlanNext);
     }
-
-    // Legacy/review fallback: puzzle stored in puzzles table.
-    const [puzzle] = await puzzlesByIds(db, [puzzleId]);
-    if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
-    const themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
-    return c.json({
-      done: false,
-      plan,
-      puzzle: {
-        ...puzzle,
-        themes,
-        kind,
-        mode: kind === 'calculation' ? 'completeCalculation' : 'normal',
-        position,
-        index: position + 1,
-        total: plan.counts.total,
-      },
-    } satisfies DailyPlanNext);
+    return c.json({ error: 'Puzzle missing from library' }, 500);
   });
 
   app.get('/puzzles/:puzzleId/game', async c => {
