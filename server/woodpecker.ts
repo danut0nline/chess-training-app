@@ -707,12 +707,11 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     }
 
     // Best-effort sync: also flushes any results left pending from earlier
-    // failures. The local attempt has already succeeded at this point.
-    try {
-      await flushPendingSubmissions(c.get('user').id);
-    } catch (err) {
+    // failures. The local attempt has already succeeded at this point, so it
+    // must not delay the response.
+    void flushPendingSubmissions(c.get('user').id).catch(err => {
       console.warn('Failed to sync puzzle results to Lichess', err);
-    }
+    });
     return c.json(summary);
   });
 
