@@ -960,16 +960,25 @@ export const ratingOverview = async (
   userId: string,
   now = Date.now(),
 ): Promise<AppRatingOverview> => {
-  const state = await syncRatingState(db, userId);
-  const skillStates = await Promise.all(
-    RATING_SKILL_TYPES.map(skillType => syncSkillRatingState(db, userId, skillType)),
-  );
-  const performance = await loadOrCalculatePerformanceOverview(db, userId, state, skillStates, now);
-  const unclassifiedRes = await db.execute({
+  const [state, ...skillStates] = await Promise.all([
+    syncRatingState(db, userId),
+    ...RATING_SKILL_TYPES.map(skillType => syncSkillRatingState(db, userId, skillType)),
+  ]);
+  const unclassifiedQuery = {
     sql: `SELECT COUNT(*) AS games, COALESCE(SUM(score), 0) AS wins
           FROM app_rating_events WHERE user_id = ? AND skill_type = 'unclassified'`,
     args: [userId],
-  });
+  };
+  const skillModuleQuery = {
+    sql: `SELECT skill_type, module, COUNT(*) AS games, COALESCE(SUM(score), 0) AS wins
+          FROM app_rating_events WHERE user_id = ? GROUP BY skill_type, module`,
+    args: [userId],
+  };
+  const [performance, unclassifiedRes, skillModuleRes] = await Promise.all([
+    loadOrCalculatePerformanceOverview(db, userId, state, skillStates, now),
+    db.execute(unclassifiedQuery),
+    db.execute(skillModuleQuery),
+  ]);
   const unclassifiedRow = unclassifiedRes.rows[0];
   const unclassifiedGames = toNumber(unclassifiedRow ?? {}, 'games');
   const legacyUnclassified: RatingUnclassifiedSummary = {
@@ -982,11 +991,6 @@ export const ratingOverview = async (
     return { module, games: tally.games, wins: tally.wins, losses: tally.games - tally.wins };
   });
 
-  const skillModuleRes = await db.execute({
-    sql: `SELECT skill_type, module, COUNT(*) AS games, COALESCE(SUM(score), 0) AS wins
-          FROM app_rating_events WHERE user_id = ? GROUP BY skill_type, module`,
-    args: [userId],
-  });
   const skillModules = new Map<string, RatingModuleSummary[]>();
   for (const row of skillModuleRes.rows) {
     const skillType = String(row.skill_type);
