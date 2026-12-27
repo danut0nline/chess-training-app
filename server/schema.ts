@@ -208,6 +208,18 @@ export const lichessBatchRefresh = pgTable(
   t => [primaryKey({ columns: [t.userId, t.angle, t.difficulty] })],
 );
 
+export const lichessGamePgnCache = pgTable(
+  'lichess_game_pgn_cache',
+  {
+    gameId: text('game_id').primaryKey(),
+    pgn: text('pgn').notNull(),
+    bytes: integer('bytes').notNull(),
+    fetchedAt: epochMs('fetched_at').notNull(),
+    lastUsedAt: epochMs('last_used_at').notNull(),
+  },
+  t => [index('idx_lichess_game_pgn_cache_last_used').on(t.lastUsedAt)],
+);
+
 export const reviewCards = pgTable(
   'review_cards',
   {

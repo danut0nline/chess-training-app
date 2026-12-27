@@ -5,6 +5,7 @@ import { LICHESS_BATCH_TIMEOUT_MS, lichessApiFetch } from './lichess.ts';
 import { themesForPuzzles } from './puzzles.ts';
 import type { PuzzleRow } from './puzzles.ts';
 import { recordBatchRefreshHint, type BatchRefreshHint } from './batchRefreshContext.ts';
+import { cacheLichessGamePgns, type GamePgnCacheEntry } from './lichessGame.ts';
 
 export interface PuzzlePayload extends PuzzleRow {
   popularity: number | null;
@@ -479,9 +480,21 @@ const fetchPuzzleBatchFromLichess = async (
   const body = asRecord(raw);
   const puzzles = Array.isArray(body?.puzzles) ? body.puzzles : [];
   const out: PuzzlePayload[] = [];
+  const gamePgns: GamePgnCacheEntry[] = [];
   for (const entry of puzzles) {
     const mapped = mapBatchPuzzle(entry);
-    if (mapped) out.push(mapped);
+    if (!mapped) continue;
+    out.push(mapped);
+    const rec = asRecord(entry);
+    const game = asRecord(rec?.game);
+    const gameId = asString(game?.id);
+    const pgn = asString(game?.pgn);
+    if (gameId && pgn) gamePgns.push({ gameId, pgn });
+  }
+  if (gamePgns.length) {
+    await cacheLichessGamePgns(db, gamePgns).catch(err =>
+      console.warn('Failed to cache Lichess batch game PGNs', err),
+    );
   }
   return out;
 };
