@@ -182,6 +182,7 @@ export const loadPlan = async (
   // second review the same day.
   await syncReviewCompletions(db, userId, planDate, createdAt);
 
+  const settingsPromise = getSettings(db, userId);
   const res = await db.execute({
     sql: `SELECT i.position, i.kind, i.puzzle_id, i.puzzle_payload, i.completed_at, i.result,
                  COALESCE(p.rating, h.puzzle_rating) AS item_rating, h.type AS hanging_type
@@ -199,6 +200,7 @@ export const loadPlan = async (
   const themes = needsThemeLookup.length
     ? await themesForPuzzles(db, needsThemeLookup)
     : new Map<string, string[]>();
+  const settings = await settingsPromise;
   const items: DailyPlanItem[] = res.rows.map(row => {
     const puzzleId = String(row.puzzle_id);
     const payload = parsePuzzlePayload(row.puzzle_payload == null ? undefined : String(row.puzzle_payload));
@@ -216,7 +218,7 @@ export const loadPlan = async (
   });
   return {
     ...summaryFromRow(plan, planDate, countItems(items), error),
-    settings: await getSettings(db, userId),
+    settings,
     settingsAppliedToCurrentPlan: Number(plan.settings_applied ?? 1) !== 0,
     items,
   };

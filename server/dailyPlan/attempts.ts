@@ -174,11 +174,9 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
   }
   await db.batch(statements, 'write');
 
-  try {
-    await flushPendingSubmissions(db, config, fetchImpl, userId);
-  } catch (err) {
+  void flushPendingSubmissions(db, config, fetchImpl, userId).catch(err => {
     console.warn('Failed to sync daily plan result to Lichess', err);
-  }
+  });
 
   const plan = await loadPlan(userId, parsed.date, planError);
   return c.json(summaryOf(plan));
