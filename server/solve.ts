@@ -552,7 +552,10 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
   app.get('/history', async c => {
     try {
       const max = toInt(c.req.query('max'), 1) ?? 30;
-      const items = await fetchPuzzleActivity(db, config, c.get('user').id, fetchImpl, Math.min(max, 200));
+      const refresh = c.req.query('refresh') === '1' || c.req.query('refresh') === 'true';
+      const items = await fetchPuzzleActivity(db, config, c.get('user').id, fetchImpl, max, {
+        refresh,
+      });
       return c.json(items);
     } catch (err) {
       console.error('Failed to load the puzzle history', err);

@@ -1,6 +1,11 @@
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
-import { ReconnectError, invalidatePuzzleRating, submitPuzzleSolutions } from './lichess.ts';
+import {
+  ReconnectError,
+  invalidatePuzzleActivity,
+  invalidatePuzzleRating,
+  submitPuzzleSolutions,
+} from './lichess.ts';
 import type { LichessSubmissionSummary } from '../shared/lichess.ts';
 
 // lila validates `solutions.size < 100`, so 99 is the largest valid batch.
@@ -119,12 +124,12 @@ async function flushUserSubmissions(
               WHERE attempt_id IN (${placeholders})`,
         args: [now, now, ...acceptedIds],
       });
-      await db.execute({ sql: 'DELETE FROM lichess_dashboard WHERE user_id = ?', args: [userId] });
-      // Stale-while-revalidate: keep the in-memory puzzle-rating cache so the
-      // next navbar/attempt refresh serves the last known rating without a
-      // cache-miss /api/account fetch. The persisted Lichess rating row is
-      // dropped so revalidation after the cache TTL fetches a fresh value.
+      // Accepted results mark the rating and activity caches stale instead of
+      // deleting them, so reads keep serving the last known data immediately
+      // while a debounced background refresh runs. The dashboard keeps its
+      // age-based SWR window rather than being dropped on every submission.
       await invalidatePuzzleRating(db, userId);
+      await invalidatePuzzleActivity(db, userId);
     }
     for (const group of rejected) {
       const placeholders = group.attemptIds.map(() => '?').join(', ');

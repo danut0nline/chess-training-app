@@ -46,6 +46,7 @@ export class SolvePage {
   redrawSoon = coalesceRedraw(this.redraw);
 
   load = async () => {
+    const history = this.loadHistory();
     try {
       const [overview, sessions] = await Promise.all([
         apiGet<SolveOverview>('/overview'),
@@ -57,7 +58,7 @@ export class SolvePage {
       this.error = errorMessage(err);
     }
     this.redrawSoon();
-    void this.loadHistory();
+    await history;
   };
 
   loadHistory = async () => {

@@ -36,6 +36,13 @@
       "when": 1798340174000,
       "tag": "0004_lichess_game_pgn_cache",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798340175000,
+      "tag": "0005_lichess_cache_swr",
+      "breakpoints": true
     }
   ]
 }

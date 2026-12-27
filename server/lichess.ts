@@ -1,6 +1,14 @@
 import type { Config } from './config.ts';
 import { decrypt } from './crypto.ts';
 import type { Db } from './db.ts';
+import {
+  isCacheStale,
+  markCacheInvalidated,
+  markCacheInvalidatedForPrefix,
+  refreshCacheSync,
+  triggerBackgroundRefresh,
+  type CacheSnapshot,
+} from './lichessCache.ts';
 import type {
   LichessPuzzleActivity,
   PuzzleDashboard,
@@ -93,14 +101,16 @@ export async function fetchPuzzleDashboard(
   return parseDashboard(await res.json(), days);
 }
 
-export async function fetchPuzzleActivity(
+const PUZZLE_ACTIVITY_FRESH_MS = 60_000;
+const activityResource = (max: number): string => `activity:${max}`;
+
+const fetchPuzzleActivityFromLichess = async (
   db: Db,
   config: Config,
   userId: string,
   fetchImpl: FetchLike,
-  max = 20,
-): Promise<LichessPuzzleActivity[]> {
-  const capped = Math.max(1, Math.min(200, Math.floor(max)));
+  capped: number,
+): Promise<LichessPuzzleActivity[]> => {
   const res = await lichessApiFetch(db, config, userId, fetchImpl, `/api/puzzle/activity?max=${capped}`, {
     headers: { Accept: 'application/x-ndjson' },
     signal: AbortSignal.timeout(LICHESS_BATCH_TIMEOUT_MS),
@@ -109,6 +119,97 @@ export async function fetchPuzzleActivity(
   if (!res.ok) throw new Error(`Lichess puzzle activity request failed (${res.status})`);
   const text = await res.text();
   return parsePuzzleActivity(text);
+};
+
+const readCachedPuzzleActivity = async (
+  db: Db,
+  userId: string,
+  max: number,
+): Promise<CacheSnapshot<LichessPuzzleActivity[]>> => {
+  const res = await db.execute({
+    sql: `SELECT c.payload, c.fetched_at, l.invalidated_at
+          FROM lichess_puzzle_activity c
+          LEFT JOIN lichess_cache_leases l
+            ON l.user_id = c.user_id AND l.resource = ?
+          WHERE c.user_id = ? AND c.max = ?`,
+    args: [activityResource(max), userId, max],
+  });
+  const row = res.rows[0];
+  if (!row) return {};
+  try {
+    const parsed: unknown = JSON.parse(String(row.payload));
+    if (!Array.isArray(parsed)) return {};
+    return {
+      value: parsed as LichessPuzzleActivity[],
+      fetchedAt: Number(row.fetched_at),
+      ...(row.invalidated_at == null ? {} : { invalidatedAt: Number(row.invalidated_at) }),
+    };
+  } catch {
+    return {};
+  }
+};
+
+// Puzzle activity is cached briefly (stale-while-revalidate) because the solve
+// page loads it alongside local session state. Accepted submissions mark it
+// stale so the next read serves the old list immediately and refreshes after a
+// short debounce.
+export async function fetchPuzzleActivity(
+  db: Db,
+  config: Config,
+  userId: string,
+  fetchImpl: FetchLike,
+  max = 20,
+  options: { refresh?: boolean } = {},
+): Promise<LichessPuzzleActivity[]> {
+  const capped = Math.max(1, Math.min(200, Math.floor(max)));
+  const resource = activityResource(capped);
+  const task = async (): Promise<LichessPuzzleActivity[]> => {
+    if (!options.refresh) {
+      const current = await readCachedPuzzleActivity(db, userId, capped);
+      if (current.value !== undefined && !isCacheStale(current, PUZZLE_ACTIVITY_FRESH_MS))
+        return current.value;
+    }
+    const items = await fetchPuzzleActivityFromLichess(db, config, userId, fetchImpl, capped);
+    await db.execute({
+      sql: `INSERT INTO lichess_puzzle_activity (user_id, max, payload, fetched_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id, max) DO UPDATE SET
+              payload = excluded.payload,
+              fetched_at = excluded.fetched_at`,
+      args: [userId, capped, JSON.stringify(items), Date.now()],
+    });
+    return items;
+  };
+  const cached = await readCachedPuzzleActivity(db, userId, capped);
+  if (cached.value !== undefined && !options.refresh) {
+    if (!isCacheStale(cached, PUZZLE_ACTIVITY_FRESH_MS)) return cached.value;
+    triggerBackgroundRefresh(db, userId, resource, task, err => {
+      if (!(err instanceof ReconnectError)) console.warn('Failed to refresh Lichess puzzle activity', err);
+    });
+    return cached.value;
+  }
+  const result = await refreshCacheSync({
+    db,
+    userId,
+    resource,
+    force: options.refresh === true,
+    readCached: () => readCachedPuzzleActivity(db, userId, capped),
+    task,
+  });
+  return result.value ?? [];
+}
+
+export async function invalidatePuzzleActivity(db: Db, userId: string, now = Date.now()): Promise<void> {
+  await db.execute({
+    sql: `INSERT INTO lichess_cache_leases
+            (user_id, resource, in_flight_until, last_refresh_at, invalidated_at)
+          SELECT DISTINCT user_id, 'activity:' || max, 0, 0, ?
+          FROM lichess_puzzle_activity WHERE user_id = ?
+          ON CONFLICT (user_id, resource) DO UPDATE SET
+            invalidated_at = excluded.invalidated_at`,
+    args: [now, userId],
+  });
+  await markCacheInvalidatedForPrefix(db, userId, 'activity:', now);
 }
 
 export const parsePuzzleActivity = (text: string): LichessPuzzleActivity[] => {
@@ -140,26 +241,38 @@ export const parsePuzzleActivity = (text: string): LichessPuzzleActivity[] => {
 };
 
 // The puzzle rating moves slowly and the navbar asks for it on every page
-// load, so a successful read is cached per user for a short time. The token is
-// still validated first, so reconnect errors surface exactly as before, and
-// failures are never cached. A submitted result invalidates the entry.
-const PUZZLE_RATING_TTL_MS = 5 * 60 * 1000;
+// load, so a successful read is cached per user. Fresh entries are served
+// directly; stale entries are served immediately while a debounced background
+// refresh runs through the cross-instance lease. The token is still validated
+// before any Lichess call, and failures are never cached.
+const PUZZLE_RATING_FRESH_MS = 60_000;
+const PUZZLE_RATING_RESOURCE = 'rating';
 
-export async function fetchPuzzleRating(
+const readCachedPuzzleRating = async (db: Db, userId: string): Promise<CacheSnapshot<number>> => {
+  const res = await db.execute({
+    sql: `SELECT r.rating, r.fetched_at, l.invalidated_at
+          FROM lichess_puzzle_rating r
+          LEFT JOIN lichess_cache_leases l
+            ON l.user_id = r.user_id AND l.resource = ?
+          WHERE r.user_id = ?`,
+    args: [PUZZLE_RATING_RESOURCE, userId],
+  });
+  const row = res.rows[0];
+  if (!row) return {};
+  return {
+    value: Number(row.rating),
+    fetchedAt: Number(row.fetched_at),
+    ...(row.invalidated_at == null ? {} : { invalidatedAt: Number(row.invalidated_at) }),
+  };
+};
+
+const fetchAndStorePuzzleRating = async (
   db: Db,
   config: Config,
   userId: string,
   fetchImpl: FetchLike,
-): Promise<number | undefined> {
+): Promise<number | undefined> => {
   const token = await getLichessToken(db, config, userId);
-  const cached = await db.execute({
-    sql: 'SELECT rating, fetched_at FROM lichess_puzzle_rating WHERE user_id = ?',
-    args: [userId],
-  });
-  const cachedRow = cached.rows[0];
-  if (cachedRow && Date.now() - Number(cachedRow.fetched_at) < PUZZLE_RATING_TTL_MS)
-    return Number(cachedRow.rating);
-
   const res = await fetchWithToken(config, token, fetchImpl, '/api/account');
   if (!res.ok) throw new Error(`Lichess account request failed (${res.status})`);
   let raw: unknown;
@@ -186,12 +299,45 @@ export async function fetchPuzzleRating(
     });
   }
   return value;
+};
+
+export async function fetchPuzzleRating(
+  db: Db,
+  config: Config,
+  userId: string,
+  fetchImpl: FetchLike,
+  options: { refresh?: boolean } = {},
+): Promise<number | undefined> {
+  const task = async (): Promise<number | undefined> => {
+    if (!options.refresh) {
+      const current = await readCachedPuzzleRating(db, userId);
+      if (current.value !== undefined && !isCacheStale(current, PUZZLE_RATING_FRESH_MS)) return current.value;
+    }
+    return fetchAndStorePuzzleRating(db, config, userId, fetchImpl);
+  };
+  const cached = await readCachedPuzzleRating(db, userId);
+  if (cached.value !== undefined && !options.refresh) {
+    if (!isCacheStale(cached, PUZZLE_RATING_FRESH_MS)) return cached.value;
+    triggerBackgroundRefresh(db, userId, PUZZLE_RATING_RESOURCE, task, err => {
+      if (!(err instanceof ReconnectError)) console.warn('Failed to refresh Lichess puzzle rating', err);
+    });
+    return cached.value;
+  }
+  const result = await refreshCacheSync<number | undefined>({
+    db,
+    userId,
+    resource: PUZZLE_RATING_RESOURCE,
+    force: options.refresh === true,
+    readCached: () => readCachedPuzzleRating(db, userId),
+    task,
+  });
+  return result.value;
 }
 
-// Drops the cached puzzle rating so the next read goes to Lichess. Called after
-// a result is accepted, keeping the rating shown after a puzzle fresh.
-export async function invalidatePuzzleRating(db: Db, userId: string): Promise<void> {
-  await db.execute({ sql: 'DELETE FROM lichess_puzzle_rating WHERE user_id = ?', args: [userId] });
+// Marks the cached puzzle rating stale without dropping the last known value,
+// so callers can serve it immediately while the debounced refresh runs.
+export async function invalidatePuzzleRating(db: Db, userId: string, now = Date.now()): Promise<void> {
+  await markCacheInvalidated(db, userId, [PUZZLE_RATING_RESOURCE], now);
 }
 
 export interface LichessSolution {

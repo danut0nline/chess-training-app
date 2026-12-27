@@ -5,7 +5,12 @@ import { loadConfig } from '../config.ts';
 import { createTestDb } from './helpers/testDb.ts';
 import { createSession } from '../sessions.ts';
 import { waitForPendingSubmissionFlushes } from '../submissions.ts';
-import type { LichessSubmissionSummary, PuzzleDashboard, StatsDashboard } from '../../shared/lichess.ts';
+import type {
+  LichessPuzzleActivity,
+  LichessSubmissionSummary,
+  PuzzleDashboard,
+  StatsDashboard,
+} from '../../shared/lichess.ts';
 import type { NextPuzzle, Run, WoodpeckerSet } from '../../shared/woodpecker.ts';
 
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
@@ -80,16 +85,22 @@ const setup = async () => {
   const state = {
     batchStatus: 200,
     dashboardStatus: 200,
+    activityStatus: 200,
     batchUnauthorizedOnce: false,
     hangBatch: false,
     batchGate: undefined as Promise<void> | undefined,
     hangDashboard: false,
     hangAccount: false,
+    hangActivity: false,
+    accountGate: undefined as Promise<void> | undefined,
+    dashboardGate: undefined as Promise<void> | undefined,
+    activityGate: undefined as Promise<void> | undefined,
     rejectPuzzleIds: new Set<string>(),
     accountRating: undefined as number | undefined,
     accountStatus: 200,
     batchCalls: [] as Call[],
     dashboardCalls: [] as Call[],
+    activityCalls: [] as Call[],
     accountCalls: [] as Call[],
     tokenCalls: [] as Call[],
   };
@@ -130,6 +141,7 @@ const setup = async () => {
           else signal?.addEventListener('abort', abort, { once: true });
         });
       }
+      if (state.accountGate) await state.accountGate;
       if (state.accountStatus >= 400)
         return Response.json({ error: 'account failed' }, { status: state.accountStatus });
       return Response.json({
@@ -191,10 +203,34 @@ const setup = async () => {
           else signal?.addEventListener('abort', abort, { once: true });
         });
       }
+      if (state.dashboardGate) await state.dashboardGate;
       if (state.dashboardStatus >= 400)
         return Response.json({ error: 'dashboard failed' }, { status: state.dashboardStatus });
       const days = Number(url.split('/').pop());
       return Response.json(sampleDashboard(days));
+    }
+    if (url.includes('/api/puzzle/activity')) {
+      state.activityCalls.push(record(url, init));
+      if (state.hangActivity) {
+        const signal = init?.signal;
+        return await new Promise<Response>((_, reject) => {
+          const abort = () => reject(signal?.reason);
+          if (signal?.aborted) abort();
+          else signal?.addEventListener('abort', abort, { once: true });
+        });
+      }
+      if (state.activityGate) await state.activityGate;
+      if (state.activityStatus >= 400)
+        return Response.json({ error: 'activity failed' }, { status: state.activityStatus });
+      const max = Number(new URL(url).searchParams.get('max') ?? '20');
+      const lines = Array.from({ length: Math.min(Math.max(max, 1), 2) }, (_, i) =>
+        JSON.stringify({
+          date: 1_000 + i,
+          win: i % 2 === 0,
+          puzzle: { id: `p${i + 1}`, rating: 1500, themes: ['fork'] },
+        }),
+      );
+      return new Response(lines.join('\n'), { headers: { 'Content-Type': 'application/x-ndjson' } });
     }
     return Response.json({ error: 'unexpected' }, { status: 500 });
   });
@@ -703,7 +739,7 @@ describe('Lichess result sync', () => {
 });
 
 describe('Lichess puzzle rating cache', () => {
-  it('serves the cached rating after a submission without an immediate account fetch', async () => {
+  it('serves the cached rating until a submission marks it stale and revalidates after debounce', async () => {
     const { app, db, state } = await setup();
     const cookie = await login(app);
     state.accountRating = 1512;
@@ -722,16 +758,102 @@ describe('Lichess puzzle rating cache', () => {
     const attempt = await postAttempt(app, cookie, run.id, next.puzzle!, 'solved');
     expect(attempt.status).toBe(200);
     await waitForPendingSubmissionFlushes(db, 'alice');
+    // Accepted submissions never fetch /api/account themselves.
+    expect(state.accountCalls).toHaveLength(baseline + 1);
 
-    const third = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
-    expect(await jsonOf<{ rating?: number }>(third)).toEqual({ rating: 1512 });
-    expect(state.accountCalls).toHaveLength(baseline + 1); // stale cache keeps serving
-    // The persisted Lichess rating row is invalidated for later revalidation.
-    const cachedRow = await db.execute({
+    const stored = await db.execute({
       sql: 'SELECT rating FROM lichess_puzzle_rating WHERE user_id = ?',
       args: ['alice'],
     });
-    expect(cachedRow.rows).toHaveLength(0);
+    expect(stored.rows).toHaveLength(1);
+
+    state.accountRating = 1600;
+    const third = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
+    expect(await jsonOf<{ rating?: number }>(third)).toEqual({ rating: 1512 });
+    // The submission debounce blocks an immediate background fetch.
+    expect(state.accountCalls).toHaveLength(baseline + 1);
+
+    // Once the invalidation debounce has elapsed, a stale read refreshes in the background.
+    await db.execute({
+      sql: `UPDATE lichess_cache_leases SET invalidated_at = ?
+            WHERE user_id = ? AND resource = 'rating'`,
+      args: [Date.now() - 50_000, 'alice'],
+    });
+    await db.execute({
+      sql: 'UPDATE lichess_puzzle_rating SET fetched_at = ? WHERE user_id = ?',
+      args: [Date.now() - 60_000, 'alice'],
+    });
+    const fourth = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
+    expect(await jsonOf<{ rating?: number }>(fourth)).toEqual({ rating: 1512 });
+    expect(state.accountCalls).toHaveLength(baseline + 1);
+
+    await vi.waitFor(() => expect(state.accountCalls).toHaveLength(baseline + 2));
+    await vi.waitFor(async () => {
+      const res = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
+      expect(await jsonOf<{ rating?: number }>(res)).toEqual({ rating: 1600 });
+    });
+  });
+
+  it('serves a stale cached rating immediately while the background refresh is pending', async () => {
+    const { app, db, state } = await setup();
+    const cookie = await login(app);
+    state.accountRating = 1512;
+    await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
+    const baseline = state.accountCalls.length;
+
+    await db.execute({
+      sql: 'UPDATE lichess_puzzle_rating SET fetched_at = ? WHERE user_id = ?',
+      args: [Date.now() - 10 * 60_000, 'alice'],
+    });
+    let release!: () => void;
+    state.accountGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    state.accountRating = 1600;
+    try {
+      const staleRes = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
+      expect(staleRes.status).toBe(200);
+      expect(await jsonOf<{ rating?: number }>(staleRes)).toEqual({ rating: 1512 });
+      await vi.waitFor(() => expect(state.accountCalls).toHaveLength(baseline + 1));
+    } finally {
+      release();
+      state.accountGate = undefined;
+    }
+    await vi.waitFor(async () => {
+      const res = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
+      expect(await jsonOf<{ rating?: number }>(res)).toEqual({ rating: 1600 });
+    });
+    expect(state.accountCalls).toHaveLength(baseline + 1);
+  });
+
+  it('single-flights concurrent rating cache misses', async () => {
+    const { app, state } = await setup();
+    const cookie = await login(app);
+    state.accountRating = 1512;
+    let release!: () => void;
+    state.accountGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const baseline = state.accountCalls.length;
+    try {
+      const pending = Array.from({ length: 5 }, () =>
+        app.request('http://localhost/api/auth/puzzle-rating', authed(cookie)),
+      );
+      await vi.waitFor(() => expect(state.accountCalls).toHaveLength(baseline + 1));
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(state.accountCalls).toHaveLength(baseline + 1);
+      release();
+      state.accountGate = undefined;
+      const responses = await Promise.all(pending);
+      for (const res of responses) {
+        expect(res.status).toBe(200);
+        expect(await jsonOf<{ rating?: number }>(res)).toEqual({ rating: 1512 });
+      }
+    } finally {
+      release();
+      state.accountGate = undefined;
+    }
+    expect(state.accountCalls).toHaveLength(baseline + 1);
   });
 
   it('bounds the puzzle-rating account fetch on timeout', async () => {
@@ -805,17 +927,254 @@ describe('Lichess stats dashboard', () => {
     expect(state.dashboardCalls).toHaveLength(3);
     expect(state.dashboardCalls[2].url.endsWith('/api/puzzle/dashboard/30')).toBe(true);
 
-    // A successful result submission invalidates the cached dashboard.
+    // A successful result submission keeps the cached dashboard instead of
+    // deleting it; its age-based SWR window refreshes in the background later.
     const { run } = await createRun(app, cookie, 1, 1);
     const next = await nextPuzzle(app, cookie, run.id);
     const attempt = await postAttempt(app, cookie, run.id, next.puzzle!, 'solved');
     expect(attempt.status).toBe(200);
     await waitForPendingSubmissionFlushes(db, 'alice');
+    expect(state.dashboardCalls).toHaveLength(3);
     const afterSubmit = await jsonOf<StatsDashboard>(
       await app.request('http://localhost/api/stats/dashboard?days=30', authed(cookie)),
     );
-    expect(afterSubmit.cached).toBe(false);
-    expect(state.dashboardCalls).toHaveLength(4);
+    expect(afterSubmit.cached).toBe(true);
+    expect(afterSubmit.fetchedAt).toBe(refreshed.fetchedAt);
+    expect(state.dashboardCalls).toHaveLength(3);
+  });
+
+  it('serves a stale cached dashboard immediately while refreshing it in the background', async () => {
+    const { app, db, state } = await setup();
+    const cookie = await login(app);
+    const first = await jsonOf<StatsDashboard>(
+      await app.request('http://localhost/api/stats/dashboard?days=30', authed(cookie)),
+    );
+    expect(first.cached).toBe(false);
+    expect(state.dashboardCalls).toHaveLength(1);
+
+    const staleFetchedAt = Date.now() - 60 * 60_000;
+    await db.execute({
+      sql: 'UPDATE lichess_dashboard SET fetched_at = ? WHERE user_id = ? AND days = 30',
+      args: [staleFetchedAt, 'alice'],
+    });
+    let release!: () => void;
+    state.dashboardGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    try {
+      const staleRes = await app.request('http://localhost/api/stats/dashboard?days=30', authed(cookie));
+      expect(staleRes.status).toBe(200);
+      const stale = await jsonOf<StatsDashboard>(staleRes);
+      expect(stale.cached).toBe(true);
+      expect(stale.fetchedAt).toBe(staleFetchedAt);
+      await vi.waitFor(() => expect(state.dashboardCalls).toHaveLength(2));
+    } finally {
+      release();
+      state.dashboardGate = undefined;
+    }
+    await vi.waitFor(async () => {
+      const res = await jsonOf<StatsDashboard>(
+        await app.request('http://localhost/api/stats/dashboard?days=30', authed(cookie)),
+      );
+      expect(res.fetchedAt).toBeGreaterThan(first.fetchedAt);
+    });
+    expect(state.dashboardCalls).toHaveLength(2);
+  });
+
+  it('single-flights concurrent dashboard cache misses', async () => {
+    const { app, state } = await setup();
+    const cookie = await login(app);
+    let release!: () => void;
+    state.dashboardGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    try {
+      const pending = Array.from({ length: 4 }, () =>
+        app.request('http://localhost/api/stats/dashboard?days=30', authed(cookie)),
+      );
+      await vi.waitFor(() => expect(state.dashboardCalls).toHaveLength(1));
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(state.dashboardCalls).toHaveLength(1);
+      release();
+      state.dashboardGate = undefined;
+      const responses = await Promise.all(pending);
+      for (const res of responses) {
+        expect(res.status).toBe(200);
+        const body = await jsonOf<StatsDashboard>(res);
+        expect(body.dashboard.days).toBe(30);
+      }
+    } finally {
+      release();
+      state.dashboardGate = undefined;
+    }
+    expect(state.dashboardCalls).toHaveLength(1);
+  });
+
+  it('serves cached dashboard data on background reconnect failures and reports reconnect on explicit refresh', async () => {
+    const { app, db, state } = await setup();
+    const cookie = await login(app);
+    const first = await jsonOf<StatsDashboard>(
+      await app.request('http://localhost/api/stats/dashboard?days=30', authed(cookie)),
+    );
+    expect(first.cached).toBe(false);
+    const staleFetchedAt = Date.now() - 60 * 60_000;
+    await db.execute({
+      sql: 'UPDATE lichess_dashboard SET fetched_at = ? WHERE user_id = ? AND days = 30',
+      args: [staleFetchedAt, 'alice'],
+    });
+    state.dashboardStatus = 403;
+    const staleRes = await app.request('http://localhost/api/stats/dashboard?days=30', authed(cookie));
+    expect(staleRes.status).toBe(200);
+    const stale = await jsonOf<StatsDashboard>(staleRes);
+    expect(stale.cached).toBe(true);
+    expect(stale.fetchedAt).toBe(staleFetchedAt);
+    await vi.waitFor(() => expect(state.dashboardCalls).toHaveLength(2));
+    await vi.waitFor(async () => {
+      const lease = await db.execute({
+        sql: `SELECT in_flight_until FROM lichess_cache_leases
+              WHERE user_id = ? AND resource = 'dashboard:30'`,
+        args: ['alice'],
+      });
+      expect(Number(lease.rows[0]?.in_flight_until ?? -1)).toBe(0);
+    });
+
+    const refreshRes = await app.request(
+      'http://localhost/api/stats/dashboard?days=30&refresh=1',
+      authed(cookie),
+    );
+    expect(refreshRes.status).toBe(401);
+    expect(await jsonOf<{ code: string }>(refreshRes)).toMatchObject({ code: 'reconnect' });
+    expect(state.dashboardCalls).toHaveLength(3);
+  });
+
+  it('caches puzzle activity briefly, serves stale data in the background, and refreshes explicitly', async () => {
+    const { app, db, state } = await setup();
+    const cookie = await login(app);
+    const first = await jsonOf<LichessPuzzleActivity[]>(
+      await app.request('http://localhost/api/solve/history?max=30', authed(cookie)),
+    );
+    expect(first.map(item => item.puzzleId)).toEqual(['p1', 'p2']);
+    expect(state.activityCalls).toHaveLength(1);
+
+    const cached = await jsonOf<LichessPuzzleActivity[]>(
+      await app.request('http://localhost/api/solve/history?max=30', authed(cookie)),
+    );
+    expect(cached).toEqual(first);
+    expect(state.activityCalls).toHaveLength(1);
+
+    const explicit = await jsonOf<LichessPuzzleActivity[]>(
+      await app.request('http://localhost/api/solve/history?max=30&refresh=1', authed(cookie)),
+    );
+    expect(explicit).toEqual(first);
+    expect(state.activityCalls).toHaveLength(2);
+
+    await db.execute({
+      sql: 'UPDATE lichess_puzzle_activity SET fetched_at = ? WHERE user_id = ? AND max = 30',
+      args: [Date.now() - 60 * 60_000, 'alice'],
+    });
+    let release!: () => void;
+    state.activityGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    try {
+      const staleRes = await app.request('http://localhost/api/solve/history?max=30', authed(cookie));
+      expect(staleRes.status).toBe(200);
+      expect(await jsonOf<LichessPuzzleActivity[]>(staleRes)).toEqual(first);
+      await vi.waitFor(() => expect(state.activityCalls).toHaveLength(3));
+    } finally {
+      release();
+      state.activityGate = undefined;
+    }
+    await vi.waitFor(async () => {
+      const rows = await db.execute({
+        sql: 'SELECT fetched_at FROM lichess_puzzle_activity WHERE user_id = ? AND max = 30',
+        args: ['alice'],
+      });
+      expect(Number(rows.rows[0]?.fetched_at)).toBeGreaterThan(Date.now() - 60_000);
+    });
+    const refreshed = await jsonOf<LichessPuzzleActivity[]>(
+      await app.request('http://localhost/api/solve/history?max=30', authed(cookie)),
+    );
+    expect(refreshed).toEqual(first);
+    expect(state.activityCalls).toHaveLength(3);
+  });
+
+  it('single-flights concurrent puzzle activity misses', async () => {
+    const { app, state } = await setup();
+    const cookie = await login(app);
+    let release!: () => void;
+    state.activityGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    try {
+      const pending = Array.from({ length: 4 }, () =>
+        app.request('http://localhost/api/solve/history?max=30', authed(cookie)),
+      );
+      await vi.waitFor(() => expect(state.activityCalls).toHaveLength(1));
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(state.activityCalls).toHaveLength(1);
+      release();
+      state.activityGate = undefined;
+      const responses = await Promise.all(pending);
+      for (const res of responses) {
+        expect(res.status).toBe(200);
+        expect((await jsonOf<LichessPuzzleActivity[]>(res)).map(item => item.puzzleId)).toEqual(['p1', 'p2']);
+      }
+    } finally {
+      release();
+      state.activityGate = undefined;
+    }
+    expect(state.activityCalls).toHaveLength(1);
+  });
+
+  it('marks puzzle activity stale after an accepted submission without an immediate refetch', async () => {
+    const { app, db, state } = await setup();
+    const cookie = await login(app);
+    const first = await jsonOf<LichessPuzzleActivity[]>(
+      await app.request('http://localhost/api/solve/history?max=30', authed(cookie)),
+    );
+    expect(state.activityCalls).toHaveLength(1);
+
+    const { run } = await createRun(app, cookie, 1, 1);
+    const next = await nextPuzzle(app, cookie, run.id);
+    const attempt = await postAttempt(app, cookie, run.id, next.puzzle!, 'solved');
+    expect(attempt.status).toBe(200);
+    expect(state.activityCalls).toHaveLength(1);
+
+    const cached = await jsonOf<LichessPuzzleActivity[]>(
+      await app.request('http://localhost/api/solve/history?max=30', authed(cookie)),
+    );
+    expect(cached).toEqual(first);
+    expect(state.activityCalls).toHaveLength(1);
+
+    await db.execute({
+      sql: 'UPDATE lichess_puzzle_activity SET fetched_at = ? WHERE user_id = ? AND max = 30',
+      args: [Date.now() - 60_000, 'alice'],
+    });
+    await db.execute({
+      sql: `UPDATE lichess_cache_leases SET invalidated_at = ?
+            WHERE user_id = ? AND resource LIKE 'activity:%'`,
+      args: [Date.now() - 50_000, 'alice'],
+    });
+    const stale = await jsonOf<LichessPuzzleActivity[]>(
+      await app.request('http://localhost/api/solve/history?max=30', authed(cookie)),
+    );
+    expect(stale).toEqual(first);
+    await vi.waitFor(() => expect(state.activityCalls).toHaveLength(2));
+  });
+
+  it('reports reconnect errors for puzzle activity without caching the failure', async () => {
+    const { app, state } = await setup();
+    const cookie = await login(app);
+    state.activityStatus = 403;
+    for (let i = 0; i < 2; i++) {
+      const res = await app.request('http://localhost/api/solve/history?max=30', authed(cookie));
+      expect(res.status).toBe(401);
+      const body = await jsonOf<{ error: string; needsReconnect: boolean }>(res);
+      expect(body.needsReconnect).toBe(true);
+      expect(body.error).toContain('Reconnect Lichess');
+    }
+    expect(state.activityCalls).toHaveLength(2);
   });
 
   it('bounds the dashboard request on timeout', async () => {
