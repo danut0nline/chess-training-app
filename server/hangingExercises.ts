@@ -1,11 +1,15 @@
 // Exercise generation for the "Don't hang your pieces" drill. Positions come
-// from the imported Lichess puzzle library, and the answers stay on the server
-// so the client never receives them.
+// from Lichess puzzle batches (fetched once per generation action) and the
+// answers stay on the server so the client never receives them.
 import { Chess, type Move, type PieceSymbol, type Square } from 'chess.js';
 import type { HangingAnswer, HangingColor, HangingExerciseType, HangingPrompt } from '../shared/hanging.ts';
+import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { shuffle } from './internal.ts';
-import { pickPuzzles, puzzlesByIds } from './puzzles.ts';
+import {
+  fetchPuzzleBatch,
+  type PuzzlePayload,
+} from './lichessPuzzleBatch.ts';
 
 export interface GeneratedExercise {
   type: HangingExerciseType;
@@ -14,12 +18,19 @@ export interface GeneratedExercise {
   answer: HangingAnswer;
   puzzleRating?: number;
   puzzleDeviation?: number;
+  sourcePuzzleId: string;
+  sourcePuzzlePayload: PuzzlePayload;
+}
+
+interface PuzzleLike {
+  id: string;
+  fen: string;
+  moves: string;
+  rating: number;
+  ratingDeviation: number;
 }
 
 const PIECE_VALUES: Record<PieceSymbol, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
-const CANDIDATE_RATING_MIN = 800;
-const CANDIDATE_RATING_MAX = 2400;
-const CANDIDATE_COUNT = 25;
 
 const parseFen = (fen: string): Chess | undefined => {
   try {
@@ -68,11 +79,13 @@ interface BlunderCandidate {
   gain: number;
 }
 
+type BuiltExercise = Omit<GeneratedExercise, 'sourcePuzzleId' | 'sourcePuzzlePayload'>;
+
 /**
  * Finds a quiet move that hangs a piece: after it the opponent has a unique
  * winning capture that was not available before the move.
  */
-export const oneMoveBlunderFromFen = (fen: string): GeneratedExercise | undefined => {
+export const oneMoveBlunderFromFen = (fen: string): BuiltExercise | undefined => {
   const game = parseFen(fen);
   if (!game || game.isCheck() || game.isGameOver()) return undefined;
   if (game.moves().length < 5) return undefined;
@@ -136,7 +149,7 @@ export const variationBlunderFromFen = (
   fen: string,
   movesUci: string,
   _desiredPlies: number,
-): GeneratedExercise | undefined => {
+): BuiltExercise | undefined => {
   const tokens = movesUci.split(' ').filter(Boolean);
   // A Lichess puzzle move list starts with the opponent's setup move and ends
   // with the solver's move, so it has an even number of plies. The shown
@@ -199,7 +212,7 @@ export const variationBlunderFromFen = (
  * Finds a color with 1-5 undefended non-pawn pieces (and at least one defended
  * one), so the drill is neither empty nor trivially "all pieces".
  */
-export const loosePiecesFromFen = (fen: string): GeneratedExercise | undefined => {
+export const loosePiecesFromFen = (fen: string): BuiltExercise | undefined => {
   const game = parseFen(fen);
   if (!game) return undefined;
   const colors: HangingColor[] = Math.random() < 0.5 ? ['white', 'black'] : ['black', 'white'];
@@ -226,56 +239,76 @@ export const loosePiecesFromFen = (fen: string): GeneratedExercise | undefined =
   return undefined;
 };
 
+const buildExercise = (
+  puzzle: PuzzleLike,
+  type: HangingExerciseType,
+  desiredPlies: number,
+): BuiltExercise | undefined => {
+  if (type === 'variationBlunder') return variationBlunderFromFen(puzzle.fen, puzzle.moves, desiredPlies);
+  return type === 'oneMoveBlunder' ? oneMoveBlunderFromFen(puzzle.fen) : loosePiecesFromFen(puzzle.fen);
+};
+
 /**
- * Loads candidate positions from the puzzle library and returns the first
- * exercise that can be built. Variation exercises prefer the line length
- * closest to `desiredPlies`.
+ * Builds an exercise of the requested type from pre-fetched puzzle payloads.
+ * No database reads and no network calls.
+ */
+export const generateExerciseFromPuzzles = (
+  puzzles: PuzzlePayload[],
+  type: HangingExerciseType,
+  desiredPlies?: number,
+): GeneratedExercise | undefined => {
+  const wanted = desiredPlies ?? 3;
+  let best: { exercise: GeneratedExercise; distance: number } | undefined;
+  const shuffled = shuffle(puzzles);
+  for (const puzzle of shuffled) {
+    if (type === 'variationBlunder') {
+      const exercise = variationBlunderFromFen(puzzle.fen, puzzle.moves, wanted);
+      if (!exercise) continue;
+      const ratedExercise: GeneratedExercise = {
+        ...exercise,
+        puzzleRating: puzzle.rating,
+        puzzleDeviation: puzzle.ratingDeviation,
+        sourcePuzzleId: puzzle.id,
+        sourcePuzzlePayload: puzzle,
+      };
+      const shownLength = puzzle.moves.split(' ').filter(Boolean).length - 1;
+      const distance = Math.abs(shownLength - wanted);
+      if (!best || distance < best.distance) best = { exercise: ratedExercise, distance };
+      if (distance === 0) return ratedExercise;
+      continue;
+    }
+    const exercise = buildExercise(puzzle, type, wanted);
+    if (exercise)
+      return {
+        ...exercise,
+        puzzleRating: puzzle.rating,
+        puzzleDeviation: puzzle.ratingDeviation,
+        sourcePuzzleId: puzzle.id,
+        sourcePuzzlePayload: puzzle,
+      };
+  }
+  return best?.exercise;
+};
+
+/**
+ * Fetches one Lichess batch (single request) and builds an exercise. The batch
+ * is requested once per generation action; the full nb is requested in that
+ * single call.
  */
 export const generateExercise = async (
   db: Db,
+  config: Config,
+  userId: string,
+  fetchImpl: typeof fetch,
   type: HangingExerciseType,
   desiredPlies?: number,
-  themes: string[] = [],
+  nb = 10,
 ): Promise<GeneratedExercise | undefined> => {
-  const wanted = desiredPlies ?? 3;
-  let best: { exercise: GeneratedExercise; distance: number } | undefined;
-  // A sparse library can leave one random batch without a usable position, so
-  // try a few batches before giving up.
-  for (let batch = 0; batch < 3; batch++) {
-    const ids = await pickPuzzles(db, {
-      themes,
-      ratingMin: CANDIDATE_RATING_MIN,
-      ratingMax: CANDIDATE_RATING_MAX,
-      count: CANDIDATE_COUNT,
-    });
-    if (!ids.length) return best?.exercise;
-    const puzzles = shuffle(await puzzlesByIds(db, ids));
-    for (const puzzle of puzzles) {
-      if (type === 'variationBlunder') {
-        const exercise = variationBlunderFromFen(puzzle.fen, puzzle.moves, wanted);
-        if (!exercise) continue;
-        const ratedExercise = {
-          ...exercise,
-          puzzleRating: puzzle.rating,
-          puzzleDeviation: puzzle.ratingDeviation,
-        };
-        const shownLength = puzzle.moves.split(' ').filter(Boolean).length - 1;
-        const distance = Math.abs(shownLength - wanted);
-        if (!best || distance < best.distance) best = { exercise: ratedExercise, distance };
-        if (distance === 0) return ratedExercise;
-        continue;
-      }
-      const exercise =
-        type === 'oneMoveBlunder' ? oneMoveBlunderFromFen(puzzle.fen) : loosePiecesFromFen(puzzle.fen);
-      if (exercise)
-        return {
-          ...exercise,
-          puzzleRating: puzzle.rating,
-          puzzleDeviation: puzzle.ratingDeviation,
-        };
-    }
-    // A candidate for the variation was found; more batches cannot help.
-    if (best) return best.exercise;
-  }
-  return best?.exercise;
+  const puzzles = await fetchPuzzleBatch(db, config, userId, fetchImpl, {
+    angle: 'mix',
+    nb: Math.max(1, Math.min(50, Math.floor(nb))),
+    difficulty: 'normal',
+  });
+  if (!puzzles.length) return undefined;
+  return generateExerciseFromPuzzles(puzzles, type, desiredPlies);
 };

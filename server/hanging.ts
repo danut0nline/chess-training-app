@@ -4,9 +4,11 @@ import { Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
 import type { Row } from './db.ts';
 import type { Db } from './db.ts';
+import type { Config } from './config.ts';
 import { requireUser, type Env } from './middleware.ts';
 import { answersMatch, parseHangType, readJsonBody } from './internal.ts';
 import { generateExercise } from './hangingExercises.ts';
+import { encodePuzzlePayload, parsePuzzlePayload, upsertPlayedPuzzle } from './lichessPuzzleBatch.ts';
 import { ratingEventKey, ratingEventStatements, skillTypeForHangingType } from './rating.ts';
 import { HANG_PATTERN, HANG_POINTS, HANG_TIME_LIMIT_MS, HANG_WRONG_LIMIT } from '../shared/hanging.ts';
 import type {
@@ -74,8 +76,8 @@ const parseAnswer = (value: unknown): ParsedAnswer | { error: string } => {
   return { error: 'answer must be moves or squares' };
 };
 
-export function hangingRoutes(deps: { db: Db }): Hono<Env> {
-  const { db } = deps;
+export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetch }): Hono<Env> {
+  const { db, config, fetch: fetchImpl } = deps;
   const app = new Hono<Env>();
   app.use('*', requireUser(db));
 
@@ -199,13 +201,13 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
       });
       desiredPlies = Math.min(7, 3 + 2 * Math.floor(Number(solvedRes.rows[0]?.n ?? 0) / 3));
     }
-    const generated = await generateExercise(db, type, desiredPlies);
+    const generated = await generateExercise(db, config, userId, fetchImpl, type, desiredPlies, 10);
     if (!generated) return undefined;
     const id = randomUUID();
     await db.execute({
       sql: `INSERT INTO hanging_exercises
-              (id, run_id, position, type, fen, payload, answer, puzzle_rating, puzzle_deviation, served_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              (id, run_id, position, type, fen, payload, answer, puzzle_rating, puzzle_deviation, source_puzzle_id, source_puzzle_payload, served_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         id,
         runId,
@@ -216,6 +218,8 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
         JSON.stringify(generated.answer),
         generated.puzzleRating ?? 1500,
         generated.puzzleDeviation ?? 0,
+        generated.sourcePuzzleId,
+        encodePuzzlePayload(generated.sourcePuzzlePayload),
         Date.now(),
       ],
     });
@@ -346,6 +350,10 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     if (!answersMatch(stored, parsed)) {
       const now = Date.now();
       const selectedSquares = parsed.kind === 'squares' ? parsed.squares : [];
+      const sourcePayload = parsePuzzlePayload(
+        exercise.source_puzzle_payload == null ? undefined : String(exercise.source_puzzle_payload),
+      );
+      if (sourcePayload) await upsertPlayedPuzzle(db, sourcePayload);
       await db.batch(
         [
           {
@@ -424,6 +432,10 @@ export function hangingRoutes(deps: { db: Db }): Hono<Env> {
     // race. A concurrent duplicate submission updates 0 rows, so one exercise
     // can never add points twice.
     const solvedAt = Date.now();
+    const sourcePayload = parsePuzzlePayload(
+      exercise.source_puzzle_payload == null ? undefined : String(exercise.source_puzzle_payload),
+    );
+    if (sourcePayload) await upsertPlayedPuzzle(db, sourcePayload);
     const solved = await db.execute({
       sql: 'UPDATE hanging_exercises SET solved_at = ? WHERE id = ? AND solved_at IS NULL AND gave_up_at IS NULL',
       args: [solvedAt, exerciseId],

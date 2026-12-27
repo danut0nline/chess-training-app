@@ -480,6 +480,8 @@ export const attackedExercises = pgTable(
     answer: text('answer').notNull(),
     puzzleRating: integer('puzzle_rating').notNull().default(1500),
     puzzleDeviation: real('puzzle_deviation').notNull().default(0),
+    sourcePuzzleId: text('source_puzzle_id'),
+    sourcePuzzlePayload: text('source_puzzle_payload'),
     servedAt: epochMs('served_at').notNull(),
     solvedAt: epochMs('solved_at'),
     gaveUpAt: epochMs('gave_up_at'),
