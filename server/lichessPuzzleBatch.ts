@@ -201,3 +201,7 @@ export async function upsertPlayedPuzzle(db: Db, payload: PuzzlePayload): Promis
     });
   }
 }
+
+export async function upsertPuzzlePayloads(db: Db, payloads: PuzzlePayload[]): Promise<void> {
+  for (const payload of payloads) await upsertPlayedPuzzle(db, payload);
+}

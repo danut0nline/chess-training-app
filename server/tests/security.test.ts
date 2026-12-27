@@ -394,7 +394,7 @@ describe('SEC-16 - played moves are verified against the solution', () => {
       durationMs: 1000,
       result: 'solved',
       movesPlayed: 1,
-      moves: ['a8a7'],
+      moves: ['a7a6'],
     });
     expect(real.status).toBe(200);
   });

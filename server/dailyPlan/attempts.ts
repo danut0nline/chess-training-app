@@ -51,14 +51,24 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
   if (item.completed_at != null) return c.json({ error: 'Plan item already completed' }, 409);
 
   // SEC-16: verify the played moves match the puzzle solution.
+  const [dbPuzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
   const payload = parsePuzzlePayload(item.puzzle_payload == null ? undefined : String(item.puzzle_payload));
-  const puzzle = payload ?? (await puzzlesByIds(db, [parsed.puzzleId]))[0];
+  const puzzle = dbPuzzle ? { ...dbPuzzle, themes: (payload?.themes ?? []) as string[] } : payload;
   if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
   const moveError = validatePlayedMoves(puzzle.moves, parsed.result, parsed.moves, parsed.failedAtMove);
   if (moveError) return c.json({ error: moveError }, 422);
 
-  // Persist played puzzle to local DB only on attempt (not on fetch/show).
+  // Idempotent safety upsert (puzzles are also saved on fetch; correction #21).
   if (payload) await upsertPlayedPuzzle(db, payload);
+  else if (dbPuzzle)
+    await upsertPlayedPuzzle(db, {
+      ...dbPuzzle,
+      popularity: null,
+      plays: null,
+      gameUrl: null,
+      openingTags: null,
+      themes: [],
+    });
 
   const kind = parseKind(item.kind);
   const skillType = skillTypeForDailyPlanKind(String(item.kind));

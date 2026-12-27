@@ -4,7 +4,7 @@ import { Chess, type Square } from 'chess.js';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { shuffle } from './internal.ts';
-import { fetchPuzzleBatch, type PuzzlePayload } from './lichessPuzzleBatch.ts';
+import { fetchPuzzleBatch, upsertPuzzlePayloads, type PuzzlePayload } from './lichessPuzzleBatch.ts';
 import type { AttackedColor, AttackedLevelSolution } from '../shared/attackedPieces.ts';
 
 export interface GeneratedAttackedExercise {
@@ -113,5 +113,6 @@ export const generateAttackedExercise = async (
     difficulty: 'normal',
   });
   if (!puzzles.length) return undefined;
+  await upsertPuzzlePayloads(db, puzzles);
   return generateAttackedExerciseFromPuzzles(puzzles);
 };

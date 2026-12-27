@@ -23,6 +23,7 @@ import {
   fetchPuzzleBatch,
   parsePuzzlePayload,
   upsertPlayedPuzzle,
+  upsertPuzzlePayloads,
   type PuzzlePayload,
 } from './lichessPuzzleBatch.ts';
 import { THEMES } from '../shared/woodpecker.ts';
@@ -382,6 +383,7 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     });
     if (!puzzles.length)
       return c.json({ error: 'No puzzles were returned by Lichess for these filters.' }, 422);
+    await upsertPuzzlePayloads(db, puzzles);
 
     const id = randomUUID();
     const now = Date.now();
@@ -532,22 +534,26 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     const puzzleId = order.find(id => !taken.has(id));
     if (!puzzleId) return c.json({ done: true, run: summary } satisfies NextPuzzle);
 
+    const [dbPuzzle] = await puzzlesByIds(db, [puzzleId]);
     const stored = rows.find(r => r.id === puzzleId)?.payload;
-    let puzzle = stored;
-    let themes = stored?.themes ?? [];
-    if (!puzzle) {
-      const [dbPuzzle] = await puzzlesByIds(db, [puzzleId]);
-      if (!dbPuzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+    let puzzle: PuzzlePayload | undefined;
+    let themes: string[] = [];
+    if (dbPuzzle) {
+      themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? stored?.themes ?? [];
       puzzle = {
         ...dbPuzzle,
-        popularity: null,
-        plays: null,
-        gameUrl: null,
-        openingTags: null,
-        themes: [],
+        popularity: stored?.popularity ?? null,
+        plays: stored?.plays ?? null,
+        gameUrl: stored?.gameUrl ?? null,
+        openingTags: stored?.openingTags ?? null,
+        themes,
       };
-      themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
+    } else if (stored) {
+      // Backward compat for items created before DB-upsert-on-fetch.
+      puzzle = stored;
+      themes = stored.themes;
     }
+    if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
     return c.json({
       done: false,
       run: summary,
@@ -586,24 +592,27 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
 
     // SEC-16: verify the played moves match the puzzle solution before
     // persisting the attempt or submitting it to Lichess.
-    const stored = await setPuzzlePayload(String(set.id), parsed.puzzleId);
-    let puzzle = stored;
-    if (!puzzle) {
-      const [dbPuzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
-      if (!dbPuzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+    const [dbPuzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
+    const stored = dbPuzzle ? undefined : await setPuzzlePayload(String(set.id), parsed.puzzleId);
+    let puzzle: PuzzlePayload | undefined;
+    if (dbPuzzle) {
+      const themes = (await themesForPuzzles(db, [parsed.puzzleId])).get(parsed.puzzleId) ?? [];
       puzzle = {
         ...dbPuzzle,
         popularity: null,
         plays: null,
         gameUrl: null,
         openingTags: null,
-        themes: (await themesForPuzzles(db, [parsed.puzzleId])).get(parsed.puzzleId) ?? [],
+        themes,
       };
+    } else if (stored) {
+      puzzle = stored;
     }
+    if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
     const moveError = validatePlayedMoves(puzzle.moves, parsed.result, parsed.moves, parsed.failedAtMove);
     if (moveError) return c.json({ error: moveError }, 422);
 
-    // Persist the played puzzle locally only when an attempt is submitted.
+    // Keep an idempotent upsert for backward compat / safety.
     try {
       await upsertPlayedPuzzle(db, puzzle);
     } catch (err) {

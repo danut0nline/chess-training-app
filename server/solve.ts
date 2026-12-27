@@ -17,6 +17,7 @@ import {
   fetchPuzzleBatch,
   parsePuzzlePayload,
   upsertPlayedPuzzle,
+  upsertPuzzlePayloads,
   type PuzzlePayload,
 } from './lichessPuzzleBatch.ts';
 import {
@@ -367,6 +368,8 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
         const message = err instanceof Error ? err.message : 'Failed to fetch puzzle from Lichess';
         return c.json({ error: message }, 502);
       }
+      // Persist all fetched puzzles to DB (correction #21), then pick one.
+      await upsertPuzzlePayloads(db, batch);
       const picked = batch.find(p => !excludeIds.has(p.id));
       if (!picked) return c.json({ error: 'No more puzzles available for this session.' }, 422);
 
@@ -391,17 +394,21 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
 
     const summary = await summaryOfRow(row, countItems(items));
     const puzzleId = item.puzzleId;
-    if (!payload) {
-      const [dbPuzzle] = await puzzlesByIds(db, [puzzleId]);
-      if (!dbPuzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+    const [dbPuzzle] = await puzzlesByIds(db, [puzzleId]);
+    if (dbPuzzle) {
+      const dbThemes =
+        (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? themes ?? payload?.themes ?? [];
       payload = {
         ...dbPuzzle,
-        popularity: null,
-        plays: null,
-        gameUrl: null,
-        openingTags: null,
-        themes: themes ?? (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [],
+        popularity: payload?.popularity ?? null,
+        plays: payload?.plays ?? null,
+        gameUrl: payload?.gameUrl ?? null,
+        openingTags: payload?.openingTags ?? null,
+        themes: dbThemes,
       };
+      themes = dbThemes;
+    } else if (!payload) {
+      return c.json({ error: 'Puzzle missing from library' }, 500);
     }
     const kind = item.kind;
     const position = item.position;
@@ -446,28 +453,23 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     if (!skillType) return c.json({ error: 'Unsupported solve item type' }, 500);
 
     // SEC-16: verify the played moves match the puzzle solution.
-    const payloadRes = await db.execute({
-      sql: 'SELECT puzzle_payload FROM solve_session_items WHERE session_id = ? AND puzzle_id = ?',
-      args: [sessionId, parsed.puzzleId],
-    });
-    const storedPayload = payloadOf(payloadRes.rows[0] ?? {});
-    let puzzle = storedPayload;
-    if (!puzzle) {
-      const [dbPuzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
-      if (!dbPuzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
-      puzzle = {
-        ...dbPuzzle,
-        popularity: null,
-        plays: null,
-        gameUrl: null,
-        openingTags: null,
-        themes: (await themesForPuzzles(db, [parsed.puzzleId])).get(parsed.puzzleId) ?? [],
-      };
+    const [dbPuzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
+    let puzzle: PuzzlePayload | undefined;
+    if (dbPuzzle) {
+      const themes = (await themesForPuzzles(db, [parsed.puzzleId])).get(parsed.puzzleId) ?? [];
+      puzzle = { ...dbPuzzle, popularity: null, plays: null, gameUrl: null, openingTags: null, themes };
+    } else {
+      const payloadRes = await db.execute({
+        sql: 'SELECT puzzle_payload FROM solve_session_items WHERE session_id = ? AND puzzle_id = ?',
+        args: [sessionId, parsed.puzzleId],
+      });
+      puzzle = payloadOf(payloadRes.rows[0] ?? {});
     }
+    if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
     const moveError = validatePlayedMoves(puzzle.moves, parsed.result, parsed.moves, parsed.failedAtMove);
     if (moveError) return c.json({ error: moveError }, 422);
 
-    // Persist the played puzzle locally only when an attempt is submitted.
+    // Idempotent upsert (already saved on fetch; kept for safety/backward compat).
     try {
       await upsertPlayedPuzzle(db, puzzle);
     } catch (err) {
