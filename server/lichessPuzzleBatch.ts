@@ -145,7 +145,13 @@ export async function fetchPuzzleBatch(
   const params = new URLSearchParams({ nb: String(nb) });
   if (opts.difficulty) params.set('difficulty', opts.difficulty);
   const angle = encodeURIComponent(opts.angle || 'mix');
-  const res = await lichessApiFetch(db, config, userId, fetchImpl, `/api/puzzle/batch/${angle}?${params.toString()}`);
+  const res = await lichessApiFetch(
+    db,
+    config,
+    userId,
+    fetchImpl,
+    `/api/puzzle/batch/${angle}?${params.toString()}`,
+  );
   if (!res.ok) throw new Error(`Lichess puzzle batch failed (${res.status})`);
   let raw: unknown;
   try {

@@ -42,6 +42,11 @@ describe('mapBatchPuzzle', () => {
 
   it('returns undefined for invalid entries', () => {
     expect(mapBatchPuzzle({})).toBeUndefined();
-    expect(mapBatchPuzzle({ game: { pgn: 'e4 e5' }, puzzle: { id: 'x', initialPly: 9, solution: ['e2e4'], rating: 1 } })).toBeUndefined();
+    expect(
+      mapBatchPuzzle({
+        game: { pgn: 'e4 e5' },
+        puzzle: { id: 'x', initialPly: 9, solution: ['e2e4'], rating: 1 },
+      }),
+    ).toBeUndefined();
   });
 });
