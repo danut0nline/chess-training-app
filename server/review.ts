@@ -271,20 +271,24 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
 
   app.get('/overview', async c => {
     const userId = c.get('user').id;
-    const counts = await countsFor(userId);
-    const res = await db.execute({
-      sql: `SELECT c.*, p.rating
-            FROM review_cards c LEFT JOIN puzzles p ON p.id = c.puzzle_id
-            WHERE c.user_id = ?
-            ORDER BY c.due_at, c.puzzle_id
-            LIMIT ${MAX_LISTED_CARDS}`,
-      args: [userId],
-    });
-    const themes = await themesForPuzzles(
-      db,
-      res.rows.map(row => String(row.puzzle_id)),
-    );
-    const stats = await computeReviewStats(db, userId);
+    const [counts, res] = await Promise.all([
+      countsFor(userId),
+      db.execute({
+        sql: `SELECT c.*, p.rating
+              FROM review_cards c LEFT JOIN puzzles p ON p.id = c.puzzle_id
+              WHERE c.user_id = ?
+              ORDER BY c.due_at, c.puzzle_id
+              LIMIT ${MAX_LISTED_CARDS}`,
+        args: [userId],
+      }),
+    ]);
+    const [themes, stats] = await Promise.all([
+      themesForPuzzles(
+        db,
+        res.rows.map(row => String(row.puzzle_id)),
+      ),
+      computeReviewStats(db, userId),
+    ]);
     return c.json({
       ...counts,
       cards: res.rows.map(row => mapCard(row, themes.get(String(row.puzzle_id)) ?? [])),
@@ -309,20 +313,26 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
 
   app.get('/next', async c => {
     const userId = c.get('user').id;
-    const counts = await countsFor(userId);
-    const res = await db.execute({
-      sql: `SELECT c.puzzle_id FROM review_cards c
-            JOIN puzzles p ON p.id = c.puzzle_id
-            WHERE c.user_id = ? AND c.due_at <= ?
-            ORDER BY c.due_at, c.puzzle_id LIMIT 1`,
-      args: [userId, Date.now()],
-    });
+    const [counts, res] = await Promise.all([
+      countsFor(userId),
+      db.execute({
+        sql: `SELECT c.puzzle_id FROM review_cards c
+              JOIN puzzles p ON p.id = c.puzzle_id
+              WHERE c.user_id = ? AND c.due_at <= ?
+              ORDER BY c.due_at, c.puzzle_id LIMIT 1`,
+        args: [userId, Date.now()],
+      }),
+    ]);
     const row = res.rows[0];
     if (!row) return c.json({ done: true, ...counts } satisfies ReviewNext);
     const puzzleId = String(row.puzzle_id);
-    const [puzzle] = await puzzlesByIds(db, [puzzleId]);
+    const [puzzles, themesMap] = await Promise.all([
+      puzzlesByIds(db, [puzzleId]),
+      themesForPuzzles(db, [puzzleId]),
+    ]);
+    const puzzle = puzzles[0];
     if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
-    const themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
+    const themes = themesMap.get(puzzleId) ?? [];
     return c.json({ done: false, ...counts, puzzle: { ...puzzle, themes } } satisfies ReviewNext);
   });
 
@@ -373,12 +383,10 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
     );
 
     // Best-effort sync, like Woodpecker attempts: the local review already
-    // succeeded at this point.
-    try {
-      await flushPendingSubmissions(db, config, fetchImpl, userId);
-    } catch (err) {
-      console.warn('Failed to sync review result to Lichess', err);
-    }
+    // succeeded at this point. Fire-and-forget so the response is not delayed.
+    void flushPendingSubmissions(db, config, fetchImpl, userId).catch(err =>
+      console.warn('Failed to sync review result to Lichess', err),
+    );
 
     const counts = await countsFor(userId);
     return c.json({
