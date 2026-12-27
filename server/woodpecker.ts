@@ -7,7 +7,7 @@ import { requireUser, type Env } from './middleware.ts';
 import { readJsonBody, toInt } from './internal.ts';
 import { buildReport, type Attempt } from './evaluation.ts';
 import { fetchPuzzleRating, ReconnectError } from './lichess.ts';
-import { libraryInfo, pickPuzzles, puzzlesByIds, setPuzzleIds, themesForPuzzles } from './puzzles.ts';
+import { libraryInfo, puzzlesByIds, themesForPuzzles } from './puzzles.ts';
 import { computeSetStats } from './woodpeckerStats.ts';
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { rankUserWeaknesses } from './weaknesses.ts';
@@ -18,6 +18,13 @@ import {
 import { seededShuffle } from './random.ts';
 import { queueFailedPuzzleStatement } from './review.ts';
 import { ratingEventKey, ratingEventStatements, skillTypeForWoodpeckerMode } from './rating.ts';
+import {
+  encodePuzzlePayload,
+  fetchPuzzleBatch,
+  parsePuzzlePayload,
+  upsertPlayedPuzzle,
+  type PuzzlePayload,
+} from './lichessPuzzleBatch.ts';
 import { THEMES } from '../shared/woodpecker.ts';
 import type {
   AttemptInput,
@@ -79,6 +86,39 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
       args: [setId],
     });
     return Number(res.rows[0]?.n ?? 0);
+  };
+
+  const setPuzzleRows = async (setId: string): Promise<{ id: string; payload?: PuzzlePayload }[]> => {
+    const res = await db.execute({
+      sql: 'SELECT puzzle_id, puzzle_payload FROM set_puzzles WHERE set_id = ? ORDER BY position',
+      args: [setId],
+    });
+    return res.rows.map(row => {
+      const raw = row.puzzle_payload == null ? undefined : String(row.puzzle_payload);
+      let payload: PuzzlePayload | undefined;
+      if (raw) {
+        try {
+          payload = parsePuzzlePayload(JSON.parse(raw));
+        } catch {
+          payload = undefined;
+        }
+      }
+      return { id: String(row.puzzle_id), ...(payload ? { payload } : {}) };
+    });
+  };
+
+  const setPuzzlePayload = async (setId: string, puzzleId: string): Promise<PuzzlePayload | undefined> => {
+    const res = await db.execute({
+      sql: 'SELECT puzzle_payload FROM set_puzzles WHERE set_id = ? AND puzzle_id = ?',
+      args: [setId, puzzleId],
+    });
+    const raw = res.rows[0]?.puzzle_payload;
+    if (raw == null) return undefined;
+    try {
+      return parsePuzzlePayload(JSON.parse(String(raw)));
+    } catch {
+      return undefined;
+    }
   };
 
   const roundStatOf = (row: Row): RoundStat => {
@@ -321,14 +361,27 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     const parsed = validateCreateSet(json.body);
     if ('error' in parsed) return c.json({ error: parsed.error }, 422);
 
-    const ids = await pickPuzzles(db, {
-      themes: parsed.themes,
-      ratingMin: parsed.ratingMin,
-      ratingMax: parsed.ratingMax,
-      count: parsed.puzzleCount,
+    const angle = parsed.themes.length === 1 ? parsed.themes[0] : 'mix';
+    let puzzles: PuzzlePayload[];
+    try {
+      puzzles = await fetchPuzzleBatch(db, config, c.get('user').id, fetchImpl, {
+        angle,
+        nb: parsed.puzzleCount,
+        difficulty: 'normal',
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to fetch puzzles from Lichess';
+      return c.json({ error: message }, 502);
+    }
+    // Deduplicate by puzzle id while preserving order.
+    const seen = new Set<string>();
+    puzzles = puzzles.filter(p => {
+      if (seen.has(p.id)) return false;
+      seen.add(p.id);
+      return true;
     });
-    if (!ids.length)
-      return c.json({ error: 'No puzzles match these filters. Has the puzzle database been imported?' }, 422);
+    if (!puzzles.length)
+      return c.json({ error: 'No puzzles were returned by Lichess for these filters.' }, 422);
 
     const id = randomUUID();
     const now = Date.now();
@@ -344,15 +397,15 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
             JSON.stringify(parsed.themes),
             parsed.ratingMin,
             parsed.ratingMax,
-            ids.length,
+            puzzles.length,
             parsed.repetitions,
             parsed.mode,
             now,
           ],
         },
-        ...ids.map((puzzleId, position) => ({
-          sql: 'INSERT INTO set_puzzles (set_id, puzzle_id, position) VALUES (?, ?, ?)',
-          args: [id, puzzleId, position],
+        ...puzzles.map((puzzle, position) => ({
+          sql: 'INSERT INTO set_puzzles (set_id, puzzle_id, position, puzzle_payload) VALUES (?, ?, ?, ?)',
+          args: [id, puzzle.id, position, encodePuzzlePayload(puzzle)],
         })),
       ],
       'write',
@@ -468,7 +521,8 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
       return c.json({ done: true, run: summary } satisfies NextPuzzle);
 
     const round = summary.round;
-    const ids = await setPuzzleIds(db, String(set.id));
+    const rows = await setPuzzleRows(String(set.id));
+    const ids = rows.map(r => r.id);
     const order = seededShuffle(ids, `${String(run.seed)}:${round}`);
     const takenRes = await db.execute({
       sql: 'SELECT puzzle_id FROM attempts WHERE run_id = ? AND round = ?',
@@ -478,13 +532,35 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     const puzzleId = order.find(id => !taken.has(id));
     if (!puzzleId) return c.json({ done: true, run: summary } satisfies NextPuzzle);
 
-    const [puzzle] = await puzzlesByIds(db, [puzzleId]);
-    if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
-    const themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
+    const stored = rows.find(r => r.id === puzzleId)?.payload;
+    let puzzle = stored;
+    let themes = stored?.themes ?? [];
+    if (!puzzle) {
+      const [dbPuzzle] = await puzzlesByIds(db, [puzzleId]);
+      if (!dbPuzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+      puzzle = {
+        ...dbPuzzle,
+        popularity: null,
+        plays: null,
+        gameUrl: null,
+        openingTags: null,
+        themes: [],
+      };
+      themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
+    }
     return c.json({
       done: false,
       run: summary,
-      puzzle: { ...puzzle, themes, round, index: taken.size + 1, roundTotal: summary.setSize },
+      puzzle: {
+        id: puzzle.id,
+        fen: puzzle.fen,
+        moves: puzzle.moves,
+        rating: puzzle.rating,
+        themes,
+        round,
+        index: taken.size + 1,
+        roundTotal: summary.setSize,
+      },
     } satisfies NextPuzzle);
   });
 
@@ -510,10 +586,29 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
 
     // SEC-16: verify the played moves match the puzzle solution before
     // persisting the attempt or submitting it to Lichess.
-    const [puzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
-    if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+    const stored = await setPuzzlePayload(String(set.id), parsed.puzzleId);
+    let puzzle = stored;
+    if (!puzzle) {
+      const [dbPuzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
+      if (!dbPuzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+      puzzle = {
+        ...dbPuzzle,
+        popularity: null,
+        plays: null,
+        gameUrl: null,
+        openingTags: null,
+        themes: (await themesForPuzzles(db, [parsed.puzzleId])).get(parsed.puzzleId) ?? [],
+      };
+    }
     const moveError = validatePlayedMoves(puzzle.moves, parsed.result, parsed.moves, parsed.failedAtMove);
     if (moveError) return c.json({ error: moveError }, 422);
+
+    // Persist the played puzzle locally only when an attempt is submitted.
+    try {
+      await upsertPlayedPuzzle(db, puzzle);
+    } catch (err) {
+      console.warn('Failed to upsert played Woodpecker puzzle', err);
+    }
 
     const now = Date.now();
     const attemptId = randomUUID();

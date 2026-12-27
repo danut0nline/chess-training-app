@@ -10,15 +10,28 @@ import type { SolveNext, SolveOverview, SolveSession, SolveSessionSummary } from
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 // Puzzle solution used across this file; the user's moves are the odd-indexed
 // entries because the list starts with the opponent's setup move.
-const PUZZLE_MOVES = 'a1a2 a8a7';
-const USER_MOVES = ['a8a7'];
+const PUZZLE_MOVES = 'a2a3 a7a6';
+const USER_MOVES = ['a7a6'];
+const PUZZLE_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 const jsonOf = <T>(res: Response): Promise<T> => res.json() as Promise<T>;
+
+const batchPuzzle = (id: string, rating: number, theme: string) => ({
+  game: { id: `game${id.replace(/\D/g, '').padStart(4, '0')}`, pgn: '1. a3 a6' },
+  puzzle: {
+    id,
+    initialPly: 0,
+    solution: ['a7a6'],
+    rating,
+    themes: [theme],
+    plays: 100,
+  },
+});
 
 const addPuzzle = async (db: Db, id: string, rating: number, theme: string) => {
   await db.execute({
     sql: 'INSERT INTO puzzles (id, fen, moves, rating) VALUES (?, ?, ?, ?)',
-    args: [id, 'rk6/8/8/8/8/8/8/6K1 w - - 0 1', PUZZLE_MOVES, rating],
+    args: [id, PUZZLE_FEN, PUZZLE_MOVES, rating],
   });
   await db.execute({
     sql: 'INSERT INTO puzzle_themes (puzzle_id, theme) VALUES (?, ?)',
@@ -54,10 +67,24 @@ const setup = async (opts: { puzzles?: number } = {}) => {
     }
     if (url.includes('/game/export/'))
       return new Response('1. e4 e5 *', { headers: { 'Content-Type': 'application/x-chess-pgn' } });
-    if (url.includes('/api/puzzle/batch/mix')) {
-      const body = JSON.parse(String(init?.body ?? '{}')) as { solutions?: { id: string }[] };
-      state.submissions++;
-      return Response.json({ rounds: (body.solutions ?? []).map(s => ({ id: s.id })) });
+    const batchMatch = url.match(/\/api\/puzzle\/batch\/([^?]+)(?:\?|$)/);
+    if (batchMatch) {
+      // POST = submission sync; GET = fetch batch puzzles.
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { solutions?: { id: string }[] };
+        state.submissions++;
+        return Response.json({ rounds: (body.solutions ?? []).map(s => ({ id: s.id })) });
+      }
+      const angle = decodeURIComponent(batchMatch[1]);
+      const nb = Number(new URL(url).searchParams.get('nb') ?? '1');
+      const all = Array.from({ length: puzzleCount }, (_, i) => {
+        const n = i + 1;
+        return batchPuzzle(`p${n}`, 1450 + (n - 1) * 5, n % 2 ? 'fork' : 'pin');
+      });
+      void angle; // angle is passed by the server; mock returns a broad pool.
+      const pool = all;
+      // Return enough candidates so lazy one-by-one selection can skip already-used ids.
+      return Response.json({ puzzles: pool.slice(0, Math.max(nb, pool.length)), glicko: { rating: 1500, deviation: 50 } });
     }
     return Response.json({ error: 'unexpected' }, { status: 500 });
   });
@@ -196,11 +223,7 @@ describe('puzzle solving api', () => {
   });
 
   it('retrieves the original Lichess game from a game URL only for a puzzle in the user session', async () => {
-    const { app, db, cookie, fetchMock } = await setup({ puzzles: 1 });
-    await db.execute({
-      sql: 'UPDATE puzzles SET game_url = ? WHERE id = ?',
-      args: ['https://lichess.org/game/787zsVup/black#48', 'p1'],
-    });
+    const { app, cookie, fetchMock } = await setup({ puzzles: 1 });
     const created = await startSolveSession(app, cookie, { selection: 'random', mode: 'normal' });
     const session = await jsonOf<SolveSessionSummary>(created);
     await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
@@ -212,11 +235,11 @@ describe('puzzle solving api', () => {
     );
     expect(response.pgn).toBe('1. e4 e5 *');
     const gameRequest = fetchMock.mock.calls.find(([input]) =>
-      String(input).includes('/game/export/787zsVup'),
+      String(input).includes('/game/export/game0001'),
     );
     expect(gameRequest).toBeTruthy();
     expect(String(gameRequest?.[0])).toBe(
-      'https://lichess.org/game/export/787zsVup?clocks=false&evals=false&opening=false',
+      'https://lichess.org/game/export/game0001?clocks=false&evals=false&opening=false',
     );
     expect(gameRequest?.[1]?.headers).toEqual({ Accept: 'application/x-chess-pgn' });
 
@@ -447,5 +470,39 @@ describe('puzzle solving api', () => {
       moves: USER_MOVES,
     });
     expect(attempted.status).toBe(404);
+  });
+
+  it('stores payload on next and upserts puzzle only when an attempt is submitted', async () => {
+    const { app, db, cookie } = await setup({ puzzles: 2 });
+    // Remove seeded puzzles to prove /next uses batch payload, not local DB selection.
+    await db.execute('DELETE FROM puzzle_themes');
+    await db.execute('DELETE FROM puzzles');
+
+    const res = await startSolveSession(app, cookie, { selection: 'random', mode: 'normal' });
+    const session = await jsonOf<SolveSessionSummary>(res);
+    const next = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
+    expect(next.done).toBe(false);
+    const puzzleId = next.puzzle!.id;
+
+    const before = await db.execute({ sql: 'SELECT COUNT(*) AS n FROM puzzles WHERE id = ?', args: [puzzleId] });
+    expect(Number(before.rows[0]?.n ?? 0)).toBe(0);
+
+    const stored = await db.execute({
+      sql: 'SELECT puzzle_payload FROM solve_session_items WHERE session_id = ? AND puzzle_id = ?',
+      args: [session.id, puzzleId],
+    });
+    expect(stored.rows[0]?.puzzle_payload).toBeTruthy();
+
+    const attempt = await postJson(app, cookie, `/api/solve/sessions/${session.id}/attempts`, {
+      puzzleId,
+      durationMs: 1000,
+      result: 'solved',
+      movesPlayed: 1,
+      moves: USER_MOVES,
+    });
+    expect(attempt.status).toBe(200);
+
+    const after = await db.execute({ sql: 'SELECT COUNT(*) AS n FROM puzzles WHERE id = ?', args: [puzzleId] });
+    expect(Number(after.rows[0]?.n ?? 0)).toBe(1);
   });
 });
