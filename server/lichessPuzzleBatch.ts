@@ -6,6 +6,7 @@ import { themesForPuzzles } from './puzzles.ts';
 import type { PuzzleRow } from './puzzles.ts';
 import { recordBatchRefreshHint, type BatchRefreshHint } from './batchRefreshContext.ts';
 import { cacheLichessGamePgns, type GamePgnCacheEntry } from './lichessGame.ts';
+import type { WoodpeckerDifficulty } from '../shared/woodpecker.ts';
 
 export interface PuzzlePayload extends PuzzleRow {
   popularity: number | null;
@@ -43,7 +44,7 @@ export interface PuzzleBatchResponse {
   glicko?: { rating?: number; deviation?: number; provisional?: boolean };
 }
 
-export type BatchDifficulty = 'easiest' | 'easier' | 'normal' | 'harder' | 'hardest';
+export type BatchDifficulty = WoodpeckerDifficulty;
 
 export interface PuzzleBatchOptions {
   angle: string;
@@ -80,6 +81,9 @@ interface BatchCacheRow {
 
 const REFRESH_LOCK_MS = 30_000;
 const REFRESH_COOLDOWN_MS = 30_000;
+// Lichess returns at most 50 puzzles per batch call; larger requests are split.
+const LICHESS_BATCH_MAX_NB = 50;
+const MAX_BATCH_NB = 500;
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -175,7 +179,7 @@ export function encodePuzzlePayload(payload: PuzzlePayload): string {
 
 const normalizeOptions = (opts: PuzzleBatchOptions): NormalizedBatchOptions => ({
   angle: (opts.angle || 'mix').trim() || 'mix',
-  nb: Math.max(1, Math.min(50, Math.floor(opts.nb))),
+  nb: Math.max(1, Math.min(MAX_BATCH_NB, Math.floor(Number.isFinite(opts.nb) ? opts.nb : 1))),
   difficulty: opts.difficulty ?? 'normal',
   ...(opts.difficulty === undefined ? {} : { requestDifficulty: opts.difficulty }),
   excludeIds: [...new Set((opts.excludeIds ?? []).filter(Boolean))],
@@ -422,15 +426,16 @@ const persistBatchToCache = async (
   now: number,
 ): Promise<void> => {
   if (!payloads.length) return;
+  // Persist every returned puzzle to the library, even if it is played,
+  // duplicated across calls, or not selected for a set.
+  const allPayloads = uniquePuzzlePayloads(payloads);
   const played = await playedPuzzleIds(
     db,
     userId,
-    payloads.map(payload => payload.id),
+    allPayloads.map(payload => payload.id),
   );
-  // Played puzzles are filtered out before serving and removed from the cache,
-  // so only unplayed candidates need puzzle/theme upserts and cache rows.
-  const unplayed = uniquePuzzlePayloads(payloads.filter(payload => !played.has(payload.id)));
-  const statements: Statement[] = buildPuzzleUpsertStatements(unplayed);
+  const unplayed = allPayloads.filter(payload => !played.has(payload.id));
+  const statements: Statement[] = buildPuzzleUpsertStatements(allPayloads);
   for (const chunk of chunksOf(unplayed, CACHE_UPSERT_CHUNK_SIZE)) {
     statements.push({
       sql: `INSERT INTO lichess_batch_cache (user_id, angle, difficulty, puzzle_id, fetched_at)
@@ -499,6 +504,50 @@ const fetchPuzzleBatchFromLichess = async (
   return out;
 };
 
+// Fetches up to opts.nb unplayed, excluded-free puzzles using multiple Lichess
+// batch calls when needed. Every mapped puzzle from every response is returned
+// for persistence, including played, duplicate, and over-fetched candidates.
+const fetchFreshPuzzlePayloads = async (
+  db: Db,
+  config: Config,
+  userId: string,
+  fetchImpl: typeof fetch,
+  opts: NormalizedBatchOptions,
+): Promise<PuzzlePayload[]> => {
+  const exclude = new Set(opts.excludeIds);
+  const seen = new Set<string>();
+  const usefulIds = new Set<string>();
+  const allFetched: PuzzlePayload[] = [];
+  const maxCalls = Math.max(1, Math.ceil(opts.nb / LICHESS_BATCH_MAX_NB) * 3);
+  for (let call = 0; call < maxCalls && usefulIds.size < opts.nb; call++) {
+    const requestNb = Math.min(LICHESS_BATCH_MAX_NB, opts.nb - usefulIds.size);
+    const fresh = await fetchPuzzleBatchFromLichess(db, config, userId, fetchImpl, {
+      ...opts,
+      nb: requestNb,
+    });
+    if (!fresh.length) break;
+    allFetched.push(...fresh);
+
+    const newIds: string[] = [];
+    for (const payload of fresh) {
+      if (seen.has(payload.id)) continue;
+      seen.add(payload.id);
+      newIds.push(payload.id);
+    }
+    if (!newIds.length) break;
+
+    const played = await playedPuzzleIds(db, userId, newIds);
+    let addedUseful = 0;
+    for (const id of newIds) {
+      if (exclude.has(id) || played.has(id) || usefulIds.has(id)) continue;
+      usefulIds.add(id);
+      addedUseful++;
+    }
+    if (addedUseful === 0 || fresh.length < requestNb) break;
+  }
+  return allFetched;
+};
+
 export async function fetchPuzzleBatch(
   db: Db,
   config: Config,
@@ -510,7 +559,7 @@ export async function fetchPuzzleBatch(
   const cached = await readCachedBatchPuzzles(db, userId, normalized);
   if (cached.length >= normalized.nb) return cached;
 
-  if (cached.length > 0) {
+  if (cached.length > 0 && normalized.nb <= LICHESS_BATCH_MAX_NB) {
     recordBatchRefreshHint({
       angle: normalized.angle,
       ...(normalized.requestDifficulty ? { difficulty: normalized.requestDifficulty } : {}),
@@ -519,7 +568,17 @@ export async function fetchPuzzleBatch(
     return cached;
   }
 
-  const fresh = await fetchPuzzleBatchFromLichess(db, config, userId, fetchImpl, normalized);
+  // Large requests (e.g. 100-puzzle sets) need their full remaining count now,
+  // so top up a partial cache synchronously instead of returning a short set.
+  const fetchOpts =
+    cached.length > 0
+      ? {
+          ...normalized,
+          nb: normalized.nb - cached.length,
+          excludeIds: [...new Set([...normalized.excludeIds, ...cached.map(p => p.id)])],
+        }
+      : normalized;
+  const fresh = await fetchFreshPuzzlePayloads(db, config, userId, fetchImpl, fetchOpts);
   await persistBatchToCache(db, userId, normalized, fresh, Date.now());
   return readCachedBatchPuzzles(db, userId, normalized);
 }
@@ -580,7 +639,11 @@ export async function refreshPuzzleBatchCache(
         summary.skipped++;
         continue;
       }
-      const fresh = await fetchPuzzleBatchFromLichess(db, config, userId, fetchImpl, normalized);
+      const fresh = await fetchFreshPuzzlePayloads(db, config, userId, fetchImpl, {
+        ...normalized,
+        nb: normalized.nb - cached.length,
+        excludeIds: [...new Set([...normalized.excludeIds, ...cached.map(payload => payload.id)])],
+      });
       await persistBatchToCache(db, userId, normalized, fresh, Date.now());
       summary.refreshed++;
     } catch (err) {

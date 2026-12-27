@@ -120,8 +120,7 @@ export class WoodpeckerRunPage extends PuzzleRunCore {
       const set = await apiPost<WoodpeckerSet>('/sets', {
         name: `${data.set.name} - focus`,
         themes: report.weaknesses.slice(0, 3).map(w => w.theme),
-        ratingMin: data.set.ratingMin,
-        ratingMax: data.set.ratingMax,
+        difficulty: data.set.difficulty,
         puzzleCount: data.set.puzzleCount,
         repetitions: data.set.repetitions,
         mode: data.set.mode,

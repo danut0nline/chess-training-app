@@ -369,7 +369,7 @@ describe('Stats page', () => {
     await vi.waitFor(() => expect(fetchStatsDashboard).toHaveBeenCalledWith(7, false));
   });
 
-  it('creates three 100-puzzle Woodpecker sets at current, +500 and +1000 ratings from the top 5 improvement areas', async () => {
+  it('creates three 100-puzzle Woodpecker sets at normal, harder and hardest difficulty from the top 5 improvement areas', async () => {
     const dashboard: PuzzleDashboard = {
       days: 30,
       global: {
@@ -423,13 +423,16 @@ describe('Stats page', () => {
 
     await vi.waitFor(() => expect(apiPost).toHaveBeenCalledOnce());
     const themes = ['fork', 'pin', 'skewer', 'trappedPiece', 'kingsideAttack'];
-    const expected = [2000, 2500, 3000];
+    const expected = [
+      { difficulty: 'normal', label: 'Normal' },
+      { difficulty: 'harder', label: 'Harder' },
+      { difficulty: 'hardest', label: 'Hardest' },
+    ] as const;
     expect(apiPost).toHaveBeenCalledWith('/sets/bulk', {
-      sets: expected.map(ratingMax => ({
-        name: `Lichess improvement areas (30 days) up to ${ratingMax}`,
+      sets: expected.map(({ difficulty, label }) => ({
+        name: `Lichess improvement areas (30 days) - ${label}`,
         themes,
-        ratingMin: 0,
-        ratingMax,
+        difficulty,
         puzzleCount: 100,
         repetitions: 4,
       })),

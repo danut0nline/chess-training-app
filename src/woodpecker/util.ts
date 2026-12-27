@@ -1,8 +1,11 @@
-import { THEMES } from '../../shared/woodpecker';
+import { THEMES, WOODPECKER_DIFFICULTIES } from '../../shared/woodpecker';
 
 const labels = new Map(THEMES.map(t => [t.id, t.label]));
+const difficultyLabels = new Map<string, string>(WOODPECKER_DIFFICULTIES.map(d => [d.id, d.label]));
 
 export const themeLabel = (id: string): string => labels.get(id) ?? id;
+
+export const difficultyLabel = (id: string): string => difficultyLabels.get(id) ?? id;
 
 export const formatDuration = (ms: number): string => {
   const total = Math.max(0, Math.round(ms / 1000));

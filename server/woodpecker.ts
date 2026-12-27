@@ -26,7 +26,7 @@ import {
   upsertPlayedPuzzle,
   type PuzzlePayload,
 } from './lichessPuzzleBatch.ts';
-import { THEMES } from '../shared/woodpecker.ts';
+import { isWoodpeckerDifficulty, THEMES, WOODPECKER_DIFFICULTIES } from '../shared/woodpecker.ts';
 import type {
   AttemptInput,
   CreateSetInput,
@@ -35,6 +35,7 @@ import type {
   RoundStat,
   Run,
   WeaknessList,
+  WoodpeckerDifficulty,
   WoodpeckerMode,
   WoodpeckerSetListItem,
   WoodpeckerSet,
@@ -57,8 +58,7 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     id: String(row.id),
     name: String(row.name),
     themes: JSON.parse(String(row.themes)) as string[],
-    ratingMin: Number(row.rating_min),
-    ratingMax: Number(row.rating_max),
+    difficulty: parseSetDifficulty(row.difficulty),
     puzzleCount: Number(row.puzzle_count),
     repetitions: Number(row.repetitions),
     mode: parseSetMode(row.mode),
@@ -240,7 +240,8 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     try {
       rating = await fetchPuzzleRating(db, config, userId, fetchImpl);
       if (rating === undefined)
-        ratingError = 'Your Lichess account has no puzzle rating yet, so the rating range was not prefilled.';
+        ratingError =
+          'Your Lichess account has no puzzle rating yet, so difficulty cannot be shown relative to it.';
     } catch (err) {
       ratingError = err instanceof Error ? err.message : String(err);
       needsReconnect = err instanceof ReconnectError;
@@ -368,7 +369,7 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
       puzzles = await fetchPuzzleBatch(db, config, c.get('user').id, fetchImpl, {
         angle,
         nb: parsed.puzzleCount,
-        difficulty: 'normal',
+        difficulty: parsed.difficulty,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to fetch puzzles from Lichess';
@@ -389,15 +390,14 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     await db.batch(
       [
         {
-          sql: `INSERT INTO sets (id, user_id, name, themes, rating_min, rating_max, puzzle_count, repetitions, mode, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          sql: `INSERT INTO sets (id, user_id, name, themes, difficulty, puzzle_count, repetitions, mode, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           args: [
             id,
             c.get('user').id,
             parsed.name,
             JSON.stringify(parsed.themes),
-            parsed.ratingMin,
-            parsed.ratingMax,
+            parsed.difficulty,
             puzzles.length,
             parsed.repetitions,
             parsed.mode,
@@ -426,9 +426,12 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     const fetchOptionsFor = (input: CreateSetInput) => ({
       angle: input.themes.length === 1 ? input.themes[0]! : 'mix',
       nb: input.puzzleCount,
-      difficulty: 'normal' as const,
+      difficulty: input.difficulty,
     });
-    const fetchKeyOf = (input: CreateSetInput) => `${fetchOptionsFor(input).angle}:${input.puzzleCount}`;
+    const fetchKeyOf = (input: CreateSetInput) => {
+      const options = fetchOptionsFor(input);
+      return `${options.angle}:${options.nb}:${options.difficulty}`;
+    };
     const batches = new Map<string, PuzzlePayload[]>();
     try {
       for (const key of new Set(parsed.sets.map(fetchKeyOf))) {
@@ -468,15 +471,14 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     });
     const statements: Array<{ sql: string; args: (string | number | null)[] }> = [
       {
-        sql: `INSERT INTO sets (id, user_id, name, themes, rating_min, rating_max, puzzle_count, repetitions, mode, created_at)
-              VALUES ${rows.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
+        sql: `INSERT INTO sets (id, user_id, name, themes, difficulty, puzzle_count, repetitions, mode, created_at)
+              VALUES ${rows.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
         args: rows.flatMap(row => [
           row.id,
           userId,
           row.input.name,
           JSON.stringify(row.input.themes),
-          row.input.ratingMin,
-          row.input.ratingMax,
+          row.input.difficulty,
           row.puzzles.length,
           row.input.repetitions,
           row.input.mode,
@@ -847,6 +849,9 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
 const parseSetMode = (value: unknown): WoodpeckerMode =>
   value === 'completeCalculation' ? 'completeCalculation' : 'normal';
 
+const parseSetDifficulty = (value: unknown): WoodpeckerDifficulty =>
+  isWoodpeckerDifficulty(value) ? value : 'normal';
+
 const MAX_BULK_SETS = 10;
 const SET_PUZZLE_INSERT_CHUNK_SIZE = 200;
 
@@ -878,10 +883,14 @@ const validateCreateSet = (body: unknown): CreateSetInput | { error: string } =>
   const themes = Array.isArray(b.themes) ? b.themes.filter((t): t is string => typeof t === 'string') : [];
   const known = new Set(THEMES.map(t => t.id));
   if (themes.some(t => !known.has(t))) return { error: 'Unknown theme' };
-  const ratingMin = b.ratingMin === undefined ? 0 : toInt(b.ratingMin, 0);
-  const ratingMax = b.ratingMax === undefined ? 4000 : toInt(b.ratingMax, 0);
-  if (ratingMin === undefined || ratingMax === undefined || ratingMin > ratingMax)
-    return { error: 'Rating range must be 0-4000 with min <= max' };
+  let difficulty: WoodpeckerDifficulty = 'normal';
+  if (b.difficulty !== undefined) {
+    if (!isWoodpeckerDifficulty(b.difficulty))
+      return {
+        error: `Difficulty must be one of ${WOODPECKER_DIFFICULTIES.map(option => option.id).join(', ')}`,
+      };
+    difficulty = b.difficulty;
+  }
   const puzzleCount = b.puzzleCount === undefined ? 20 : toInt(b.puzzleCount, 0);
   if (puzzleCount === undefined || puzzleCount < 1 || puzzleCount > MAX_SET_SIZE)
     return { error: `Puzzle count must be 1-${MAX_SET_SIZE}` };
@@ -897,8 +906,7 @@ const validateCreateSet = (body: unknown): CreateSetInput | { error: string } =>
   return {
     name,
     themes: [...new Set(themes)],
-    ratingMin,
-    ratingMax,
+    difficulty,
     puzzleCount,
     repetitions,
     mode,

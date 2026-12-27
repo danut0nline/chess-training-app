@@ -191,8 +191,7 @@ describe('woodpecker', () => {
         body: JSON.stringify({
           name: 'Forks',
           themes: ['fork'],
-          ratingMin: 1000,
-          ratingMax: 2000,
+          difficulty: 'normal',
           puzzleCount: 4,
           repetitions: 2,
         }),
@@ -323,8 +322,7 @@ describe('woodpecker', () => {
         body: JSON.stringify({
           name: 'Forks',
           themes: ['fork'],
-          ratingMin: 0,
-          ratingMax: 4000,
+          difficulty: 'normal',
           puzzleCount: 3,
           repetitions: 2,
         }),
@@ -427,8 +425,7 @@ describe('woodpecker', () => {
         body: JSON.stringify({
           name: 'Alice set',
           themes: [],
-          ratingMin: 1000,
-          ratingMax: 2000,
+          difficulty: 'normal',
           puzzleCount: 2,
           repetitions: 1,
         }),
@@ -471,14 +468,13 @@ describe('woodpecker', () => {
     const normalRes = await createSet({
       name: 'Normal set',
       themes: [],
-      ratingMin: 1000,
-      ratingMax: 2000,
       puzzleCount: 1,
       repetitions: 1,
     });
     expect(normalRes.status).toBe(201);
     const normalSet = await jsonOf<WoodpeckerSet>(normalRes);
     expect(normalSet.mode).toBe('normal');
+    expect(normalSet.difficulty).toBe('normal');
     const normalRun = await jsonOf<Run>(
       await app.request(
         `http://localhost/api/woodpecker/sets/${normalSet.id}/runs`,
@@ -494,8 +490,7 @@ describe('woodpecker', () => {
     const completeRes = await createSet({
       name: 'Complete calculation set',
       themes: [],
-      ratingMin: 1000,
-      ratingMax: 2000,
+      difficulty: 'hardest',
       puzzleCount: 1,
       repetitions: 1,
       mode: 'completeCalculation',
@@ -503,10 +498,12 @@ describe('woodpecker', () => {
     expect(completeRes.status).toBe(201);
     const completeSet = await jsonOf<WoodpeckerSet>(completeRes);
     expect(completeSet.mode).toBe('completeCalculation');
+    expect(completeSet.difficulty).toBe('hardest');
     const completeDetail = await jsonOf<{ set: WoodpeckerSet }>(
       await app.request(`http://localhost/api/woodpecker/sets/${completeSet.id}`, authed(cookie)),
     );
     expect(completeDetail.set.mode).toBe('completeCalculation');
+    expect(completeDetail.set.difficulty).toBe('hardest');
     const completeRun = await jsonOf<Run>(
       await app.request(
         `http://localhost/api/woodpecker/sets/${completeSet.id}/runs`,
@@ -522,31 +519,37 @@ describe('woodpecker', () => {
     const invalid = await createSet({
       name: 'Invalid mode',
       themes: [],
-      ratingMin: 1000,
-      ratingMax: 2000,
       puzzleCount: 1,
       repetitions: 1,
       mode: 'blitz',
     });
     expect(invalid.status).toBe(422);
+
+    const invalidDifficulty = await createSet({
+      name: 'Invalid difficulty',
+      themes: [],
+      difficulty: 'strong',
+      puzzleCount: 1,
+      repetitions: 1,
+    });
+    expect(invalidDifficulty.status).toBe(422);
   });
 
-  it('bulk-creates improvement sets with one shared Lichess batch fetch', async () => {
+  it('bulk-creates improvement sets for each difficulty tier', async () => {
     const { app, db, fetchMock } = await setup();
     const cookie = await login(app);
     const themes = ['fork', 'pin'];
-    const ratingLimits = [2000, 2500, 3000];
+    const difficulties = ['normal', 'harder', 'hardest'] as const;
     const res = await app.request(
       'http://localhost/api/woodpecker/sets/bulk',
       authed(cookie, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          sets: ratingLimits.map(ratingMax => ({
-            name: `Improvement up to ${ratingMax}`,
+          sets: difficulties.map(difficulty => ({
+            name: `Improvement - ${difficulty}`,
             themes,
-            ratingMin: 0,
-            ratingMax,
+            difficulty,
             puzzleCount: 4,
             repetitions: 4,
           })),
@@ -556,16 +559,17 @@ describe('woodpecker', () => {
     expect(res.status).toBe(201);
     const sets = await jsonOf<WoodpeckerSet[]>(res);
     expect(sets).toHaveLength(3);
-    expect(sets.map(set => set.ratingMax)).toEqual(ratingLimits);
-    expect(sets.map(set => set.name)).toEqual(
-      ratingLimits.map(ratingMax => `Improvement up to ${ratingMax}`),
-    );
+    expect(sets.map(set => set.difficulty)).toEqual(difficulties);
+    expect(sets.map(set => set.name)).toEqual(difficulties.map(difficulty => `Improvement - ${difficulty}`));
     expect(sets.every(set => set.puzzleCount === 4 && set.themes.length === 2)).toBe(true);
 
     const batchFetches = fetchMock.mock.calls.filter(([input]) =>
       String(input).includes('/api/puzzle/batch/'),
     );
-    expect(batchFetches).toHaveLength(1);
+    expect(batchFetches).toHaveLength(3);
+    expect(batchFetches.map(([input]) => new URL(String(input)).searchParams.get('difficulty'))).toEqual(
+      difficulties,
+    );
     const setPuzzles = await db.execute('SELECT COUNT(*) AS n FROM set_puzzles');
     expect(Number(setPuzzles.rows[0]?.n)).toBe(12);
 
@@ -596,8 +600,7 @@ describe('woodpecker', () => {
         body: JSON.stringify({
           name: 'Swallowtail mate set',
           themes: ['swallowstailMate'],
-          ratingMin: 0,
-          ratingMax: 4000,
+          difficulty: 'normal',
           puzzleCount: 1,
           repetitions: 1,
         }),

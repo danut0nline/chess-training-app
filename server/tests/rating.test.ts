@@ -680,8 +680,8 @@ describe('app puzzle rating', () => {
     });
     await db.execute({
       sql: `INSERT INTO sets
-              (id, user_id, name, themes, rating_min, rating_max, puzzle_count, repetitions, mode, created_at)
-            VALUES ('set-1', 'alice', 'set', '[]', 0, 4000, 1, 1, 'completeCalculation', ?)`,
+              (id, user_id, name, themes, difficulty, puzzle_count, repetitions, mode, created_at)
+            VALUES ('set-1', 'alice', 'set', '[]', 'normal', 1, 1, 'completeCalculation', ?)`,
       args: [now],
     });
     await db.execute({

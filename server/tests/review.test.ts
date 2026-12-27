@@ -351,8 +351,7 @@ describe('review api', () => {
           body: JSON.stringify({
             name: 'Review source',
             themes: [],
-            ratingMin: 0,
-            ratingMax: 4000,
+            difficulty: 'normal',
             puzzleCount: 1,
             repetitions: 1,
           }),

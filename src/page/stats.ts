@@ -8,7 +8,7 @@ import { timeFormat } from '../view/util';
 import { statCard } from '../view/components';
 import { errorMessage } from '../util';
 import { apiPost } from '../woodpecker/api';
-import { formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
+import { difficultyLabel, formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
 import { fetchStatsDashboard, StatsApiError } from '../stats/api';
 import { LICHESS_DASHBOARD_DAYS } from '../../shared/lichess';
 import type { PuzzlePerformance, StatsDashboard } from '../../shared/lichess';
@@ -88,14 +88,12 @@ export class StatsPage {
     this.redraw();
     try {
       const themes = improvement.slice(0, 5).map(t => t.key);
-      const currentRating = Math.max(0, Math.round(this.data?.dashboard.global.performance ?? 0));
-      const ratingLimits = [0, 500, 1000].map(offset => Math.min(4000, currentRating + offset));
+      const difficulties = ['normal', 'harder', 'hardest'] as const;
       await apiPost<WoodpeckerSet[]>('/sets/bulk', {
-        sets: ratingLimits.map(ratingMax => ({
-          name: `Lichess improvement areas (${this.days} days) up to ${ratingMax}`,
+        sets: difficulties.map(difficulty => ({
+          name: `Lichess improvement areas (${this.days} days) - ${difficultyLabel(difficulty)}`,
           themes,
-          ratingMin: 0,
-          ratingMax,
+          difficulty,
           puzzleCount: 100,
           repetitions: 4,
         })),

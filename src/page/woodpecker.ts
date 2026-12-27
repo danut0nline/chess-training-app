@@ -8,13 +8,19 @@ import * as form from '../view/form';
 import { href } from '../view/util';
 import { errorMessage } from '../util';
 import { apiGet, apiPost } from '../woodpecker/api';
-import { formatPercent, themeLabel } from '../woodpecker/util';
+import { difficultyLabel, formatPercent, themeLabel } from '../woodpecker/util';
 import { progressBar } from '../view/components';
-import { THEMES, WOODPECKER_MODES } from '../../shared/woodpecker';
+import {
+  isWoodpeckerDifficulty,
+  THEMES,
+  WOODPECKER_DIFFICULTIES,
+  WOODPECKER_MODES,
+} from '../../shared/woodpecker';
 import type {
   LibraryInfo,
   Weakness,
   WeaknessList,
+  WoodpeckerDifficulty,
   WoodpeckerSet,
   WoodpeckerSetListItem,
   WoodpeckerSetProgress,
@@ -33,15 +39,13 @@ export class Woodpecker {
   busy = false;
   createOpen = false;
   themeSource: ThemeSource = 'manual';
+  difficulty: WoodpeckerDifficulty = 'normal';
   weaknesses?: Weakness[];
   weaknessRating?: number;
   weaknessRatingError?: string;
   weaknessNeedsReconnect = false;
   weaknessLoadError?: string;
   loadingWeaknesses = false;
-  ratingMin = '1000';
-  ratingMax = '2000';
-  ratingTouched = false;
 
   constructor(app: App) {
     this.app = app;
@@ -67,12 +71,15 @@ export class Woodpecker {
   openCreate = () => {
     this.createOpen = true;
     this.themeSource = 'manual';
+    this.difficulty = 'normal';
     this.error = undefined;
-    this.ratingTouched = false;
-    this.ratingMin = '1000';
-    this.ratingMax = '2000';
     void this.loadWeaknesses();
     this.redraw();
+  };
+
+  onDifficultyChange = (event: Event) => {
+    const value = (event.target as HTMLSelectElement | null)?.value;
+    if (isWoodpeckerDifficulty(value)) this.difficulty = value;
   };
 
   closeCreate = () => {
@@ -87,10 +94,6 @@ export class Woodpecker {
     this.redraw();
   };
 
-  onRatingInput = () => {
-    this.ratingTouched = true;
-  };
-
   loadWeaknesses = async () => {
     if (this.loadingWeaknesses) return;
     this.loadingWeaknesses = true;
@@ -102,10 +105,6 @@ export class Woodpecker {
       this.weaknessRating = data.rating;
       this.weaknessRatingError = data.ratingError;
       this.weaknessNeedsReconnect = Boolean(data.needsReconnect);
-      if (data.ratingMin !== undefined && data.ratingMax !== undefined && !this.ratingTouched) {
-        this.ratingMin = String(data.ratingMin);
-        this.ratingMax = String(data.ratingMax);
-      }
     } catch (err) {
       this.weaknessLoadError = errorMessage(err);
     }
@@ -122,8 +121,7 @@ export class Woodpecker {
       const set = await apiPost<WoodpeckerSet>('/sets', {
         name: String(data.get('name') ?? ''),
         themes: data.getAll('themes').map(String),
-        ratingMin: Number(data.get('ratingMin')),
-        ratingMax: Number(data.get('ratingMax')),
+        difficulty: String(data.get('difficulty') ?? 'normal'),
         puzzleCount: Number(data.get('puzzleCount')),
         repetitions: Number(data.get('repetitions')),
         mode: String(data.get('mode') ?? 'normal'),
@@ -250,8 +248,28 @@ export class Woodpecker {
         this.themeSource === 'manual' ? this.renderThemeSelect() : this.renderWeaknessPicker(),
       ]),
       h('div.row', [
-        this.renderRatingInput('ratingMin', 'Min rating', this.ratingMin),
-        this.renderRatingInput('ratingMax', 'Max rating', this.ratingMax),
+        h('div.col', [
+          form.label('Difficulty', 'difficulty'),
+          h(
+            'select#difficulty.form-select',
+            {
+              attrs: { name: 'difficulty' },
+              on: { change: this.onDifficultyChange },
+            },
+            WOODPECKER_DIFFICULTIES.map(option =>
+              h(
+                'option',
+                {
+                  attrs: {
+                    value: option.id,
+                    ...(option.id === this.difficulty ? { selected: 'selected' } : {}),
+                  },
+                },
+                option.label,
+              ),
+            ),
+          ),
+        ]),
         h('div.col', [
           form.label('Puzzles', 'puzzleCount'),
           form.input('puzzleCount', { tpe: 'number', value: '20', required: true }),
@@ -362,20 +380,8 @@ export class Woodpecker {
           : undefined,
       ]);
     if (this.weaknessRating === undefined) return undefined;
-    return h(
-      'p.form-text',
-      `Rating range prefilled from your Lichess puzzle rating (${this.weaknessRating}).`,
-    );
+    return h('p.form-text', `Lichess difficulty is relative to your puzzle rating (${this.weaknessRating}).`);
   };
-
-  renderRatingInput = (id: 'ratingMin' | 'ratingMax', label: string, value: string) =>
-    h('div.col', [
-      form.label(label, id),
-      h(`input#${id}.form-control`, {
-        attrs: { name: id, type: 'number', value, required: true },
-        on: { input: this.onRatingInput },
-      }),
-    ]);
 
   renderSets = () => {
     if (this.sets === undefined) return h('div.m-5', h('div.spinner-border', { attrs: { role: 'status' } }));
@@ -398,7 +404,7 @@ export class Woodpecker {
               ...(set.themes.length
                 ? set.themes.map(t => h('span.badge.text-bg-secondary.me-1', themeLabel(t)))
                 : [h('span.badge.text-bg-secondary.me-1', 'All themes')]),
-              h('span.text-body-secondary', ` rating ${set.ratingMin}-${set.ratingMax}`),
+              h('span.text-body-secondary', ` ${difficultyLabel(set.difficulty)} difficulty`),
               set.mode === 'completeCalculation'
                 ? h('span.badge.text-bg-info.ms-2', 'Complete calculation')
                 : undefined,

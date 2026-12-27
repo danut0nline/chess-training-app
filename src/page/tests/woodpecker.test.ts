@@ -75,9 +75,26 @@ describe('Woodpecker set form', () => {
     const mode = form.querySelector<HTMLSelectElement>('select[name="mode"]')!;
     expect(mode.value).toBe('normal');
     expect([...mode.options].map(option => option.textContent)).toContain('Complete calculation');
+    const difficulty = form.querySelector<HTMLSelectElement>('select[name="difficulty"]')!;
+    expect(difficulty.value).toBe('normal');
+    expect([...difficulty.options].map(option => option.textContent)).toEqual([
+      'Easiest',
+      'Easier',
+      'Normal',
+      'Harder',
+      'Hardest',
+    ]);
+    expect([...difficulty.options].map(option => option.value)).toEqual([
+      'easiest',
+      'easier',
+      'normal',
+      'harder',
+      'hardest',
+    ]);
 
     form.querySelector<HTMLInputElement>('input[name="name"]')!.value = 'Calculation set';
     mode.value = 'completeCalculation';
+    difficulty.value = 'harder';
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 
     await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
@@ -86,6 +103,7 @@ describe('Woodpecker set form', () => {
       expect.objectContaining({
         name: 'Calculation set',
         mode: 'completeCalculation',
+        difficulty: 'harder',
         puzzleCount: 20,
         repetitions: 4,
       }),
@@ -93,7 +111,7 @@ describe('Woodpecker set form', () => {
     expect(navigate).toHaveBeenCalledWith('/endpoint/woodpecker/sets/set1');
   });
 
-  it('lists weaknesses ordered by score, preselects the top five and prefills the rating band', async () => {
+  it('lists weaknesses ordered by score and preselects the top five', async () => {
     mockGets({
       '/sets': [],
       '/library': { puzzles: 100, themes: [] },
@@ -107,8 +125,6 @@ describe('Woodpecker set form', () => {
           { theme: 'mateIn2', score: 40 },
         ],
         rating: 1500,
-        ratingMin: 1450,
-        ratingMax: 1650,
       },
     });
     vi.mocked(apiPost).mockResolvedValueOnce({ id: 'set2' } as WoodpeckerSet);
@@ -131,8 +147,10 @@ describe('Woodpecker set form', () => {
     ]);
     expect(boxes.slice(0, 5).every(box => box.checked)).toBe(true);
     expect(boxes[5].checked).toBe(false);
-    expect(document.querySelector<HTMLInputElement>('#ratingMin')!.value).toBe('1450');
-    expect(document.querySelector<HTMLInputElement>('#ratingMax')!.value).toBe('1650');
+    expect(document.querySelector<HTMLSelectElement>('#difficulty')!.value).toBe('normal');
+    expect(document.body.textContent).toContain(
+      'Lichess difficulty is relative to your puzzle rating (1500).',
+    );
 
     const form = document.querySelector<HTMLFormElement>('#endpoint-form')!;
     form.querySelector<HTMLInputElement>('input[name="name"]')!.value = 'Weakness set';
@@ -144,8 +162,7 @@ describe('Woodpecker set form', () => {
       expect.objectContaining({
         name: 'Weakness set',
         themes: ['fork', 'pin', 'skewer', 'hangingPiece', 'discoveredAttack'],
-        ratingMin: 1450,
-        ratingMax: 1650,
+        difficulty: 'normal',
       }),
     );
   });
@@ -157,8 +174,7 @@ describe('Woodpecker set form', () => {
           id: 'set1',
           name: 'Forks',
           themes: ['fork'],
-          ratingMin: 1000,
-          ratingMax: 2000,
+          difficulty: 'normal',
           puzzleCount: 20,
           repetitions: 4,
           mode: 'normal',
@@ -201,8 +217,7 @@ describe('Woodpecker set form', () => {
 
     await vi.waitFor(() => expect(document.body.textContent).toContain('Not enough solved puzzles yet'));
     expect(document.querySelectorAll('input[name="themes"][type="checkbox"]')).toHaveLength(0);
-    expect(document.querySelector<HTMLInputElement>('#ratingMin')!.value).toBe('1000');
-    expect(document.querySelector<HTMLInputElement>('#ratingMax')!.value).toBe('2000');
+    expect(document.querySelector<HTMLSelectElement>('#difficulty')!.value).toBe('normal');
     expect(document.body.textContent).toContain('Reconnect Lichess');
 
     buttonByText('Choose themes').click();

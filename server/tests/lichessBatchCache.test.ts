@@ -138,8 +138,7 @@ describe('Lichess batch DB cache', () => {
         body: JSON.stringify({
           name: 'Cache test',
           themes: [],
-          ratingMin: 0,
-          ratingMax: 4000,
+          difficulty: 'normal',
           puzzleCount: 2,
           repetitions: 1,
           mode: 'normal',
@@ -231,6 +230,117 @@ describe('Lichess batch DB cache', () => {
     });
     expect(exhausted.map(p => p.id).sort()).toEqual(['s1', 's2']);
     expect(state.batchCalls).toHaveLength(3);
+  });
+
+  it('fetches more than 50 puzzles with multiple Lichess calls and deduplicates', async () => {
+    const { db, config, state, fetchMock } = await setup();
+    const firstIds = Array.from({ length: 50 }, (_, i) => `m${i + 1}`);
+    const secondIds = [...Array.from({ length: 25 }, (_, i) => `m${i + 26}`), 'm101', 'm102'];
+    state.responses = [firstIds, secondIds];
+    const fetchImpl = fetchMock as unknown as typeof fetch;
+
+    const batch = await fetchPuzzleBatch(db, config, 'alice', fetchImpl, {
+      angle: 'mix',
+      nb: 100,
+      difficulty: 'normal',
+    });
+    expect(batch).toHaveLength(52);
+    expect(new Set(batch.map(p => p.id)).size).toBe(52);
+    expect(state.batchCalls).toHaveLength(2);
+    expect(state.batchCalls.map(url => new URL(url).searchParams.get('nb'))).toEqual(['50', '50']);
+
+    const puzzleCount = await db.execute('SELECT COUNT(*) AS n FROM puzzles');
+    expect(Number(puzzleCount.rows[0]?.n)).toBe(52);
+    const cacheCount = await db.execute('SELECT COUNT(*) AS n FROM lichess_batch_cache');
+    expect(Number(cacheCount.rows[0]?.n)).toBe(52);
+  });
+
+  it('creates a set larger than 50 puzzles using multiple Lichess batch calls', async () => {
+    const { app, db, state, cookie } = await setup();
+    state.responses = [
+      Array.from({ length: 50 }, (_, i) => `s${i + 1}`),
+      Array.from({ length: 50 }, (_, i) => `s${i + 51}`),
+    ];
+
+    const res = await app.request(
+      'http://localhost/api/woodpecker/sets',
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Large set',
+          themes: ['fork'],
+          difficulty: 'harder',
+          puzzleCount: 100,
+          repetitions: 1,
+          mode: 'normal',
+        }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    const set = await jsonOf<{ puzzleCount: number }>(res);
+    expect(set.puzzleCount).toBe(100);
+    expect(state.batchCalls).toHaveLength(2);
+    expect(state.batchCalls.map(url => new URL(url).searchParams.get('nb'))).toEqual(['50', '50']);
+    expect(state.batchCalls.map(url => new URL(url).searchParams.get('difficulty'))).toEqual([
+      'harder',
+      'harder',
+    ]);
+    const setPuzzles = await db.execute('SELECT COUNT(*) AS n FROM set_puzzles');
+    expect(Number(setPuzzles.rows[0]?.n)).toBe(100);
+    const puzzles = await db.execute('SELECT COUNT(*) AS n FROM puzzles');
+    expect(Number(puzzles.rows[0]?.n)).toBe(100);
+  });
+
+  it('persists all returned puzzles including played candidates', async () => {
+    const { db, config, state, fetchMock } = await setup();
+    await db.execute({
+      sql: `INSERT INTO review_attempts (id, user_id, puzzle_id, started_at, duration_ms, result, moves_played)
+            VALUES ('ra-played', 'alice', 'b1', ?, 1000, 'solved', 1)`,
+      args: [Date.now()],
+    });
+    state.responses = [['b1', 'b2']];
+
+    const batch = await fetchPuzzleBatch(db, config, 'alice', fetchMock as unknown as typeof fetch, {
+      angle: 'mix',
+      nb: 2,
+      difficulty: 'normal',
+    });
+    expect(batch.map(p => p.id)).toEqual(['b2']);
+
+    const puzzles = await db.execute('SELECT id FROM puzzles ORDER BY id');
+    expect(puzzles.rows.map(row => String(row.id))).toEqual(['b1', 'b2']);
+    const themes = await db.execute('SELECT DISTINCT puzzle_id FROM puzzle_themes ORDER BY puzzle_id');
+    expect(themes.rows.map(row => String(row.puzzle_id))).toEqual(['b1', 'b2']);
+    const cached = await db.execute('SELECT puzzle_id FROM lichess_batch_cache');
+    expect(cached.rows.map(row => String(row.puzzle_id))).toEqual(['b2']);
+  });
+
+  it('refreshes more than 50 hinted puzzles with multiple Lichess calls', async () => {
+    const { app, db, state, cookie } = await setup();
+    state.responses = [
+      Array.from({ length: 50 }, (_, i) => `r${i + 1}`),
+      Array.from({ length: 50 }, (_, i) => `r${i + 51}`),
+    ];
+    const hint = Buffer.from(JSON.stringify([{ angle: 'mix', nb: 100 }])).toString('base64url');
+
+    const res = await app.request(
+      'http://localhost/api/lichess-batch/refresh',
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh: hint }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(await jsonOf<{ refreshed: number; skipped: number; failed: number }>(res)).toEqual({
+      refreshed: 1,
+      skipped: 0,
+      failed: 0,
+    });
+    expect(state.batchCalls).toHaveLength(2);
+    const cacheCount = await db.execute('SELECT COUNT(*) AS n FROM lichess_batch_cache');
+    expect(Number(cacheCount.rows[0]?.n)).toBe(100);
   });
 
   it('marks puzzles from hanging and attacked-pieces exercises as played', async () => {

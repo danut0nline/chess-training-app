@@ -43,12 +43,13 @@ describe('migrations', () => {
   it('creates the sets table with normal default mode', async () => {
     const db = await createTestDb();
     await db.execute({
-      sql: `INSERT INTO sets (id, user_id, name, themes, rating_min, rating_max, puzzle_count, repetitions, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      args: ['set-1', 'user-1', 'Legacy set', '[]', 1000, 2000, 20, 4, 1],
+      sql: `INSERT INTO sets (id, user_id, name, themes, puzzle_count, repetitions, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      args: ['set-1', 'user-1', 'Legacy set', '[]', 20, 4, 1],
     });
 
-    const row = await db.execute({ sql: 'SELECT mode FROM sets WHERE id = ?', args: ['set-1'] });
+    const row = await db.execute({ sql: 'SELECT mode, difficulty FROM sets WHERE id = ?', args: ['set-1'] });
     expect(row.rows[0].mode).toBe('normal');
+    expect(row.rows[0].difficulty).toBe('normal');
   });
 });

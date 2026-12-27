@@ -166,7 +166,7 @@ export class Help {
           h('ul', [
             h('li', [
               h('strong', 'Create a set: '),
-              'pick themes, a rating range, the number of puzzles, repetitions and a mode.',
+              'pick themes, a Lichess puzzle difficulty, the number of puzzles, repetitions and a mode.',
             ]),
             h('li', [
               h('strong', 'Modes: '),

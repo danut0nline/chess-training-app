@@ -4,6 +4,24 @@ import type { PuzzleAttemptInput, PuzzleRunItem } from './puzzle';
 
 export type WoodpeckerMode = 'normal' | 'completeCalculation';
 
+export type WoodpeckerDifficulty = 'easiest' | 'easier' | 'normal' | 'harder' | 'hardest';
+
+export interface WoodpeckerDifficultyOption {
+  id: WoodpeckerDifficulty;
+  label: string;
+}
+
+export const WOODPECKER_DIFFICULTIES: WoodpeckerDifficultyOption[] = [
+  { id: 'easiest', label: 'Easiest' },
+  { id: 'easier', label: 'Easier' },
+  { id: 'normal', label: 'Normal' },
+  { id: 'harder', label: 'Harder' },
+  { id: 'hardest', label: 'Hardest' },
+];
+
+export const isWoodpeckerDifficulty = (value: unknown): value is WoodpeckerDifficulty =>
+  WOODPECKER_DIFFICULTIES.some(option => option.id === value);
+
 export interface WoodpeckerModeOption {
   id: WoodpeckerMode;
   label: string;
@@ -29,8 +47,7 @@ export interface WoodpeckerSet {
   id: string;
   name: string;
   themes: string[];
-  ratingMin: number;
-  ratingMax: number;
+  difficulty: WoodpeckerDifficulty;
   puzzleCount: number;
   repetitions: number;
   mode: WoodpeckerMode;
@@ -63,8 +80,7 @@ export interface WoodpeckerSetListItem extends WoodpeckerSet {
 export interface CreateSetInput {
   name: string;
   themes: string[];
-  ratingMin: number;
-  ratingMax: number;
+  difficulty: WoodpeckerDifficulty;
   puzzleCount: number;
   repetitions: number;
   mode: WoodpeckerMode;
@@ -228,7 +244,7 @@ export interface LibraryInfo {
 }
 
 // Ranked weakness list used when creating a weakness-focused set, plus the
-// Lichess rating band used to prefill the rating range when it is available.
+// Lichess puzzle rating used to explain relative difficulty when available.
 export interface WeaknessList {
   weaknesses: Weakness[];
   rating?: number;
