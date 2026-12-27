@@ -12,6 +12,7 @@ import { rankUserWeaknesses } from '../weaknesses.ts';
 import { completeWeeklyEndgame } from '../dailyPlan/endgame.ts';
 import { validateSettingsUpdate } from '../dailyPlan/validation.ts';
 import { fetchPuzzleBatch } from '../lichessPuzzleBatch.ts';
+import { waitForPendingSubmissionFlushes } from '../submissions.ts';
 
 vi.mock('../hangingExercises.ts', () => {
   let generated = 0;
@@ -137,6 +138,28 @@ const DATE = '2026-12-19';
 
 const jsonOf = <T>(res: Response): Promise<T> => res.json() as Promise<T>;
 
+const deferred = (): { promise: Promise<void>; resolve: () => void } => {
+  let resolve!: () => void;
+  const promise = new Promise<void>(r => {
+    resolve = r;
+  });
+  return { promise, resolve };
+};
+
+const withTimeout = async <T>(promise: Promise<T>, ms: number): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timed out waiting for attempt response')), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
+
 const addPuzzle = async (db: Db, id: string, rating: number, theme = 'fork') => {
   await db.execute({
     sql: 'INSERT INTO puzzles (id, fen, moves, rating, game_url) VALUES (?, ?, ?, ?, ?)',
@@ -174,6 +197,7 @@ const setup = async (opts: { puzzles?: number; inBand?: number } = {}) => {
     puzzleRating: 1500 as number | undefined | null,
     accountStatus: 200,
     submissions: 0,
+    submissionGate: undefined as Promise<void> | undefined,
   };
   const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
@@ -205,6 +229,7 @@ const setup = async (opts: { puzzles?: number; inBand?: number } = {}) => {
     }
     if (url.includes('/game/export/')) return new Response('1. e4 e5 *');
     if (url.includes('/api/puzzle/batch/mix')) {
+      if (init?.method === 'POST' && state.submissionGate) await state.submissionGate;
       const body = JSON.parse(String(init?.body ?? '{}')) as { solutions?: { id: string }[] };
       state.submissions++;
       return Response.json({ rounds: (body.solutions ?? []).map(s => ({ id: s.id })) });
@@ -867,12 +892,62 @@ describe('daily plan api', () => {
       ['dailyPlan', 'undefendedPieces', 1],
     ]);
 
+    await waitForPendingSubmissionFlushes(db, 'alice');
     const submissions = await db.execute('SELECT status FROM lichess_submissions WHERE user_id = ?', [
       'alice',
     ]);
     expect(submissions.rows).toHaveLength(16);
     expect(submissions.rows.every(row => String(row.status) === 'sent')).toBe(true);
     expect(state.submissions).toBeGreaterThan(0);
+  });
+
+  it('returns deterministic plan state before a slow Lichess submission completes', async () => {
+    const { app, db, state, cookie } = await setup();
+    const now = Date.now();
+    await addReviewCard(db, 'alice', 'p1', now - 1000, now);
+    await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    const next = await getJson<DailyPlanNext>(app, cookie, `/api/daily-plan/next?date=${DATE}`);
+    expect(next.puzzle?.id).toBe('p1');
+    const gate = deferred();
+    state.submissionGate = gate.promise;
+    try {
+      const response = await withTimeout(
+        Promise.resolve(
+          app.request(
+            'http://localhost/api/daily-plan/attempts',
+            authed(cookie, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                date: DATE,
+                puzzleId: 'p1',
+                durationMs: 1000,
+                result: 'solved',
+                movesPlayed: 1,
+                moves: USER_MOVES,
+              }),
+            }),
+          ),
+        ),
+        1500,
+      );
+      expect(response.status).toBe(200);
+      const summary = await jsonOf<DailyPlanSummary>(response);
+      expect(summary.counts).toMatchObject({ total: 21, completed: 1, solved: 1, failed: 0 });
+      expect(summary.counts.review).toMatchObject({ total: 1, completed: 1, solved: 1, failed: 0 });
+
+      const rows = await db.execute('SELECT status FROM lichess_submissions WHERE user_id = ?', ['alice']);
+      expect(rows.rows.map(row => String(row.status))).toEqual(['pending']);
+
+      gate.resolve();
+      await waitForPendingSubmissionFlushes(db, 'alice');
+      const sent = await db.execute('SELECT status FROM lichess_submissions WHERE user_id = ?', ['alice']);
+      expect(sent.rows.map(row => String(row.status))).toEqual(['sent']);
+      expect(state.submissions).toBe(1);
+    } finally {
+      gate.resolve();
+      await waitForPendingSubmissionFlushes(db, 'alice');
+    }
   });
 
   it('does not let another user attempt or see the plan', async () => {

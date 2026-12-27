@@ -13,6 +13,7 @@ import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { rankUserWeaknesses } from './weaknesses.ts';
 import {
   flushPendingSubmissions as flushSubmissions,
+  schedulePendingSubmissionFlush,
   submissionSummary as summarizeSubmissions,
 } from './submissions.ts';
 import { seededShuffle } from './random.ts';
@@ -704,13 +705,10 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
       summary.finishedAt = Date.now();
     }
 
-    // Best-effort sync: also flushes any results left pending from earlier
-    // failures. The local attempt has already succeeded at this point.
-    try {
-      await flushPendingSubmissions(c.get('user').id);
-    } catch (err) {
-      console.warn('Failed to sync puzzle results to Lichess', err);
-    }
+    // Best-effort background sync: also flushes any results left pending from
+    // earlier failures. The local attempt has already succeeded, so a slow or
+    // hung Lichess call must not delay the response.
+    schedulePendingSubmissionFlush(db, config, fetchImpl, c.get('user').id);
     return c.json(summary);
   });
 

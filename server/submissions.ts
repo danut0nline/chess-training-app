@@ -1,7 +1,6 @@
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { ReconnectError, invalidatePuzzleRating, submitPuzzleSolutions } from './lichess.ts';
-import { invalidatePuzzleRatingCache } from './auth.ts';
 import type { LichessSubmissionSummary } from '../shared/lichess.ts';
 
 // lila validates `solutions.size < 100`, so 99 is the largest valid batch.
@@ -55,17 +54,14 @@ export async function submissionSummary(
   };
 }
 
-// Submits up to one Lichess batch of pending attempts for a user (optionally
-// scoped to a run) and persists the outcome. Never throws for Lichess failures.
-export async function flushPendingSubmissions(
+// Submits up to one Lichess batch of pending attempts for a user and persists
+// the outcome. Never throws for Lichess failures.
+async function flushUserSubmissions(
   db: Db,
   config: Config,
   fetchImpl: typeof fetch,
   userId: string,
-  runId?: string,
 ): Promise<LichessSubmissionSummary> {
-  const scope = runId === undefined ? 's.user_id = ?' : 's.user_id = ? AND s.run_id = ?';
-  const args = runId === undefined ? [userId] : [userId, runId];
   // Attempts come from Woodpecker runs, review sessions, daily plans or the
   // standalone puzzle-solving section.
   const pending = await db.execute({
@@ -75,13 +71,13 @@ export async function flushPendingSubmissions(
           LEFT JOIN review_attempts r ON r.id = s.attempt_id
           LEFT JOIN daily_plan_attempts d ON d.id = s.attempt_id
           LEFT JOIN solve_attempts v ON v.id = s.attempt_id
-          WHERE ${scope} AND s.status = 'pending'
+          WHERE s.user_id = ? AND s.status = 'pending'
             AND (a.result IS NOT NULL OR r.result IS NOT NULL OR d.result IS NOT NULL OR v.result IS NOT NULL)
           ORDER BY s.updated_at, s.attempt_id
           LIMIT ${MAX_SUBMISSION_BATCH}`,
-    args,
+    args: [userId],
   });
-  if (!pending.rows.length) return submissionSummary(db, userId, runId);
+  if (!pending.rows.length) return submissionSummary(db, userId);
 
   const attemptIds = pending.rows.map(row => String(row.attempt_id));
 
@@ -124,8 +120,11 @@ export async function flushPendingSubmissions(
         args: [now, now, ...acceptedIds],
       });
       await db.execute({ sql: 'DELETE FROM lichess_dashboard WHERE user_id = ?', args: [userId] });
+      // Stale-while-revalidate: keep the in-memory puzzle-rating cache so the
+      // next navbar/attempt refresh serves the last known rating without a
+      // cache-miss /api/account fetch. The persisted Lichess rating row is
+      // dropped so revalidation after the cache TTL fetches a fresh value.
       await invalidatePuzzleRating(db, userId);
-      invalidatePuzzleRatingCache(db, userId);
     }
     for (const group of rejected) {
       const placeholders = group.attemptIds.map(() => '?').join(', ');
@@ -152,5 +151,107 @@ export async function flushPendingSubmissions(
       args: [message, needsReconnect, now, ...attemptIds],
     });
   }
+  return submissionSummary(db, userId);
+}
+
+interface FlushState {
+  promise: Promise<LichessSubmissionSummary>;
+  rerun: boolean;
+}
+
+// Per-(db, user) single-flight state: a second flush never runs concurrently
+// with an in-flight one, so pending rows cannot be submitted twice. A
+// background request that arrives while a flush is running marks it for one
+// follow-up pass to pick up rows queued after that pass read the table.
+const flushStates = new WeakMap<Db, Map<string, FlushState>>();
+
+const statesFor = (db: Db): Map<string, FlushState> => {
+  let states = flushStates.get(db);
+  if (!states) {
+    states = new Map();
+    flushStates.set(db, states);
+  }
+  return states;
+};
+
+const runFlushLoop = async (
+  db: Db,
+  config: Config,
+  fetchImpl: typeof fetch,
+  userId: string,
+  state: FlushState,
+): Promise<LichessSubmissionSummary> => {
+  let summary = await flushUserSubmissions(db, config, fetchImpl, userId);
+  while (state.rerun) {
+    state.rerun = false;
+    summary = await flushUserSubmissions(db, config, fetchImpl, userId);
+  }
+  return summary;
+};
+
+const startFlush = (
+  db: Db,
+  config: Config,
+  fetchImpl: typeof fetch,
+  userId: string,
+  rerunIfBusy: boolean,
+): Promise<LichessSubmissionSummary> => {
+  const states = statesFor(db);
+  const existing = states.get(userId);
+  if (existing) {
+    if (rerunIfBusy) existing.rerun = true;
+    return existing.promise;
+  }
+  const state = { rerun: false } as FlushState;
+  state.promise = runFlushLoop(db, config, fetchImpl, userId, state).finally(() => {
+    if (states.get(userId) === state) states.delete(userId);
+  });
+  states.set(userId, state);
+  return state.promise;
+};
+
+// Awaited flush used by explicit retry endpoints. Joins an in-flight flush
+// for the same user instead of running a duplicate submission.
+export async function flushPendingSubmissions(
+  db: Db,
+  config: Config,
+  fetchImpl: typeof fetch,
+  userId: string,
+  runId?: string,
+): Promise<LichessSubmissionSummary> {
+  await startFlush(db, config, fetchImpl, userId, false);
   return submissionSummary(db, userId, runId);
+}
+
+// Fire-and-forget flush scheduled after local attempt state is committed.
+// Pending rows are already durable, so if the background work is aborted (for
+// example when a serverless invocation freezes) the next attempt or retry
+// endpoint submits them.
+export function schedulePendingSubmissionFlush(
+  db: Db,
+  config: Config,
+  fetchImpl: typeof fetch,
+  userId: string,
+): void {
+  try {
+    void startFlush(db, config, fetchImpl, userId, true).catch(err => {
+      console.warn('Failed to sync puzzle results to Lichess', err);
+    });
+  } catch (err) {
+    console.warn('Failed to schedule Lichess submission sync', err);
+  }
+}
+
+// Waits for any in-flight background flush (optionally for one user). Used by
+// tests and shutdown paths that need deterministic completion.
+export async function waitForPendingSubmissionFlushes(db: Db, userId?: string): Promise<void> {
+  for (;;) {
+    const states = flushStates.get(db);
+    if (!states) return;
+    const pending =
+      userId === undefined ? [...states.values()] : states.get(userId) ? [states.get(userId)!] : [];
+    if (!pending.length) return;
+    await Promise.allSettled(pending.map(state => state.promise));
+    if (userId === undefined && !flushStates.get(db)?.size) return;
+  }
 }

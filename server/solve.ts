@@ -9,7 +9,7 @@ import { fetchPuzzleActivity, fetchPuzzleRating, ReconnectError } from './liches
 import { puzzlesByIds, themesForPuzzles } from './puzzles.ts';
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { queueFailedPuzzleStatement, type SqlStatement } from './review.ts';
-import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
+import { flushPendingSubmissions, schedulePendingSubmissionFlush, submissionSummary } from './submissions.ts';
 import { ratingEventKey, ratingEventStatements, skillTypeForSolveKind } from './rating.ts';
 import { fetchLichessGamePgn } from './lichessGame.ts';
 import {
@@ -540,12 +540,9 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
 
     // Infinite sessions are finished explicitly by the user.
 
-    // Best-effort sync: the local attempt has already been recorded.
-    try {
-      await flushPendingSubmissions(db, config, fetchImpl, userId);
-    } catch (err) {
-      console.warn('Failed to sync puzzle result to Lichess', err);
-    }
+    // Best-effort background sync: the local attempt has already been recorded,
+    // so a slow or hung Lichess call must not delay the response.
+    schedulePendingSubmissionFlush(db, config, fetchImpl, userId);
 
     const updated = await getSessionRow(userId, sessionId);
     if (!updated) return c.json({ error: 'Not found' }, 404);

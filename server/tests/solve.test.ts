@@ -5,6 +5,7 @@ import { loadConfig } from '../config.ts';
 import { createTestDb } from './helpers/testDb.ts';
 import type { Db } from '../db.ts';
 import { createSession } from '../sessions.ts';
+import { waitForPendingSubmissionFlushes } from '../submissions.ts';
 import type { SolveNext, SolveOverview, SolveSession, SolveSessionSummary } from '../../shared/solve.ts';
 
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
@@ -15,6 +16,28 @@ const USER_MOVES = ['a7a6'];
 const PUZZLE_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 const jsonOf = <T>(res: Response): Promise<T> => res.json() as Promise<T>;
+
+const deferred = (): { promise: Promise<void>; resolve: () => void } => {
+  let resolve!: () => void;
+  const promise = new Promise<void>(r => {
+    resolve = r;
+  });
+  return { promise, resolve };
+};
+
+const withTimeout = async <T>(promise: Promise<T>, ms: number): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timed out waiting for attempt response')), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
 
 const batchPuzzle = (id: string, rating: number, theme: string) => ({
   game: { id: `game${id.replace(/\D/g, '').padStart(4, '0')}`, pgn: '1. a3 a6' },
@@ -49,6 +72,7 @@ const setup = async (opts: { puzzles?: number } = {}) => {
     puzzleRating: 1500 as number | undefined | null,
     accountStatus: 200,
     submissions: 0,
+    submissionGate: undefined as Promise<void> | undefined,
   };
   const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
@@ -71,6 +95,7 @@ const setup = async (opts: { puzzles?: number } = {}) => {
     if (batchMatch) {
       // POST = submission sync; GET = fetch batch puzzles.
       if (init?.method === 'POST') {
+        if (state.submissionGate) await state.submissionGate;
         const body = JSON.parse(String(init?.body ?? '{}')) as { solutions?: { id: string }[] };
         state.submissions++;
         return Response.json({ rounds: (body.solutions ?? []).map(s => ({ id: s.id })) });
@@ -389,12 +414,49 @@ describe('puzzle solving api', () => {
     });
     expect(finished.session.finishedAt).toBeDefined();
 
+    await waitForPendingSubmissionFlushes(db, 'alice');
     const submissions = await db.execute('SELECT status FROM lichess_submissions WHERE user_id = ?', [
       'alice',
     ]);
     expect(submissions.rows).toHaveLength(10);
     expect(submissions.rows.every(row => String(row.status) === 'sent')).toBe(true);
     expect(state.submissions).toBeGreaterThan(0);
+  });
+
+  it('returns deterministic local solve state before a slow Lichess submission completes', async () => {
+    const { app, db, state, cookie } = await setup();
+    const res = await startSolveSession(app, cookie, { selection: 'random', mode: 'mixed' });
+    const session = await jsonOf<SolveSessionSummary>(res);
+    const next = await getJson<SolveNext>(app, cookie, `/api/solve/sessions/${session.id}/next`);
+    const gate = deferred();
+    state.submissionGate = gate.promise;
+    try {
+      const response = await withTimeout(
+        postJson(app, cookie, `/api/solve/sessions/${session.id}/attempts`, {
+          puzzleId: next.puzzle!.id,
+          durationMs: 1000,
+          result: 'solved',
+          movesPlayed: 1,
+          moves: USER_MOVES,
+        }),
+        1500,
+      );
+      expect(response.status).toBe(200);
+      const summary = await jsonOf<SolveSessionSummary>(response);
+      expect(summary.counts).toMatchObject({ total: 1, completed: 1, solved: 1, failed: 0 });
+
+      const rows = await db.execute('SELECT status FROM lichess_submissions WHERE user_id = ?', ['alice']);
+      expect(rows.rows.map(row => String(row.status))).toEqual(['pending']);
+
+      gate.resolve();
+      await waitForPendingSubmissionFlushes(db, 'alice');
+      const sent = await db.execute('SELECT status FROM lichess_submissions WHERE user_id = ?', ['alice']);
+      expect(sent.rows.map(row => String(row.status))).toEqual(['sent']);
+      expect(state.submissions).toBe(1);
+    } finally {
+      gate.resolve();
+      await waitForPendingSubmissionFlushes(db, 'alice');
+    }
   });
 
   it('returns 404 instead of crashing when the session disappears while finishing', async () => {
