@@ -6,12 +6,19 @@ import type { Db } from './db.ts';
 import { requireUser, requireFetchHeader, type Env } from './middleware.ts';
 import { readJsonBody, toInt, topWeakThemes } from './internal.ts';
 import { fetchPuzzleActivity, fetchPuzzleRating, ReconnectError } from './lichess.ts';
-import { pickPuzzlesExcludingReviewCards, puzzlesByIds, themesForPuzzles } from './puzzles.ts';
+import { puzzlesByIds, themesForPuzzles } from './puzzles.ts';
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { queueFailedPuzzleStatement, type SqlStatement } from './review.ts';
 import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
 import { ratingEventKey, ratingEventStatements, skillTypeForSolveKind } from './rating.ts';
 import { fetchLichessGamePgn } from './lichessGame.ts';
+import {
+  encodePuzzlePayload,
+  fetchPuzzleBatch,
+  parsePuzzlePayload,
+  upsertPlayedPuzzle,
+  type PuzzlePayload,
+} from './lichessPuzzleBatch.ts';
 import {
   SOLVE_BAND,
   parseSolveMode,
@@ -34,12 +41,6 @@ import {
 const MAX_ATTEMPT_MS = 60 * 60 * 1000;
 const MAX_RATING = 4000;
 
-interface PickedBand {
-  ids: string[];
-  ratingMin: number;
-  ratingMax: number;
-}
-
 interface PendingSolveItem {
   position: number;
   kind: SolveKind;
@@ -59,41 +60,25 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     return res.rows[0];
   };
 
-  const pickBand = async (
-    userId: string,
-    rating: number,
-    count: number,
-    opts: { themes?: string[]; excludeIds?: string[] } = {},
-  ): Promise<PickedBand> => {
-    const center = Math.min(MAX_RATING, Math.max(0, rating));
-    let picked: PickedBand = {
-      ids: [],
-      ratingMin: Math.max(0, center - SOLVE_BAND),
-      ratingMax: Math.min(MAX_RATING, center + SOLVE_BAND),
-    };
-    for (let radius = SOLVE_BAND; ; radius += SOLVE_BAND) {
-      const ratingMin = Math.max(0, center - radius);
-      const ratingMax = Math.min(MAX_RATING, center + radius);
-      const ids = await pickPuzzlesExcludingReviewCards(db, {
-        ratingMin,
-        ratingMax,
-        count,
-        userId,
-        ...opts,
-      });
-      picked = { ids, ratingMin, ratingMax };
-      if (ids.length >= count || (ratingMin === 0 && ratingMax === MAX_RATING)) return picked;
+  const payloadOf = (row: Row): PuzzlePayload | undefined => {
+    const raw = row.puzzle_payload == null ? undefined : String(row.puzzle_payload);
+    if (!raw) return undefined;
+    try {
+      return parsePuzzlePayload(JSON.parse(raw));
+    } catch {
+      return undefined;
     }
   };
 
   const itemOf = (row: Row, themes: Map<string, string[]>): SolveItem => {
     const puzzleId = String(row.puzzle_id);
+    const payload = payloadOf(row);
     return {
       position: Number(row.position),
       kind: parseKind(row.kind),
       puzzleId,
-      rating: row.rating == null ? 0 : Number(row.rating),
-      themes: themes.get(puzzleId) ?? [],
+      rating: payload?.rating ?? (row.rating == null ? 0 : Number(row.rating)),
+      themes: payload?.themes ?? themes.get(puzzleId) ?? [],
       completed: row.completed_at != null,
       ...(row.result == null ? {} : { result: parseResult(row.result) }),
       ...(row.completed_at == null ? {} : { completedAt: Number(row.completed_at) }),
@@ -144,16 +129,18 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     const bySession = new Map<string, SolveItem[]>();
     if (!sessionIds.length) return bySession;
     const res = await db.execute({
-      sql: `SELECT i.session_id, i.position, i.kind, i.puzzle_id, i.completed_at, i.result, p.rating
+      sql: `SELECT i.session_id, i.position, i.kind, i.puzzle_id, i.puzzle_payload, i.completed_at, i.result, p.rating
             FROM solve_session_items i LEFT JOIN puzzles p ON p.id = i.puzzle_id
             WHERE i.session_id IN (${sessionIds.map(() => '?').join(', ')})
             ORDER BY i.session_id, i.position`,
       args: sessionIds,
     });
-    const themes = await themesForPuzzles(
-      db,
-      res.rows.map(row => String(row.puzzle_id)),
-    );
+    const missingThemeIds = res.rows
+      .filter(row => row.puzzle_payload == null)
+      .map(row => String(row.puzzle_id));
+    const themes = missingThemeIds.length
+      ? await themesForPuzzles(db, missingThemeIds)
+      : new Map<string, string[]>();
     for (const row of res.rows) {
       const sessionId = String(row.session_id);
       const item = itemOf(row, themes);
@@ -298,13 +285,16 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     if (!(await getSessionRow(userId, sessionId))) return c.json({ error: 'Not found' }, 404);
 
     const result = await db.execute({
-      sql: `SELECT p.game_url FROM solve_session_items i
-            JOIN puzzles p ON p.id = i.puzzle_id
+      sql: `SELECT i.puzzle_payload, p.game_url FROM solve_session_items i
+            LEFT JOIN puzzles p ON p.id = i.puzzle_id
             WHERE i.session_id = ? AND i.puzzle_id = ?`,
       args: [sessionId, puzzleId],
     });
-    if (!result.rows[0]) return c.json({ error: 'Puzzle does not belong to this session' }, 404);
-    const game = await fetchLichessGamePgn(result.rows[0].game_url, config, fetchImpl);
+    const row = result.rows[0];
+    if (!row) return c.json({ error: 'Puzzle does not belong to this session' }, 404);
+    const payload = payloadOf(row);
+    const gameUrl = payload?.gameUrl ?? row.game_url;
+    const game = await fetchLichessGamePgn(gameUrl, config, fetchImpl);
     if ('error' in game) return c.json({ error: game.error }, game.status);
     return c.json(game satisfies SolvePuzzleGame);
   });
@@ -346,6 +336,16 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     let item: PendingSolveItem | undefined = pending
       ? { position: pending.position, kind: pending.kind, puzzleId: pending.puzzleId }
       : undefined;
+    let payload: PuzzlePayload | undefined = pending
+      ? payloadOf(
+          (
+            await db.execute({
+              sql: 'SELECT puzzle_payload FROM solve_session_items WHERE session_id = ? AND position = ?',
+              args: [sessionId, pending.position],
+            })
+          ).rows[0] ?? {},
+        )
+      : undefined;
     let themes: string[] | undefined = pending?.themes;
 
     if (!item) {
@@ -353,35 +353,56 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
       const mode = parseSolveMode(row.mode);
       const kind = solveKindForPosition(mode, position);
       const focusThemes = parseFocusThemes(row.focus_themes);
-      const rating = row.puzzle_rating == null ? 1500 : Number(row.puzzle_rating);
-      const excludeIds = items.map(entry => entry.puzzleId);
+      const excludeIds = new Set(items.map(entry => entry.puzzleId));
+      const angle = focusThemes.length ? focusThemes[0] : 'mix';
 
-      let picked = await pickBand(userId, rating, 1, {
-        excludeIds,
-        ...(focusThemes.length ? { themes: focusThemes } : {}),
-      });
-      if (!picked.ids.length && focusThemes.length) {
-        picked = await pickBand(userId, rating, 1, { excludeIds });
+      let batch: PuzzlePayload[];
+      try {
+        batch = await fetchPuzzleBatch(db, config, userId, fetchImpl, {
+          angle,
+          nb: 5,
+          difficulty: 'normal',
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Failed to fetch puzzle from Lichess';
+        return c.json({ error: message }, 502);
       }
-      const puzzleId = picked.ids[0];
-      if (!puzzleId) return c.json({ error: 'No more puzzles available for this session.' }, 422);
+      const picked = batch.find(p => !excludeIds.has(p.id));
+      if (!picked) return c.json({ error: 'No more puzzles available for this session.' }, 422);
 
       await db.execute({
-        sql: `INSERT INTO solve_session_items (session_id, position, kind, puzzle_id)
-              VALUES (?, ?, ?, ?)`,
-        args: [sessionId, position, kind, puzzleId],
+        sql: `INSERT INTO solve_session_items (session_id, position, kind, puzzle_id, puzzle_payload)
+              VALUES (?, ?, ?, ?, ?)`,
+        args: [sessionId, position, kind, picked.id, encodePuzzlePayload(picked)],
       });
-      item = { position, kind, puzzleId };
-      const newThemes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
-      themes = newThemes;
+      item = { position, kind, puzzleId: picked.id };
+      payload = picked;
+      themes = picked.themes;
       // Keep the in-memory view in sync so the counts include the new item.
-      items.push({ position, kind, puzzleId, rating: 0, themes: newThemes, completed: false });
+      items.push({
+        position,
+        kind,
+        puzzleId: picked.id,
+        rating: picked.rating,
+        themes: picked.themes,
+        completed: false,
+      });
     }
 
     const summary = await summaryOfRow(row, countItems(items));
     const puzzleId = item.puzzleId;
-    const [puzzle] = await puzzlesByIds(db, [puzzleId]);
-    if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+    if (!payload) {
+      const [dbPuzzle] = await puzzlesByIds(db, [puzzleId]);
+      if (!dbPuzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+      payload = {
+        ...dbPuzzle,
+        popularity: null,
+        plays: null,
+        gameUrl: null,
+        openingTags: null,
+        themes: themes ?? (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [],
+      };
+    }
     const kind = item.kind;
     const position = item.position;
     const total = Math.max(summary.counts.total, position + 1);
@@ -389,8 +410,11 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
       done: false,
       session: { ...summary, counts: { ...summary.counts, total } },
       puzzle: {
-        ...puzzle,
-        themes: themes ?? [],
+        id: payload.id,
+        fen: payload.fen,
+        moves: payload.moves,
+        rating: payload.rating,
+        themes: payload.themes ?? themes ?? [],
         kind,
         mode: kind === 'calculation' ? 'completeCalculation' : 'normal',
         position,
@@ -422,10 +446,33 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     if (!skillType) return c.json({ error: 'Unsupported solve item type' }, 500);
 
     // SEC-16: verify the played moves match the puzzle solution.
-    const [puzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
-    if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+    const payloadRes = await db.execute({
+      sql: 'SELECT puzzle_payload FROM solve_session_items WHERE session_id = ? AND puzzle_id = ?',
+      args: [sessionId, parsed.puzzleId],
+    });
+    const storedPayload = payloadOf(payloadRes.rows[0] ?? {});
+    let puzzle = storedPayload;
+    if (!puzzle) {
+      const [dbPuzzle] = await puzzlesByIds(db, [parsed.puzzleId]);
+      if (!dbPuzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
+      puzzle = {
+        ...dbPuzzle,
+        popularity: null,
+        plays: null,
+        gameUrl: null,
+        openingTags: null,
+        themes: (await themesForPuzzles(db, [parsed.puzzleId])).get(parsed.puzzleId) ?? [],
+      };
+    }
     const moveError = validatePlayedMoves(puzzle.moves, parsed.result, parsed.moves, parsed.failedAtMove);
     if (moveError) return c.json({ error: moveError }, 422);
+
+    // Persist the played puzzle locally only when an attempt is submitted.
+    try {
+      await upsertPlayedPuzzle(db, puzzle);
+    } catch (err) {
+      console.warn('Failed to upsert played solve puzzle', err);
+    }
 
     const now = Date.now();
     const attemptId = randomUUID();

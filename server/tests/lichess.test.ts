@@ -106,6 +106,22 @@ const setup = async () => {
     }
     if (url.includes('/api/puzzle/batch/')) {
       const call = record(url, init);
+      // GET = puzzle selection fetch (woodpecker/solve); POST = result submission.
+      if ((init?.method ?? 'GET').toUpperCase() !== 'POST') {
+        const nb = Number(new URL(url).searchParams.get('nb') ?? '1');
+        const puzzles = Array.from({ length: Math.max(1, nb) }, (_, i) => ({
+          game: { id: `game000${i + 1}`, pgn: '1. a3 a6' },
+          puzzle: {
+            id: `p${i + 1}`,
+            initialPly: 0,
+            solution: ['a7a6'],
+            rating: 1500,
+            themes: ['fork'],
+            plays: 100,
+          },
+        }));
+        return Response.json({ puzzles, glicko: { rating: 1500, deviation: 50 } });
+      }
       state.batchCalls.push(call);
       if (state.hangBatch) {
         // Never resolves on its own; only the abort signal ends the request.
@@ -500,12 +516,12 @@ describe('Lichess result sync', () => {
   it('flags results for reconnect when the stored token is expired', async () => {
     const { app, db, state } = await setup();
     const cookie = await login(app);
+    const { run } = await createRun(app, cookie, 1, 1);
+    const next = await nextPuzzle(app, cookie, run.id);
     await db.execute({
       sql: 'UPDATE users SET token_expires_at = ? WHERE id = ?',
       args: [Date.now() - 1000, 'alice'],
     });
-    const { run } = await createRun(app, cookie, 1, 1);
-    const next = await nextPuzzle(app, cookie, run.id);
     const attempt = await postAttempt(app, cookie, run.id, next.puzzle!, 'solved');
     expect(attempt.status).toBe(200);
     expect(state.batchCalls).toHaveLength(0);

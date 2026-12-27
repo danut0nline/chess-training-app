@@ -35,9 +35,25 @@ const setup = async () => {
     if (url.endsWith('/api/token'))
       return Response.json({ access_token: 'token-abc', refresh_token: 'refresh-abc', expires_in: 3600 });
     if (url.endsWith('/api/account')) return Response.json({ id: 'alice', username: 'Alice' });
-    if (url.includes('/api/puzzle/batch/mix')) {
-      const body = JSON.parse(String(init?.body ?? '{}')) as { solutions?: { id: string }[] };
-      return Response.json({ rounds: (body.solutions ?? []).map(s => ({ id: s.id })) });
+    const batch = url.match(/\/api\/puzzle\/batch\/([^?]+)(?:\?|$)/);
+    if (batch) {
+      if ((init?.method ?? 'GET').toUpperCase() === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { solutions?: { id: string }[] };
+        return Response.json({ rounds: (body.solutions ?? []).map(s => ({ id: s.id })) });
+      }
+      const nb = Number(new URL(url).searchParams.get('nb') ?? '1');
+      const puzzles = Array.from({ length: Math.max(1, nb) }, (_, i) => ({
+        game: { id: `game000${i + 1}`, pgn: '1. a3 a6' },
+        puzzle: {
+          id: `p${i + 1}`,
+          initialPly: 0,
+          solution: ['a7a6'],
+          rating: 1500,
+          themes: ['mateIn1'],
+          plays: 100,
+        },
+      }));
+      return Response.json({ puzzles, glicko: { rating: 1500, deviation: 50 } });
     }
     return Response.json({ error: 'unexpected' }, { status: 500 });
   });

@@ -85,11 +85,25 @@ const setup = async () => {
         username: 'Alice',
         perfs: { puzzle: { rating: 1500 } },
       });
-    if (url.includes('/api/puzzle/batch/mix')) {
-      const body = JSON.parse(String(init?.body ?? '{}')) as {
-        solutions?: { id: string }[];
-      };
-      return Response.json({ rounds: (body.solutions ?? []).map(s => ({ id: s.id })) });
+    const batch = url.match(/\/api\/puzzle\/batch\/([^?]+)(?:\?|$)/);
+    if (batch) {
+      if ((init?.method ?? 'GET').toUpperCase() === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { solutions?: { id: string }[] };
+        return Response.json({ rounds: (body.solutions ?? []).map(s => ({ id: s.id })) });
+      }
+      const nb = Number(new URL(url).searchParams.get('nb') ?? '1');
+      const puzzles = Array.from({ length: Math.max(1, nb) }, (_, i) => ({
+        game: { id: `game000${i + 1}`, pgn: '1. a3 a6' },
+        puzzle: {
+          id: `p${i + 1}`,
+          initialPly: 0,
+          solution: ['a7a6'],
+          rating: 1500,
+          themes: ['fork'],
+          plays: 100,
+        },
+      }));
+      return Response.json({ puzzles, glicko: { rating: 1500, deviation: 50 } });
     }
     return Response.json({ error: 'unexpected' }, { status: 500 });
   });
@@ -278,7 +292,7 @@ describe('SEC-16 - played moves are verified against the solution', () => {
       durationMs: 1000,
       result: 'solved',
       movesPlayed: 1,
-      moves: ['a8a7'],
+      moves: ['a7a6'],
     });
     expect(real.status).toBe(200);
   });
@@ -319,7 +333,7 @@ describe('SEC-16 - played moves are verified against the solution', () => {
       durationMs: 1000,
       result: 'solved',
       movesPlayed: 1,
-      moves: ['a8a7'],
+      moves: ['a7a6'],
     });
     expect(real.status).toBe(200);
   });
