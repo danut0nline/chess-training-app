@@ -26,12 +26,32 @@ const userMoves = (solution: string): string[] =>
     .filter(Boolean)
     .filter((_, index) => index % 2 === 1);
 
+const BATCH_PUZZLES = Array.from({ length: 6 }, (_, i) => {
+  const n = i + 1;
+  return {
+    game: { id: `game000${n}`, pgn: '1. a3 a6' },
+    puzzle: {
+      id: `p${n}`,
+      initialPly: 0,
+      solution: ['a7a6'],
+      rating: 1200 + n * 100,
+      themes: [n % 2 ? 'fork' : 'pin'],
+      plays: 100,
+    },
+  };
+});
+
 const setup = async (account: Record<string, unknown> = { id: 'alice', username: 'Alice' }) => {
   const db = await createTestDb();
   for (let i = 1; i <= 6; i++) {
     await db.execute({
       sql: 'INSERT INTO puzzles (id, fen, moves, rating) VALUES (?, ?, ?, ?)',
-      args: [`p${i}`, 'rk6/8/8/8/8/8/8/6K1 w - - 0 1', 'a1a2 a8a7', 1200 + i * 100],
+      args: [
+        `p${i}`,
+        'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        'a2a3 a7a6',
+        1200 + i * 100,
+      ],
     });
     await db.execute({
       sql: 'INSERT INTO puzzle_themes (puzzle_id, theme) VALUES (?, ?)',
@@ -44,6 +64,18 @@ const setup = async (account: Record<string, unknown> = { id: 'alice', username:
     if (url.endsWith('/api/token'))
       return Response.json({ access_token: 'token-abc', refresh_token: 'refresh-abc', expires_in: 3600 });
     if (url.endsWith('/api/account')) return Response.json(account);
+    const batch = url.match(/\/api\/puzzle\/batch\/([^?]+)\?/);
+    if (batch) {
+      const angle = decodeURIComponent(batch[1]);
+      const nb = Number(new URL(url).searchParams.get('nb') ?? '0');
+      const pool =
+        angle === 'fork'
+          ? BATCH_PUZZLES.filter(p => p.puzzle.themes.includes('fork'))
+          : angle === 'pin'
+            ? BATCH_PUZZLES.filter(p => p.puzzle.themes.includes('pin'))
+            : BATCH_PUZZLES;
+      return Response.json({ puzzles: pool.slice(0, nb), glicko: { rating: 1500, deviation: 50 } });
+    }
     return Response.json({ error: 'unexpected' }, { status: 500 });
   });
 
@@ -55,7 +87,6 @@ const setup = async (account: Record<string, unknown> = { id: 'alice', username:
   const app = createApp({ db, config, fetch: fetchMock as unknown as typeof fetch });
   return { app, db, fetchMock };
 };
-
 const cookieOf = (res: Response): string => (res.headers.get('set-cookie') ?? '').split(';')[0];
 
 const authed = (cookie: string, init: RequestInit = {}): RequestInit => {
