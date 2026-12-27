@@ -107,14 +107,20 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     const date = c.req.query('date');
     if (!date || !isValidPlanDate(date)) return c.json({ error: 'date must be YYYY-MM-DD' }, 422);
     const userId = c.get('user').id;
-    const plan = await loadSummaryFor(db, config, fetchImpl, userId, date);
-    const pending = await db.execute({
-      sql: `SELECT position, kind, puzzle_id, puzzle_payload FROM daily_plan_items
-            WHERE user_id = ? AND plan_date = ? AND completed_at IS NULL
-            ORDER BY position LIMIT 1`,
-      args: [userId, date],
-    });
-    const row = pending.rows[0];
+    const pendingSql = `SELECT position, kind, puzzle_id, puzzle_payload FROM daily_plan_items
+              WHERE user_id = ? AND plan_date = ? AND completed_at IS NULL
+              ORDER BY position LIMIT 1`;
+    const [plan, pendingRes] = await Promise.all([
+      loadSummaryFor(db, config, fetchImpl, userId, date),
+      db.execute({ sql: pendingSql, args: [userId, date] }),
+    ]);
+    // The parallel pending read can resolve before loadSummaryFor finishes
+    // generating/syncing items, so re-read it once when it looks stale.
+    let row = pendingRes.rows[0];
+    if (row === undefined || (String(row.kind) === 'review' && plan.counts.review.completed > 0)) {
+      const refreshed = await db.execute({ sql: pendingSql, args: [userId, date] });
+      row = refreshed.rows[0];
+    }
     if (!row) return c.json({ done: true, plan } satisfies DailyPlanNext);
 
     const puzzleId = String(row.puzzle_id);
@@ -171,10 +177,14 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     }
 
     // DB is source of truth (correction #21); payload kept for backward compat.
-    const [puzzle] = await puzzlesByIds(db, [puzzleId]);
     const payload = parsePuzzlePayload(row.puzzle_payload == null ? undefined : String(row.puzzle_payload));
+    const [puzzles, themesMap] = await Promise.all([
+      puzzlesByIds(db, [puzzleId]),
+      themesForPuzzles(db, [puzzleId]),
+    ]);
+    const [puzzle] = puzzles;
     if (puzzle) {
-      const themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? payload?.themes ?? [];
+      const themes = themesMap.get(puzzleId) ?? payload?.themes ?? [];
       return c.json({
         done: false,
         plan,
