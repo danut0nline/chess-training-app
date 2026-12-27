@@ -6,10 +6,7 @@ import type { HangingAnswer, HangingColor, HangingExerciseType, HangingPrompt } 
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { shuffle } from './internal.ts';
-import {
-  fetchPuzzleBatch,
-  type PuzzlePayload,
-} from './lichessPuzzleBatch.ts';
+import { fetchPuzzleBatch, type PuzzlePayload } from './lichessPuzzleBatch.ts';
 
 export interface GeneratedExercise {
   type: HangingExerciseType;
