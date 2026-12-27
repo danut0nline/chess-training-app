@@ -1,4 +1,5 @@
 import type { Config } from './config.ts';
+import { LICHESS_GAME_TIMEOUT_MS } from './lichess.ts';
 
 const MAX_GAME_PGN_BYTES = 512_000;
 
@@ -69,7 +70,7 @@ export async function fetchLichessGamePgn(
     const response = await fetchImpl(url, {
       headers: { Accept: 'application/x-chess-pgn' },
       redirect: 'error',
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(LICHESS_GAME_TIMEOUT_MS),
     });
     if (!response.ok) return { error: 'Could not retrieve the full Lichess game', status: 502 };
     const contentLength = Number(response.headers.get('content-length'));

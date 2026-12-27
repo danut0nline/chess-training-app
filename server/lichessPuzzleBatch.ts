@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
-import { lichessApiFetch } from './lichess.ts';
+import { LICHESS_BATCH_TIMEOUT_MS, lichessApiFetch } from './lichess.ts';
 import type { PuzzleRow } from './puzzles.ts';
 
 export interface PuzzlePayload extends PuzzleRow {
@@ -151,6 +151,7 @@ export async function fetchPuzzleBatch(
     userId,
     fetchImpl,
     `/api/puzzle/batch/${angle}?${params.toString()}`,
+    { signal: AbortSignal.timeout(LICHESS_BATCH_TIMEOUT_MS) },
   );
   if (!res.ok) throw new Error(`Lichess puzzle batch failed (${res.status})`);
   let raw: unknown;

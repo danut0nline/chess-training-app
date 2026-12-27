@@ -10,6 +10,14 @@ import type {
 
 type FetchLike = typeof fetch;
 
+// Every outbound Lichess request must be bounded so a stalled upstream cannot
+// hold a route or a serverless function until the platform kills it.
+export const LICHESS_DEFAULT_TIMEOUT_MS = 5_000;
+export const LICHESS_BATCH_TIMEOUT_MS = 10_000;
+export const LICHESS_GAME_TIMEOUT_MS = 10_000;
+export const LICHESS_OAUTH_TIMEOUT_MS = 10_000;
+export const LICHESS_REVOKE_TIMEOUT_MS = 3_000;
+
 export class ReconnectError extends Error {
   constructor(
     message = 'Lichess authorization is missing or expired. Reconnect Lichess to grant puzzle:read and puzzle:write.',
@@ -48,7 +56,8 @@ const fetchWithToken = async (
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${token}`);
   if (!headers.has('Accept')) headers.set('Accept', 'application/json');
-  const res = await fetchImpl(`${config.lichessHost}${path}`, { ...init, headers });
+  const signal = init.signal ?? AbortSignal.timeout(LICHESS_DEFAULT_TIMEOUT_MS);
+  const res = await fetchImpl(`${config.lichessHost}${path}`, { ...init, headers, signal });
   if (res.status === 401 || res.status === 403) throw new ReconnectError();
   return res;
 };
@@ -94,6 +103,7 @@ export async function fetchPuzzleActivity(
   const capped = Math.max(1, Math.min(200, Math.floor(max)));
   const res = await lichessApiFetch(db, config, userId, fetchImpl, `/api/puzzle/activity?max=${capped}`, {
     headers: { Accept: 'application/x-ndjson' },
+    signal: AbortSignal.timeout(LICHESS_BATCH_TIMEOUT_MS),
   });
   if (res.status === 404) return [];
   if (!res.ok) throw new Error(`Lichess puzzle activity request failed (${res.status})`);

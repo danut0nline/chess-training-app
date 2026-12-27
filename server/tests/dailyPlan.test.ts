@@ -11,6 +11,7 @@ import type { HangingAnswer, HangingExerciseType } from '../../shared/hanging.ts
 import { rankUserWeaknesses } from '../weaknesses.ts';
 import { completeWeeklyEndgame } from '../dailyPlan/endgame.ts';
 import { validateSettingsUpdate } from '../dailyPlan/validation.ts';
+import { fetchPuzzleBatch } from '../lichessPuzzleBatch.ts';
 
 vi.mock('../hangingExercises.ts', () => {
   let generated = 0;
@@ -334,6 +335,29 @@ describe('daily plan api', () => {
       sideToTrain: 'black',
       objective: 'draw',
     });
+  });
+
+  it('resets hanging and blind claim flags when batch fetches time out', async () => {
+    const { app, db, cookie } = await setup();
+    vi.mocked(fetchPuzzleBatch)
+      .mockRejectedValueOnce(new Error('Lichess batch timed out'))
+      .mockRejectedValueOnce(new Error('Lichess batch timed out'));
+    const settings = { review: 0, rating: 0, calculation: 0, blind: 1, hanging: 1 };
+    const res = await app.request(
+      'http://localhost/api/daily-plan/settings',
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: DATE, settings }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    const plan = await db.execute({
+      sql: 'SELECT hanging_ready, blind_ready FROM daily_plans WHERE user_id = ? AND plan_date = ?',
+      args: ['alice', DATE],
+    });
+    expect(Number(plan.rows[0]?.hanging_ready)).toBe(0);
+    expect(Number(plan.rows[0]?.blind_ready)).toBe(0);
   });
 
   it('requires a session and validates the date', async () => {
