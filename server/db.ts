@@ -376,6 +376,49 @@ export async function migrate(db: Db): Promise<void> {
       }
     }
   }
+
+  // Hot-query indexes (idempotent).
+  const hotIndexes: Array<{ table: string; column: string; sql: string }> = [
+    {
+      table: 'review_cards',
+      column: 'user_id',
+      sql: 'CREATE INDEX IF NOT EXISTS idx_review_cards_user_due ON review_cards(user_id, due_at)',
+    },
+    {
+      table: 'app_rating_events',
+      column: 'user_id',
+      sql: 'CREATE INDEX IF NOT EXISTS idx_app_rating_events_user_played ON app_rating_events(user_id, played_at)',
+    },
+    {
+      table: 'app_rating_state',
+      column: 'user_id',
+      sql: 'CREATE INDEX IF NOT EXISTS idx_app_rating_state_user ON app_rating_state(user_id)',
+    },
+    {
+      table: 'lichess_submissions',
+      column: 'user_id',
+      sql: 'CREATE INDEX IF NOT EXISTS idx_lichess_submissions_user_status ON lichess_submissions(user_id, status)',
+    },
+    {
+      table: 'daily_plan_items',
+      column: 'user_id',
+      sql: 'CREATE INDEX IF NOT EXISTS idx_daily_plan_items_user_date_completed ON daily_plan_items(user_id, plan_date, completed_at)',
+    },
+    {
+      table: 'solve_session_items',
+      column: 'session_id',
+      sql: 'CREATE INDEX IF NOT EXISTS idx_solve_session_items_session_position ON solve_session_items(session_id, position)',
+    },
+  ];
+  for (const entry of hotIndexes) {
+    if (await hasColumn(db, entry.table, entry.column)) {
+      try {
+        await db.execute(entry.sql);
+      } catch {
+        // Ignore partial/legacy schemas where required columns are missing.
+      }
+    }
+  }
 }
 
 export async function closeDb(db: Db): Promise<void> {

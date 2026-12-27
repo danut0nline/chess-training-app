@@ -279,6 +279,7 @@ export const dailyPlanItems = pgTable(
     primaryKey({ columns: [t.userId, t.planDate, t.position] }),
     uniqueIndex('daily_plan_items_user_date_puzzle').on(t.userId, t.planDate, t.puzzleId),
     index('idx_daily_plan_items_plan').on(t.userId, t.planDate, t.position),
+    index('idx_daily_plan_items_user_date_completed').on(t.userId, t.planDate, t.completedAt),
   ],
 );
 
@@ -366,6 +367,7 @@ export const solveSessionItems = pgTable(
   t => [
     primaryKey({ columns: [t.sessionId, t.position] }),
     uniqueIndex('solve_session_items_session_puzzle').on(t.sessionId, t.puzzleId),
+    index('idx_solve_session_items_session_position').on(t.sessionId, t.position),
   ],
 );
 
@@ -510,23 +512,28 @@ export const appRatingEvents = pgTable(
   },
   t => [
     index('idx_app_rating_events_user').on(t.userId, t.playedAt, t.id),
+    index('idx_app_rating_events_user_played').on(t.userId, t.playedAt),
     index('idx_app_rating_events_user_skill').on(t.userId, t.skillType, t.playedAt, t.id),
     index('idx_app_rating_events_user_module').on(t.userId, t.module, t.playedAt, t.id),
     uniqueIndex('idx_app_rating_events_dedupe').on(t.dedupeKey),
   ],
 );
 
-export const appRatingState = pgTable('app_rating_state', {
-  userId: text('user_id').primaryKey(),
-  rating: doublePrecision('rating').notNull(),
-  deviation: doublePrecision('deviation').notNull(),
-  volatility: doublePrecision('volatility').notNull(),
-  games: integer('games').notNull().default(0),
-  wins: integer('wins').notNull().default(0),
-  modules: text('modules').notNull().default('{}'),
-  lastEventId: text('last_event_id'),
-  updatedAt: epochMs('updated_at'),
-});
+export const appRatingState = pgTable(
+  'app_rating_state',
+  {
+    userId: text('user_id').primaryKey(),
+    rating: doublePrecision('rating').notNull(),
+    deviation: doublePrecision('deviation').notNull(),
+    volatility: doublePrecision('volatility').notNull(),
+    games: integer('games').notNull().default(0),
+    wins: integer('wins').notNull().default(0),
+    modules: text('modules').notNull().default('{}'),
+    lastEventId: text('last_event_id'),
+    updatedAt: epochMs('updated_at'),
+  },
+  t => [index('idx_app_rating_state_user').on(t.userId)],
+);
 
 export const appRatingSkillState = pgTable(
   'app_rating_skill_state',
