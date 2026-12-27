@@ -337,17 +337,27 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     let item: PendingSolveItem | undefined = pending
       ? { position: pending.position, kind: pending.kind, puzzleId: pending.puzzleId }
       : undefined;
-    let payload: PuzzlePayload | undefined = pending
-      ? payloadOf(
-          (
-            await db.execute({
-              sql: 'SELECT puzzle_payload FROM solve_session_items WHERE session_id = ? AND position = ?',
-              args: [sessionId, pending.position],
-            })
-          ).rows[0] ?? {},
-        )
-      : undefined;
+    let payload: PuzzlePayload | undefined;
     let themes: string[] | undefined = pending?.themes;
+
+    // Pending path: the payload query, the DB puzzle lookup and its themes are
+    // independent once we know the pending position/puzzleId, so fetch them in
+    // parallel instead of serially.
+    let dbPuzzle: Awaited<ReturnType<typeof puzzlesByIds>>[number] | undefined;
+    let dbThemesMap: Map<string, string[]> | undefined;
+    if (pending) {
+      const [payloadRes, puzzles, themesMap] = await Promise.all([
+        db.execute({
+          sql: 'SELECT puzzle_payload FROM solve_session_items WHERE session_id = ? AND position = ?',
+          args: [sessionId, pending.position],
+        }),
+        puzzlesByIds(db, [pending.puzzleId]),
+        themesForPuzzles(db, [pending.puzzleId]),
+      ]);
+      payload = payloadOf(payloadRes.rows[0] ?? {});
+      dbPuzzle = puzzles[0];
+      dbThemesMap = themesMap;
+    }
 
     if (!item) {
       const position = items.length;
@@ -394,10 +404,19 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
 
     const summary = await summaryOfRow(row, countItems(items));
     const puzzleId = item.puzzleId;
-    const [dbPuzzle] = await puzzlesByIds(db, [puzzleId]);
+    // Reuse the pending-path lookups when available; otherwise fetch both
+    // independent queries in parallel.
+    if (dbPuzzle === undefined && dbThemesMap === undefined) {
+      const [puzzles, themesMap] = await Promise.all([
+        puzzlesByIds(db, [puzzleId]),
+        themesForPuzzles(db, [puzzleId]),
+      ]);
+      dbPuzzle = puzzles[0];
+      dbThemesMap = themesMap;
+    }
     if (dbPuzzle) {
       const dbThemes =
-        (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? themes ?? payload?.themes ?? [];
+        dbThemesMap?.get(puzzleId) ?? themes ?? payload?.themes ?? [];
       payload = {
         ...dbPuzzle,
         popularity: payload?.popularity ?? null,
@@ -523,12 +542,11 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
 
     // Infinite sessions are finished explicitly by the user.
 
-    // Best-effort sync: the local attempt has already been recorded.
-    try {
-      await flushPendingSubmissions(db, config, fetchImpl, userId);
-    } catch (err) {
+    // Best-effort sync: the local attempt has already been recorded. Fire and
+    // forget so the response is not blocked on the Lichess sync.
+    flushPendingSubmissions(db, config, fetchImpl, userId).catch(err => {
       console.warn('Failed to sync puzzle result to Lichess', err);
-    }
+    });
 
     const updated = await getSessionRow(userId, sessionId);
     if (!updated) return c.json({ error: 'Not found' }, 404);
