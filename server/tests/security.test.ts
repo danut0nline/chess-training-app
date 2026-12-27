@@ -4,6 +4,7 @@ import { createApp } from '../app.ts';
 import { loadConfig } from '../config.ts';
 import { createTestDb } from './helpers/testDb.ts';
 import { encrypt, isValidEncryptionKey } from '../crypto.ts';
+import { createSession } from '../sessions.ts';
 import { validatePlayedMoves } from '../puzzleValidation.ts';
 import { CSP_HEADER } from '../../shared/csp.ts';
 
@@ -113,7 +114,7 @@ const setup = async () => {
     COOKIE_SECURE: 'false',
   });
   const app = createApp({ db, config, fetch: fetchMock as unknown as typeof fetch });
-  return { app, db, config };
+  return { app, db, config, fetchMock };
 };
 
 const authed = (cookie: string, init: RequestInit = {}): RequestInit => {
@@ -153,6 +154,38 @@ const finishLogin = async (app: ReturnType<typeof createApp>, start: Response) =
   });
 };
 
+const hangUntilAborted = (init?: RequestInit): Promise<Response> =>
+  new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => {
+      reject(init.signal?.reason ?? new DOMException('The operation was aborted', 'AbortError'));
+    });
+  });
+
+const withDeadline = async <T>(promise: Promise<T>, ms: number, message: string): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const waitUntil = async (condition: () => boolean, message: string): Promise<void> => {
+  const started = Date.now();
+  while (!condition()) {
+    if (Date.now() - started > 1_000) throw new Error(message);
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+};
+
+const auditEvents = (spy: { mock: { calls: unknown[][] } }): string[] =>
+  spy.mock.calls.map(args => String(args[0]));
+
 describe('SEC-04 - OAuth open redirect', () => {
   it('rejects an absolute redirect target and falls back to the app root', async () => {
     const { app, config } = await setup();
@@ -184,6 +217,98 @@ describe('SEC-19 - OAuth state bound to the user agent', () => {
     const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
     const res = await app.request(`http://localhost/api/auth/callback?code=abc&state=${state}`);
     expect(res.status).toBe(400);
+  });
+});
+
+describe('SEC-08 - logout is non-blocking and revokes best effort', () => {
+  it('returns promptly while Lichess token revocation hangs and clears all sessions immediately', async () => {
+    const { app, db, config, fetchMock } = await setup();
+    const cookie = await loginCookie(app);
+    const secondCookie = `liu_session=${await createSession(db, 'alice', config.sessionTtlMs)}`;
+
+    const controller = new AbortController();
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => controller.signal);
+    const auditSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const callsBefore = fetchMock.mock.calls.length;
+    fetchMock.mockImplementationOnce((_input, init) => {
+      expect(init?.method).toBe('DELETE');
+      return hangUntilAborted(init);
+    });
+    try {
+      const out = await withDeadline(
+        Promise.resolve(app.request('http://localhost/api/auth/logout', authed(cookie, { method: 'POST' }))),
+        2_000,
+        'logout waited for Lichess token revocation',
+      );
+      expect(out.status).toBe(200);
+      expect(out.headers.get('set-cookie')).toContain('liu_session=');
+
+      const me = await app.request('http://localhost/api/auth/me', authed(cookie));
+      expect(me.status).toBe(401);
+      const otherMe = await app.request('http://localhost/api/auth/me', authed(secondCookie));
+      expect(otherMe.status).toBe(401);
+
+      await waitUntil(
+        () => fetchMock.mock.calls.length > callsBefore,
+        'logout did not attempt token revocation',
+      );
+      const deleteCall = fetchMock.mock.calls[callsBefore]!;
+      expect(String(deleteCall[0])).toContain('/api/token');
+      expect((deleteCall[1] as RequestInit).method).toBe('DELETE');
+
+      controller.abort();
+      await waitUntil(
+        () => auditEvents(auditSpy).some(line => line.includes('token_revocation_failed')),
+        'token revocation failure was not audited',
+      );
+    } finally {
+      timeoutSpy.mockRestore();
+      auditSpy.mockRestore();
+    }
+  });
+});
+
+describe('OAuth callback timeouts', () => {
+  it('returns 502 when the token exchange times out', async () => {
+    const { app, fetchMock } = await setup();
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => realTimeout(25));
+    const auditSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    fetchMock.mockImplementationOnce((_input, init) => hangUntilAborted(init));
+    try {
+      const start = await startLogin(app);
+      const callback = await finishLogin(app, start);
+      expect(callback.status).toBe(502);
+      expect(await callback.text()).toBe('Token exchange failed');
+      expect(auditEvents(auditSpy).some(line => line.includes('oauth_token_exchange_failed'))).toBe(true);
+    } finally {
+      timeoutSpy.mockRestore();
+      auditSpy.mockRestore();
+    }
+  });
+
+  it('returns 502 when the account fetch times out', async () => {
+    const { app, fetchMock } = await setup();
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => realTimeout(25));
+    const auditSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    fetchMock
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          Response.json({ access_token: 'token-abc', refresh_token: 'refresh-abc', expires_in: 3600 }),
+        ),
+      )
+      .mockImplementationOnce((_input, init) => hangUntilAborted(init));
+    try {
+      const start = await startLogin(app);
+      const callback = await finishLogin(app, start);
+      expect(callback.status).toBe(502);
+      expect(await callback.text()).toBe('Failed to fetch Lichess account');
+      expect(auditEvents(auditSpy).some(line => line.includes('oauth_account_failed'))).toBe(true);
+    } finally {
+      timeoutSpy.mockRestore();
+      auditSpy.mockRestore();
+    }
   });
 });
 

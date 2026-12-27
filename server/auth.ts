@@ -80,6 +80,30 @@ export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
     await purgeExpiredSessions(db);
   };
 
+  // Best-effort Lichess token revocation. Runs after the local logout has been
+  // committed so a slow or hung Lichess request never delays the response.
+  const revokeLichessToken = async (userId: string): Promise<void> => {
+    try {
+      const stored = await db.execute({
+        sql: 'SELECT access_token FROM users WHERE id = ?',
+        args: [userId],
+      });
+      const access = stored.rows[0]?.access_token;
+      if (!access) return;
+      const res = await fetch(`${config.lichessHost}/api/token`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${decrypt(String(access), config.tokenEncryptionKey)}` },
+        signal: AbortSignal.timeout(LICHESS_REVOKE_TIMEOUT_MS),
+      });
+      if (!res.ok) audit('token_revocation_failed', { userId, status: res.status });
+    } catch (err) {
+      audit('token_revocation_failed', {
+        userId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   app.get('/login', async c => {
     const state = randomToken();
     const verifier = randomToken();
@@ -131,9 +155,9 @@ export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
     const row = stored.rows[0];
     if (!row || Number(row.expires_at) < Date.now()) return c.text('Invalid or expired OAuth state', 400);
 
-    let tokenRes: Response;
+    let token: TokenResponse;
     try {
-      tokenRes = await fetch(`${config.lichessHost}/api/token`, {
+      const tokenRes = await fetch(`${config.lichessHost}/api/token`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -145,32 +169,35 @@ export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
         }),
         signal: AbortSignal.timeout(LICHESS_OAUTH_TIMEOUT_MS),
       });
+      if (!tokenRes.ok) {
+        audit('oauth_token_exchange_failed', { status: tokenRes.status });
+        return c.text('Token exchange failed', 502);
+      }
+      token = (await tokenRes.json()) as TokenResponse;
     } catch (err) {
       audit('oauth_token_exchange_failed', {
         error: err instanceof Error ? err.message : String(err),
       });
       return c.text('Token exchange failed', 502);
     }
-    if (!tokenRes.ok) {
-      audit('oauth_token_exchange_failed', { status: tokenRes.status });
-      return c.text('Token exchange failed', 502);
-    }
-    const token = (await tokenRes.json()) as TokenResponse;
 
-    let accountRes: Response;
+    let account: Account;
     try {
-      accountRes = await fetch(`${config.lichessHost}/api/account`, {
+      const accountRes = await fetch(`${config.lichessHost}/api/account`, {
         headers: { Authorization: `Bearer ${token.access_token}` },
         signal: AbortSignal.timeout(LICHESS_OAUTH_TIMEOUT_MS),
       });
+      if (!accountRes.ok) {
+        audit('oauth_account_failed', { status: accountRes.status });
+        return c.text('Failed to fetch Lichess account', 502);
+      }
+      account = (await accountRes.json()) as Account;
     } catch (err) {
       audit('oauth_account_failed', {
         error: err instanceof Error ? err.message : String(err),
       });
       return c.text('Failed to fetch Lichess account', 502);
     }
-    if (!accountRes.ok) return c.text('Failed to fetch Lichess account', 502);
-    const account = (await accountRes.json()) as Account;
 
     const now = Date.now();
     await db.execute({
@@ -243,30 +270,16 @@ export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
     const cookie = getCookie(c, SESSION_COOKIE);
     const user = await readSession(db, cookie);
     if (user) {
-      // Best effort: revoke the Lichess token server-side.
-      try {
-        const stored = await db.execute({
-          sql: 'SELECT access_token FROM users WHERE id = ?',
-          args: [user.id],
-        });
-        const access = stored.rows[0]?.access_token;
-        if (access)
-          await fetch(`${config.lichessHost}/api/token`, {
-            method: 'DELETE',
-            headers: { Authorization: `Bearer ${decrypt(String(access), config.tokenEncryptionKey)}` },
-            signal: AbortSignal.timeout(LICHESS_REVOKE_TIMEOUT_MS),
-          });
-      } catch (err) {
-        audit('token_revocation_failed', {
-          userId: user.id,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
       // SEC-08: log out everywhere by revoking every session for the user.
       await deleteUserSessions(db, user.id);
     }
     await deleteSession(db, cookie);
     deleteCookie(c, SESSION_COOKIE, { path: '/' });
+    if (user) {
+      // Revoke the Lichess token in the background, after the local sessions
+      // and cookie are invalidated, so a slow upstream cannot block logout.
+      void revokeLichessToken(user.id);
+    }
     return c.json({ ok: true });
   });
 
