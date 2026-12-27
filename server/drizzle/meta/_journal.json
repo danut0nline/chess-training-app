@@ -8,6 +8,13 @@
       "when": 1798178173094,
       "tag": "0000_init-postgres",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798340171287,
+      "tag": "0001_puzzle_payloads",
+      "breakpoints": true
     }
   ]
 }
