@@ -1,6 +1,7 @@
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { ReconnectError, invalidatePuzzleRating, submitPuzzleSolutions } from './lichess.ts';
+import { invalidatePuzzleRatingCache } from './auth.ts';
 import type { LichessSubmissionSummary } from '../shared/lichess.ts';
 
 // lila validates `solutions.size < 100`, so 99 is the largest valid batch.
@@ -124,6 +125,7 @@ export async function flushPendingSubmissions(
       });
       await db.execute({ sql: 'DELETE FROM lichess_dashboard WHERE user_id = ?', args: [userId] });
       await invalidatePuzzleRating(db, userId);
+       invalidatePuzzleRatingCache(db, userId);
     }
     for (const group of rejected) {
       const placeholders = group.attemptIds.map(() => '?').join(', ');

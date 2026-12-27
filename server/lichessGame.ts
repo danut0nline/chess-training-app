@@ -50,6 +50,8 @@ const readBoundedText = async (response: Response): Promise<string | undefined> 
 
 export type LichessGamePgnResult = { pgn: string } | { error: string; status: 404 | 502 };
 
+const gamePgnCache = new Map<string, string>();
+
 export async function fetchLichessGamePgn(
   gameUrl: unknown,
   config: Config,
@@ -57,6 +59,8 @@ export async function fetchLichessGamePgn(
 ): Promise<LichessGamePgnResult> {
   const gameId = lichessGameId(gameUrl);
   if (!gameId) return { error: 'The full Lichess game is unavailable for this puzzle', status: 404 };
+  const cached = gamePgnCache.get(gameId);
+  if (cached !== undefined) return { pgn: cached };
   try {
     const url = new URL(`/game/export/${gameId}`, config.lichessHost);
     url.searchParams.set('clocks', 'false');
@@ -73,6 +77,7 @@ export async function fetchLichessGamePgn(
       return { error: 'The Lichess game is too large to load', status: 502 };
     const pgn = await readBoundedText(response);
     if (pgn === undefined) return { error: 'The Lichess game is too large to load', status: 502 };
+    gamePgnCache.set(gameId, pgn);
     return { pgn };
   } catch {
     return { error: 'Could not retrieve the full Lichess game', status: 502 };

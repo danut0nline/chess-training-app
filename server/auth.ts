@@ -30,6 +30,25 @@ interface Account {
 }
 
 const OAUTH_STATE_COOKIE = 'liu_oauth_state';
+
+// Per-app (per-db) in-memory cache of the Lichess puzzle rating. Keyed by the
+// Db instance so each test app / deployment keeps its own cache and invalidation
+// can reach the same instance from other modules (e.g. submissions).
+const PUZZLE_RATING_CACHE_TTL_MS = 60_000;
+const puzzleRatingCaches = new WeakMap<Db, Map<string, { rating: number; expiresAt: number }>>();
+
+export function getPuzzleRatingCache(db: Db): Map<string, { rating: number; expiresAt: number }> {
+  let cache = puzzleRatingCaches.get(db);
+  if (!cache) {
+    cache = new Map();
+    puzzleRatingCaches.set(db, cache);
+  }
+  return cache;
+}
+
+export function invalidatePuzzleRatingCache(db: Db, userId: string): void {
+  getPuzzleRatingCache(db).delete(userId);
+}
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
 // SEC-04: only relative, same-origin paths are allowed as the post-login
@@ -184,9 +203,18 @@ export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
   app.get('/puzzle-rating', async c => {
     const user = await readSession(db, getCookie(c, SESSION_COOKIE));
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const now = Date.now();
+    const puzzleRatingCache = getPuzzleRatingCache(db);
+    const cached = puzzleRatingCache.get(user.id);
+    if (cached && cached.expiresAt > now) {
+      return c.json({ rating: cached.rating });
+    }
     try {
       const rating = await fetchPuzzleRating(db, config, user.id, fetch);
-      return c.json({ rating });
+      if (typeof rating === 'number') {
+        puzzleRatingCache.set(user.id, { rating, expiresAt: now + PUZZLE_RATING_CACHE_TTL_MS });
+      }
+      return rating === undefined ? c.json({}) : c.json({ rating });
     } catch (err) {
       console.warn('Failed to fetch Lichess puzzle rating', err);
       return c.json({});
