@@ -90,16 +90,16 @@ export class StatsPage {
       const themes = improvement.slice(0, 5).map(t => t.key);
       const currentRating = Math.max(0, Math.round(this.data?.dashboard.global.performance ?? 0));
       const ratingLimits = [0, 500, 1000].map(offset => Math.min(4000, currentRating + offset));
-      for (const ratingMax of ratingLimits) {
-        await apiPost<WoodpeckerSet>('/sets', {
+      await apiPost<WoodpeckerSet[]>('/sets/bulk', {
+        sets: ratingLimits.map(ratingMax => ({
           name: `Lichess improvement areas (${this.days} days) up to ${ratingMax}`,
           themes,
           ratingMin: 0,
           ratingMax,
           puzzleCount: 100,
           repetitions: 4,
-        });
-      }
+        })),
+      });
       page('/endpoint/woodpecker');
     } catch (err) {
       this.error = errorMessage(err);

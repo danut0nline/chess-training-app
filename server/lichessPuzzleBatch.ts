@@ -196,12 +196,46 @@ const shuffleInPlace = <T>(items: T[]): T[] => {
   return items;
 };
 
-const buildPuzzleUpsertStatements = (payloads: PuzzlePayload[]) => {
-  const statements: { sql: string; args: (string | number | null)[] }[] = [];
+// Keep multi-row statements bounded well below Postgres' parameter limit while
+// avoiding one statement per puzzle or per theme.
+const PUZZLE_UPSERT_CHUNK_SIZE = 100;
+const THEME_INSERT_CHUNK_SIZE = 500;
+const CACHE_UPSERT_CHUNK_SIZE = 200;
+
+type Statement = { sql: string; args: (string | number | null)[] };
+
+// Collapse duplicate ids the same way the old sequential upserts behaved: the
+// last row wins for mutable fields, nullable metadata keeps the earlier value
+// via COALESCE, and themes from every occurrence are kept.
+const uniquePuzzlePayloads = (payloads: PuzzlePayload[]): PuzzlePayload[] => {
+  const byId = new Map<string, PuzzlePayload>();
   for (const payload of payloads) {
+    const existing = byId.get(payload.id);
+    if (existing) {
+      byId.set(payload.id, {
+        ...payload,
+        popularity: payload.popularity ?? existing.popularity,
+        plays: payload.plays ?? existing.plays,
+        gameUrl: payload.gameUrl ?? existing.gameUrl,
+        openingTags: payload.openingTags ?? existing.openingTags,
+        themes: [...new Set([...existing.themes, ...payload.themes])],
+      });
+    } else {
+      byId.set(payload.id, { ...payload, themes: [...new Set(payload.themes)] });
+    }
+  }
+  return [...byId.values()];
+};
+
+const buildPuzzleUpsertStatements = (payloads: PuzzlePayload[]): Statement[] => {
+  const statements: Statement[] = [];
+  if (!payloads.length) return statements;
+  const deduped = uniquePuzzlePayloads(payloads);
+
+  for (const chunk of chunksOf(deduped, PUZZLE_UPSERT_CHUNK_SIZE)) {
     statements.push({
       sql: `INSERT INTO puzzles (id, fen, moves, rating, rating_deviation, popularity, plays, game_url, opening_tags)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES ${chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}
             ON CONFLICT (id) DO UPDATE SET
               fen = excluded.fen,
               moves = excluded.moves,
@@ -211,7 +245,7 @@ const buildPuzzleUpsertStatements = (payloads: PuzzlePayload[]) => {
               plays = COALESCE(excluded.plays, puzzles.plays),
               game_url = COALESCE(excluded.game_url, puzzles.game_url),
               opening_tags = COALESCE(excluded.opening_tags, puzzles.opening_tags)`,
-      args: [
+      args: chunk.flatMap(payload => [
         payload.id,
         payload.fen,
         payload.moves,
@@ -221,14 +255,27 @@ const buildPuzzleUpsertStatements = (payloads: PuzzlePayload[]) => {
         payload.plays,
         payload.gameUrl,
         payload.openingTags,
-      ],
+      ]),
     });
-    for (const theme of new Set(payload.themes)) {
-      statements.push({
-        sql: 'INSERT INTO puzzle_themes (puzzle_id, theme) VALUES (?, ?) ON CONFLICT (puzzle_id, theme) DO NOTHING',
-        args: [payload.id, theme],
-      });
+  }
+
+  const themePairs: [string, string][] = [];
+  const seenThemes = new Set<string>();
+  for (const payload of deduped) {
+    for (const theme of payload.themes) {
+      const key = `${payload.id}\u0000${theme}`;
+      if (seenThemes.has(key)) continue;
+      seenThemes.add(key);
+      themePairs.push([payload.id, theme]);
     }
+  }
+  for (const chunk of chunksOf(themePairs, THEME_INSERT_CHUNK_SIZE)) {
+    statements.push({
+      sql: `INSERT INTO puzzle_themes (puzzle_id, theme)
+            VALUES ${chunk.map(() => '(?, ?)').join(', ')}
+            ON CONFLICT (puzzle_id, theme) DO NOTHING`,
+      args: chunk.flatMap(([puzzleId, theme]) => [puzzleId, theme]),
+    });
   }
   return statements;
 };
@@ -379,25 +426,29 @@ const persistBatchToCache = async (
     userId,
     payloads.map(payload => payload.id),
   );
-  const unplayed = payloads.filter(payload => !played.has(payload.id));
-  const cacheStatements = unplayed.map(payload => ({
-    sql: `INSERT INTO lichess_batch_cache (user_id, angle, difficulty, puzzle_id, fetched_at)
-          VALUES (?, ?, ?, ?, ?)
-          ON CONFLICT (user_id, angle, difficulty, puzzle_id) DO UPDATE SET
-            fetched_at = excluded.fetched_at`,
-    args: [userId, opts.angle, opts.difficulty, payload.id, now],
-  }));
-  const playedDeletes = played.size
-    ? [
-        {
-          sql: `DELETE FROM lichess_batch_cache
-                WHERE user_id = ? AND angle = ? AND difficulty = ?
-                  AND puzzle_id IN (${placeholders([...played].length)})`,
-          args: [userId, opts.angle, opts.difficulty, ...played],
-        },
-      ]
-    : [];
-  await db.batch([...buildPuzzleUpsertStatements(payloads), ...cacheStatements, ...playedDeletes], 'write');
+  // Played puzzles are filtered out before serving and removed from the cache,
+  // so only unplayed candidates need puzzle/theme upserts and cache rows.
+  const unplayed = uniquePuzzlePayloads(payloads.filter(payload => !played.has(payload.id)));
+  const statements: Statement[] = buildPuzzleUpsertStatements(unplayed);
+  for (const chunk of chunksOf(unplayed, CACHE_UPSERT_CHUNK_SIZE)) {
+    statements.push({
+      sql: `INSERT INTO lichess_batch_cache (user_id, angle, difficulty, puzzle_id, fetched_at)
+            VALUES ${chunk.map(() => '(?, ?, ?, ?, ?)').join(', ')}
+            ON CONFLICT (user_id, angle, difficulty, puzzle_id) DO UPDATE SET
+              fetched_at = excluded.fetched_at`,
+      args: chunk.flatMap(payload => [userId, opts.angle, opts.difficulty, payload.id, now]),
+    });
+  }
+  for (const chunk of chunksOf([...played], 500)) {
+    statements.push({
+      sql: `DELETE FROM lichess_batch_cache
+            WHERE user_id = ? AND angle = ? AND difficulty = ?
+              AND puzzle_id IN (${placeholders(chunk.length)})`,
+      args: [userId, opts.angle, opts.difficulty, ...chunk],
+    });
+  }
+  if (!statements.length) return;
+  await db.batch(statements, 'write');
 };
 
 const fetchPuzzleBatchFromLichess = async (

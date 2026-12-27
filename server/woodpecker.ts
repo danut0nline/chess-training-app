@@ -414,6 +414,102 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     return c.json(mapSet(created.rows[0]), 201);
   });
 
+  // Creates several sets in one request while fetching each distinct Lichess
+  // batch filter only once and writing all sets/set puzzles in one transaction.
+  app.post('/sets/bulk', async c => {
+    const json = await readJsonBody(c);
+    if ('response' in json) return json.response;
+    const parsed = validateCreateSets(json.body);
+    if ('error' in parsed) return c.json({ error: parsed.error }, 422);
+
+    const fetchOptionsFor = (input: CreateSetInput) => ({
+      angle: input.themes.length === 1 ? input.themes[0]! : 'mix',
+      nb: input.puzzleCount,
+      difficulty: 'normal' as const,
+    });
+    const fetchKeyOf = (input: CreateSetInput) => `${fetchOptionsFor(input).angle}:${input.puzzleCount}`;
+    const batches = new Map<string, PuzzlePayload[]>();
+    try {
+      for (const key of new Set(parsed.sets.map(fetchKeyOf))) {
+        const representative = parsed.sets.find(input => fetchKeyOf(input) === key)!;
+        const fetched = await fetchPuzzleBatch(
+          db,
+          config,
+          c.get('user').id,
+          fetchImpl,
+          fetchOptionsFor(representative),
+        );
+        const seen = new Set<string>();
+        batches.set(
+          key,
+          fetched.filter(puzzle => {
+            if (seen.has(puzzle.id)) return false;
+            seen.add(puzzle.id);
+            return true;
+          }),
+        );
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to fetch puzzles from Lichess';
+      return c.json({ error: message }, 502);
+    }
+
+    for (const input of parsed.sets) {
+      if (!batches.get(fetchKeyOf(input))?.length)
+        return c.json({ error: 'No puzzles were returned by Lichess for these filters.' }, 422);
+    }
+
+    const userId = c.get('user').id;
+    const now = Date.now();
+    const rows = parsed.sets.map((input, index) => {
+      const puzzles = batches.get(fetchKeyOf(input))!;
+      return { id: randomUUID(), input, puzzles, createdAt: now + index };
+    });
+    const statements: Array<{ sql: string; args: (string | number | null)[] }> = [
+      {
+        sql: `INSERT INTO sets (id, user_id, name, themes, rating_min, rating_max, puzzle_count, repetitions, mode, created_at)
+              VALUES ${rows.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
+        args: rows.flatMap(row => [
+          row.id,
+          userId,
+          row.input.name,
+          JSON.stringify(row.input.themes),
+          row.input.ratingMin,
+          row.input.ratingMax,
+          row.puzzles.length,
+          row.input.repetitions,
+          row.input.mode,
+          row.createdAt,
+        ]),
+      },
+    ];
+    const setPuzzleRows = rows.flatMap(row =>
+      row.puzzles.map(
+        (puzzle, position) =>
+          [row.id, puzzle.id, position, encodePuzzlePayload(puzzle)] as (string | number)[],
+      ),
+    );
+    for (const chunk of chunksOf(setPuzzleRows, SET_PUZZLE_INSERT_CHUNK_SIZE)) {
+      statements.push({
+        sql: `INSERT INTO set_puzzles (set_id, puzzle_id, position, puzzle_payload)
+              VALUES ${chunk.map(() => '(?, ?, ?, ?)').join(', ')}`,
+        args: chunk.flat(),
+      });
+    }
+    await db.batch(statements, 'write');
+
+    const ids = rows.map(row => row.id);
+    const createdRes = await db.execute({
+      sql: `SELECT * FROM sets WHERE user_id = ? AND id IN (${ids.map(() => '?').join(', ')})`,
+      args: [userId, ...ids],
+    });
+    const createdById = new Map(createdRes.rows.map(row => [String(row.id), mapSet(row)]));
+    return c.json(
+      ids.map(id => createdById.get(id)!),
+      201,
+    );
+  });
+
   app.get('/sets/:id', async c => {
     const set = await getSet(c.get('user').id, c.req.param('id'));
     if (!set) return c.json({ error: 'Not found' }, 404);
@@ -752,6 +848,29 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
 
 const parseSetMode = (value: unknown): WoodpeckerMode =>
   value === 'completeCalculation' ? 'completeCalculation' : 'normal';
+
+const MAX_BULK_SETS = 10;
+const SET_PUZZLE_INSERT_CHUNK_SIZE = 200;
+
+const chunksOf = <T>(items: T[], size: number): T[][] => {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
+  return chunks;
+};
+
+const validateCreateSets = (body: unknown): { sets: CreateSetInput[] } | { error: string } => {
+  if (typeof body !== 'object' || body === null) return { error: 'Expected an object' };
+  const rawSets = (body as Record<string, unknown>).sets;
+  if (!Array.isArray(rawSets) || rawSets.length === 0) return { error: 'Expected a non-empty sets list' };
+  if (rawSets.length > MAX_BULK_SETS) return { error: `At most ${MAX_BULK_SETS} sets per request` };
+  const sets: CreateSetInput[] = [];
+  for (const raw of rawSets) {
+    const parsed = validateCreateSet(raw);
+    if ('error' in parsed) return { error: parsed.error };
+    sets.push(parsed);
+  }
+  return { sets };
+};
 
 const validateCreateSet = (body: unknown): CreateSetInput | { error: string } => {
   if (typeof body !== 'object' || body === null) return { error: 'Expected an object' };
