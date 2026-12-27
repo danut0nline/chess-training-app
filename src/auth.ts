@@ -20,22 +20,30 @@ export class Auth {
 
   async init() {
     try {
-      const [meRes, ratingRes, localRatingRes] = await Promise.all([
-        apiFetch('/api/auth/me'),
-        apiFetch('/api/auth/puzzle-rating'),
-        apiFetch('/api/rating/overview'),
-      ]);
+      const meRes = await apiFetch('/api/auth/me');
       if (!meRes.ok) return;
       const user = (await meRes.json()) as { id: string; username: string };
       this.me = { ...user };
-      if (ratingRes.ok) {
-        const { rating } = (await ratingRes.json()) as { rating?: number };
-        if (typeof rating === 'number') this.me.puzzleRating = rating;
-      }
-      if (localRatingRes.ok) {
-        const { rating } = (await localRatingRes.json()) as { rating?: number };
-        if (typeof rating === 'number') this.me.localRating = rating;
-      }
+      // Ratings are fetched in the background so page init is not blocked by
+      // Lichess. this.me is updated when they resolve.
+      void (async () => {
+        try {
+          const [ratingRes, localRatingRes] = await Promise.all([
+            apiFetch('/api/auth/puzzle-rating'),
+            apiFetch('/api/rating/overview'),
+          ]);
+          if (ratingRes.ok) {
+            const { rating } = (await ratingRes.json()) as { rating?: number };
+            if (typeof rating === 'number' && this.me) this.me.puzzleRating = rating;
+          }
+          if (localRatingRes.ok) {
+            const { rating } = (await localRatingRes.json()) as { rating?: number };
+            if (typeof rating === 'number' && this.me) this.me.localRating = rating;
+          }
+        } catch (err) {
+          console.error(err);
+        }
+      })();
     } catch (err) {
       console.error(err);
     }
