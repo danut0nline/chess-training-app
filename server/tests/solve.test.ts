@@ -84,7 +84,10 @@ const setup = async (opts: { puzzles?: number } = {}) => {
       void angle; // angle is passed by the server; mock returns a broad pool.
       const pool = all;
       // Return enough candidates so lazy one-by-one selection can skip already-used ids.
-      return Response.json({ puzzles: pool.slice(0, Math.max(nb, pool.length)), glicko: { rating: 1500, deviation: 50 } });
+      return Response.json({
+        puzzles: pool.slice(0, Math.max(nb, pool.length)),
+        glicko: { rating: 1500, deviation: 50 },
+      });
     }
     return Response.json({ error: 'unexpected' }, { status: 500 });
   });
@@ -484,7 +487,10 @@ describe('puzzle solving api', () => {
     expect(next.done).toBe(false);
     const puzzleId = next.puzzle!.id;
 
-    const before = await db.execute({ sql: 'SELECT COUNT(*) AS n FROM puzzles WHERE id = ?', args: [puzzleId] });
+    const before = await db.execute({
+      sql: 'SELECT COUNT(*) AS n FROM puzzles WHERE id = ?',
+      args: [puzzleId],
+    });
     expect(Number(before.rows[0]?.n ?? 0)).toBe(0);
 
     const stored = await db.execute({
@@ -502,7 +508,10 @@ describe('puzzle solving api', () => {
     });
     expect(attempt.status).toBe(200);
 
-    const after = await db.execute({ sql: 'SELECT COUNT(*) AS n FROM puzzles WHERE id = ?', args: [puzzleId] });
+    const after = await db.execute({
+      sql: 'SELECT COUNT(*) AS n FROM puzzles WHERE id = ?',
+      args: [puzzleId],
+    });
     expect(Number(after.rows[0]?.n ?? 0)).toBe(1);
   });
 });

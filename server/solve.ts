@@ -138,7 +138,9 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     const missingThemeIds = res.rows
       .filter(row => row.puzzle_payload == null)
       .map(row => String(row.puzzle_id));
-    const themes = missingThemeIds.length ? await themesForPuzzles(db, missingThemeIds) : new Map<string, string[]>();
+    const themes = missingThemeIds.length
+      ? await themesForPuzzles(db, missingThemeIds)
+      : new Map<string, string[]>();
     for (const row of res.rows) {
       const sessionId = String(row.session_id);
       const item = itemOf(row, themes);
@@ -335,10 +337,14 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
       ? { position: pending.position, kind: pending.kind, puzzleId: pending.puzzleId }
       : undefined;
     let payload: PuzzlePayload | undefined = pending
-      ? payloadOf((await db.execute({
-          sql: 'SELECT puzzle_payload FROM solve_session_items WHERE session_id = ? AND position = ?',
-          args: [sessionId, pending.position],
-        })).rows[0] ?? {})
+      ? payloadOf(
+          (
+            await db.execute({
+              sql: 'SELECT puzzle_payload FROM solve_session_items WHERE session_id = ? AND position = ?',
+              args: [sessionId, pending.position],
+            })
+          ).rows[0] ?? {},
+        )
       : undefined;
     let themes: string[] | undefined = pending?.themes;
 
@@ -373,7 +379,14 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
       payload = picked;
       themes = picked.themes;
       // Keep the in-memory view in sync so the counts include the new item.
-      items.push({ position, kind, puzzleId: picked.id, rating: picked.rating, themes: picked.themes, completed: false });
+      items.push({
+        position,
+        kind,
+        puzzleId: picked.id,
+        rating: picked.rating,
+        themes: picked.themes,
+        completed: false,
+      });
     }
 
     const summary = await summaryOfRow(row, countItems(items));
