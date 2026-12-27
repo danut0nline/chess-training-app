@@ -294,7 +294,7 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     if (!row) return c.json({ error: 'Puzzle does not belong to this session' }, 404);
     const payload = payloadOf(row);
     const gameUrl = payload?.gameUrl ?? row.game_url;
-    const game = await fetchLichessGamePgn(gameUrl, config, fetchImpl);
+    const game = await fetchLichessGamePgn(db, gameUrl, config, fetchImpl);
     if ('error' in game) return c.json({ error: game.error }, game.status);
     return c.json(game satisfies SolvePuzzleGame);
   });

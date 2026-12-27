@@ -235,7 +235,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     if (!row) return c.json({ error: 'Blind puzzle not found in this daily plan' }, 404);
     const payload = parsePuzzlePayload(row.puzzle_payload == null ? undefined : String(row.puzzle_payload));
     const gameUrl = payload?.gameUrl ?? (row.game_url == null ? null : String(row.game_url));
-    const game = await fetchLichessGamePgn(gameUrl, config, fetchImpl);
+    const game = await fetchLichessGamePgn(db, gameUrl, config, fetchImpl);
     if ('error' in game) return c.json({ error: game.error }, game.status);
     return c.json(game);
   });

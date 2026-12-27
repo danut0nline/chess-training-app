@@ -249,7 +249,7 @@ describe('puzzle solving api', () => {
     ]);
   });
 
-  it('retrieves the original Lichess game from a game URL only for a puzzle in the user session', async () => {
+  it('reuses the batch game PGN for a puzzle in the user session without an export request', async () => {
     const { app, cookie, fetchMock } = await setup({ puzzles: 1 });
     const created = await startSolveSession(app, cookie, { selection: 'random', mode: 'normal' });
     const session = await jsonOf<SolveSessionSummary>(created);
@@ -260,15 +260,9 @@ describe('puzzle solving api', () => {
       cookie,
       `/api/solve/sessions/${session.id}/puzzles/p1/game`,
     );
-    expect(response.pgn).toBe('1. e4 e5 *');
-    const gameRequest = fetchMock.mock.calls.find(([input]) =>
-      String(input).includes('/game/export/game0001'),
-    );
-    expect(gameRequest).toBeTruthy();
-    expect(String(gameRequest?.[0])).toBe(
-      'https://lichess.org/game/export/game0001?clocks=false&evals=false&opening=false',
-    );
-    expect(gameRequest?.[1]?.headers).toEqual({ Accept: 'application/x-chess-pgn' });
+    expect(response.pgn).toBe('1. a3 a6');
+    const gameRequest = fetchMock.mock.calls.find(([input]) => String(input).includes('/game/export/'));
+    expect(gameRequest).toBeUndefined();
 
     const unrelated = await app.request(
       'http://localhost/api/solve/sessions/not-owned/puzzles/p1/game',
