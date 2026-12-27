@@ -2,7 +2,9 @@ import { Chess } from 'chess.js';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { LICHESS_BATCH_TIMEOUT_MS, lichessApiFetch } from './lichess.ts';
+import { themesForPuzzles } from './puzzles.ts';
 import type { PuzzleRow } from './puzzles.ts';
+import { recordBatchRefreshHint, type BatchRefreshHint } from './batchRefreshContext.ts';
 
 export interface PuzzlePayload extends PuzzleRow {
   popularity: number | null;
@@ -41,6 +43,42 @@ export interface PuzzleBatchResponse {
 }
 
 export type BatchDifficulty = 'easiest' | 'easier' | 'normal' | 'harder' | 'hardest';
+
+export interface PuzzleBatchOptions {
+  angle: string;
+  nb: number;
+  difficulty?: BatchDifficulty;
+  excludeIds?: string[];
+}
+
+export interface BatchRefreshSummary {
+  refreshed: number;
+  skipped: number;
+  failed: number;
+}
+
+interface NormalizedBatchOptions {
+  angle: string;
+  nb: number;
+  difficulty: string;
+  requestDifficulty?: BatchDifficulty;
+  excludeIds: string[];
+}
+
+interface BatchCacheRow {
+  id: string;
+  fen: string;
+  moves: string;
+  rating: number;
+  rating_deviation: number | null;
+  popularity: number | null;
+  plays: number | null;
+  game_url: string | null;
+  opening_tags: string | null;
+}
+
+const REFRESH_LOCK_MS = 30_000;
+const REFRESH_COOLDOWN_MS = 30_000;
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -134,17 +172,244 @@ export function encodePuzzlePayload(payload: PuzzlePayload): string {
   return JSON.stringify(payload);
 }
 
-export async function fetchPuzzleBatch(
+const normalizeOptions = (opts: PuzzleBatchOptions): NormalizedBatchOptions => ({
+  angle: (opts.angle || 'mix').trim() || 'mix',
+  nb: Math.max(1, Math.min(50, Math.floor(opts.nb))),
+  difficulty: opts.difficulty ?? 'normal',
+  ...(opts.difficulty === undefined ? {} : { requestDifficulty: opts.difficulty }),
+  excludeIds: [...new Set((opts.excludeIds ?? []).filter(Boolean))],
+});
+
+const chunksOf = <T>(items: T[], size: number): T[][] => {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
+  return chunks;
+};
+
+const placeholders = (count: number): string => Array.from({ length: count }, () => '?').join(', ');
+
+const shuffleInPlace = <T>(items: T[]): T[] => {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [items[i], items[j]] = [items[j]!, items[i]!];
+  }
+  return items;
+};
+
+const buildPuzzleUpsertStatements = (payloads: PuzzlePayload[]) => {
+  const statements: { sql: string; args: (string | number | null)[] }[] = [];
+  for (const payload of payloads) {
+    statements.push({
+      sql: `INSERT INTO puzzles (id, fen, moves, rating, rating_deviation, popularity, plays, game_url, opening_tags)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET
+              fen = excluded.fen,
+              moves = excluded.moves,
+              rating = excluded.rating,
+              rating_deviation = excluded.rating_deviation,
+              popularity = COALESCE(excluded.popularity, puzzles.popularity),
+              plays = COALESCE(excluded.plays, puzzles.plays),
+              game_url = COALESCE(excluded.game_url, puzzles.game_url),
+              opening_tags = COALESCE(excluded.opening_tags, puzzles.opening_tags)`,
+      args: [
+        payload.id,
+        payload.fen,
+        payload.moves,
+        payload.rating,
+        payload.ratingDeviation,
+        payload.popularity,
+        payload.plays,
+        payload.gameUrl,
+        payload.openingTags,
+      ],
+    });
+    for (const theme of new Set(payload.themes)) {
+      statements.push({
+        sql: 'INSERT INTO puzzle_themes (puzzle_id, theme) VALUES (?, ?) ON CONFLICT (puzzle_id, theme) DO NOTHING',
+        args: [payload.id, theme],
+      });
+    }
+  }
+  return statements;
+};
+
+export async function upsertPlayedPuzzle(db: Db, payload: PuzzlePayload): Promise<void> {
+  await upsertPuzzlePayloads(db, [payload]);
+}
+
+export async function upsertPuzzlePayloads(db: Db, payloads: PuzzlePayload[]): Promise<void> {
+  if (!payloads.length) return;
+  await db.batch(buildPuzzleUpsertStatements(payloads), 'write');
+}
+
+// Returns the set of puzzle ids the user has already submitted an attempt for
+// in any training module. Used to keep played puzzles out of the batch cache.
+export async function playedPuzzleIds(db: Db, userId: string, puzzleIds: string[]): Promise<Set<string>> {
+  const ids = [...new Set(puzzleIds.filter(Boolean))];
+  const played = new Set<string>();
+  if (!ids.length) return played;
+
+  for (const chunk of chunksOf(ids, 500)) {
+    const ph = placeholders(chunk.length);
+    const queries: { sql: string; args: (string | number)[] }[] = [
+      {
+        sql: `SELECT DISTINCT a.puzzle_id FROM attempts a
+              JOIN runs r ON r.id = a.run_id
+              WHERE r.user_id = ? AND a.puzzle_id IN (${ph})`,
+        args: [userId, ...chunk],
+      },
+      {
+        sql: `SELECT DISTINCT puzzle_id FROM review_attempts WHERE user_id = ? AND puzzle_id IN (${ph})`,
+        args: [userId, ...chunk],
+      },
+      {
+        sql: `SELECT DISTINCT puzzle_id FROM daily_plan_attempts WHERE user_id = ? AND puzzle_id IN (${ph})`,
+        args: [userId, ...chunk],
+      },
+      {
+        sql: `SELECT DISTINCT puzzle_id FROM solve_attempts WHERE user_id = ? AND puzzle_id IN (${ph})`,
+        args: [userId, ...chunk],
+      },
+      {
+        sql: `SELECT DISTINCT e.source_puzzle_id AS puzzle_id
+              FROM hanging_exercises e
+              JOIN hanging_runs r ON r.id = e.run_id
+              LEFT JOIN hanging_attempts a ON a.exercise_id = e.id AND a.user_id = ?
+              WHERE r.user_id = ? AND e.source_puzzle_id IN (${ph})
+                AND (a.id IS NOT NULL OR e.solved_at IS NOT NULL OR e.gave_up_at IS NOT NULL)`,
+        args: [userId, userId, ...chunk],
+      },
+      {
+        sql: `SELECT DISTINCT h.source_puzzle_id AS puzzle_id
+              FROM daily_plan_hanging_exercises h
+              WHERE h.user_id = ? AND h.source_puzzle_id IN (${ph})
+                AND (h.completed_at IS NOT NULL OR h.gave_up_at IS NOT NULL)`,
+        args: [userId, ...chunk],
+      },
+      {
+        sql: `SELECT DISTINCT e.source_puzzle_id AS puzzle_id
+              FROM attacked_exercises e
+              JOIN attacked_runs r ON r.id = e.run_id
+              WHERE r.user_id = ? AND e.source_puzzle_id IN (${ph})
+                AND (e.solved_at IS NOT NULL OR e.gave_up_at IS NOT NULL)`,
+        args: [userId, ...chunk],
+      },
+    ];
+    for (const query of queries) {
+      const res = await db.execute(query);
+      for (const row of res.rows) {
+        if (row.puzzle_id != null) played.add(String(row.puzzle_id));
+      }
+    }
+  }
+  return played;
+}
+
+const readCachedBatchPuzzles = async (
+  db: Db,
+  userId: string,
+  opts: NormalizedBatchOptions,
+): Promise<PuzzlePayload[]> => {
+  const exclude = new Set(opts.excludeIds);
+  const res = await db.execute({
+    sql: `SELECT p.id, p.fen, p.moves, p.rating, p.rating_deviation, p.popularity, p.plays,
+                 p.game_url, p.opening_tags
+          FROM lichess_batch_cache c
+          JOIN puzzles p ON p.id = c.puzzle_id
+          WHERE c.user_id = ? AND c.angle = ? AND c.difficulty = ?
+          ORDER BY c.fetched_at DESC, c.puzzle_id`,
+    args: [userId, opts.angle, opts.difficulty],
+  });
+  if (!res.rows.length) return [];
+
+  const rows = res.rows as unknown as BatchCacheRow[];
+  const candidateIds = rows.map(row => String(row.id)).filter(id => !exclude.has(id));
+  const played = await playedPuzzleIds(db, userId, candidateIds);
+
+  if (played.size) {
+    for (const chunk of chunksOf([...played], 500)) {
+      await db.execute({
+        sql: `DELETE FROM lichess_batch_cache
+              WHERE user_id = ? AND angle = ? AND difficulty = ?
+                AND puzzle_id IN (${placeholders(chunk.length)})`,
+        args: [userId, opts.angle, opts.difficulty, ...chunk],
+      });
+    }
+  }
+
+  const picked = shuffleInPlace(
+    rows.filter(row => {
+      const id = String(row.id);
+      return !exclude.has(id) && !played.has(id);
+    }),
+  ).slice(0, opts.nb);
+  if (!picked.length) return [];
+
+  const themes = await themesForPuzzles(
+    db,
+    picked.map(row => String(row.id)),
+  );
+  return picked.map(row => {
+    const id = String(row.id);
+    return {
+      id,
+      fen: String(row.fen),
+      moves: String(row.moves),
+      rating: Number(row.rating),
+      ratingDeviation: Number(row.rating_deviation ?? 0),
+      popularity: row.popularity == null ? null : Number(row.popularity),
+      plays: row.plays == null ? null : Number(row.plays),
+      gameUrl: row.game_url == null ? null : String(row.game_url),
+      openingTags: row.opening_tags == null ? null : String(row.opening_tags),
+      themes: themes.get(id) ?? [],
+    };
+  });
+};
+
+const persistBatchToCache = async (
+  db: Db,
+  userId: string,
+  opts: NormalizedBatchOptions,
+  payloads: PuzzlePayload[],
+  now: number,
+): Promise<void> => {
+  if (!payloads.length) return;
+  const played = await playedPuzzleIds(
+    db,
+    userId,
+    payloads.map(payload => payload.id),
+  );
+  const unplayed = payloads.filter(payload => !played.has(payload.id));
+  const cacheStatements = unplayed.map(payload => ({
+    sql: `INSERT INTO lichess_batch_cache (user_id, angle, difficulty, puzzle_id, fetched_at)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT (user_id, angle, difficulty, puzzle_id) DO UPDATE SET
+            fetched_at = excluded.fetched_at`,
+    args: [userId, opts.angle, opts.difficulty, payload.id, now],
+  }));
+  const playedDeletes = played.size
+    ? [
+        {
+          sql: `DELETE FROM lichess_batch_cache
+                WHERE user_id = ? AND angle = ? AND difficulty = ?
+                  AND puzzle_id IN (${placeholders([...played].length)})`,
+          args: [userId, opts.angle, opts.difficulty, ...played],
+        },
+      ]
+    : [];
+  await db.batch([...buildPuzzleUpsertStatements(payloads), ...cacheStatements, ...playedDeletes], 'write');
+};
+
+const fetchPuzzleBatchFromLichess = async (
   db: Db,
   config: Config,
   userId: string,
   fetchImpl: typeof fetch,
-  opts: { angle: string; nb: number; difficulty?: BatchDifficulty },
-): Promise<PuzzlePayload[]> {
-  const nb = Math.max(1, Math.min(50, Math.floor(opts.nb)));
-  const params = new URLSearchParams({ nb: String(nb) });
-  if (opts.difficulty) params.set('difficulty', opts.difficulty);
-  const angle = encodeURIComponent(opts.angle || 'mix');
+  opts: NormalizedBatchOptions,
+): Promise<PuzzlePayload[]> => {
+  const params = new URLSearchParams({ nb: String(opts.nb) });
+  if (opts.requestDifficulty) params.set('difficulty', opts.requestDifficulty);
+  const angle = encodeURIComponent(opts.angle);
   const res = await lichessApiFetch(
     db,
     config,
@@ -168,41 +433,98 @@ export async function fetchPuzzleBatch(
     if (mapped) out.push(mapped);
   }
   return out;
-}
+};
 
-export async function upsertPlayedPuzzle(db: Db, payload: PuzzlePayload): Promise<void> {
-  await db.execute({
-    sql: `INSERT INTO puzzles (id, fen, moves, rating, rating_deviation, popularity, plays, game_url, opening_tags)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (id) DO UPDATE SET
-            fen = excluded.fen,
-            moves = excluded.moves,
-            rating = excluded.rating,
-            rating_deviation = excluded.rating_deviation,
-            popularity = COALESCE(excluded.popularity, puzzles.popularity),
-            plays = COALESCE(excluded.plays, puzzles.plays),
-            game_url = COALESCE(excluded.game_url, puzzles.game_url),
-            opening_tags = COALESCE(excluded.opening_tags, puzzles.opening_tags)`,
-    args: [
-      payload.id,
-      payload.fen,
-      payload.moves,
-      payload.rating,
-      payload.ratingDeviation,
-      payload.popularity,
-      payload.plays,
-      payload.gameUrl,
-      payload.openingTags,
-    ],
-  });
-  for (const theme of payload.themes) {
-    await db.execute({
-      sql: 'INSERT INTO puzzle_themes (puzzle_id, theme) VALUES (?, ?) ON CONFLICT (puzzle_id, theme) DO NOTHING',
-      args: [payload.id, theme],
+export async function fetchPuzzleBatch(
+  db: Db,
+  config: Config,
+  userId: string,
+  fetchImpl: typeof fetch,
+  opts: PuzzleBatchOptions,
+): Promise<PuzzlePayload[]> {
+  const normalized = normalizeOptions(opts);
+  const cached = await readCachedBatchPuzzles(db, userId, normalized);
+  if (cached.length >= normalized.nb) return cached;
+
+  if (cached.length > 0) {
+    recordBatchRefreshHint({
+      angle: normalized.angle,
+      ...(normalized.requestDifficulty ? { difficulty: normalized.requestDifficulty } : {}),
+      nb: normalized.nb,
     });
+    return cached;
   }
+
+  const fresh = await fetchPuzzleBatchFromLichess(db, config, userId, fetchImpl, normalized);
+  await persistBatchToCache(db, userId, normalized, fresh, Date.now());
+  return readCachedBatchPuzzles(db, userId, normalized);
 }
 
-export async function upsertPuzzlePayloads(db: Db, payloads: PuzzlePayload[]): Promise<void> {
-  for (const payload of payloads) await upsertPlayedPuzzle(db, payload);
+const claimBatchRefresh = async (
+  db: Db,
+  userId: string,
+  opts: NormalizedBatchOptions,
+  now: number,
+): Promise<boolean> => {
+  const inFlightUntil = now + REFRESH_LOCK_MS;
+  const cooldownStart = now - REFRESH_COOLDOWN_MS;
+  const res = await db.execute({
+    sql: `INSERT INTO lichess_batch_refresh (user_id, angle, difficulty, in_flight_until, last_refresh_at)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT (user_id, angle, difficulty) DO UPDATE SET
+            in_flight_until = excluded.in_flight_until,
+            last_refresh_at = excluded.last_refresh_at
+          WHERE lichess_batch_refresh.in_flight_until <= excluded.last_refresh_at
+            AND lichess_batch_refresh.last_refresh_at <= ?
+          RETURNING user_id`,
+    args: [userId, opts.angle, opts.difficulty, inFlightUntil, now, cooldownStart],
+  });
+  return res.rows.length > 0;
+};
+
+const releaseBatchRefresh = async (db: Db, userId: string, opts: NormalizedBatchOptions): Promise<void> => {
+  await db.execute({
+    sql: `UPDATE lichess_batch_refresh
+          SET in_flight_until = 0
+          WHERE user_id = ? AND angle = ? AND difficulty = ?`,
+    args: [userId, opts.angle, opts.difficulty],
+  });
+};
+
+export async function refreshPuzzleBatchCache(
+  db: Db,
+  config: Config,
+  userId: string,
+  fetchImpl: typeof fetch,
+  hints: BatchRefreshHint[],
+): Promise<BatchRefreshSummary> {
+  const summary: BatchRefreshSummary = { refreshed: 0, skipped: 0, failed: 0 };
+  for (const hint of hints) {
+    const normalized = normalizeOptions({
+      angle: hint.angle,
+      nb: hint.nb,
+      ...(hint.difficulty === undefined ? {} : { difficulty: hint.difficulty }),
+    });
+    const now = Date.now();
+    if (!(await claimBatchRefresh(db, userId, normalized, now))) {
+      summary.skipped++;
+      continue;
+    }
+    try {
+      const cached = await readCachedBatchPuzzles(db, userId, normalized);
+      if (cached.length >= normalized.nb) {
+        summary.skipped++;
+        continue;
+      }
+      const fresh = await fetchPuzzleBatchFromLichess(db, config, userId, fetchImpl, normalized);
+      await persistBatchToCache(db, userId, normalized, fresh, Date.now());
+      summary.refreshed++;
+    } catch (err) {
+      summary.failed++;
+      console.warn('Failed to refresh Lichess puzzle batch cache', err);
+    } finally {
+      await releaseBatchRefresh(db, userId, normalized).catch(() => {});
+    }
+  }
+  return summary;
 }

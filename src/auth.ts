@@ -9,10 +9,28 @@ export interface Me {
 
 export const apiUrl = (path: string) => `${BASE_PATH}${path}`;
 
-export const apiFetch = (path: string, options: RequestInit = {}): Promise<Response> => {
+const triggerBatchRefresh = (refresh: string): void => {
+  void fetch(apiUrl('/api/lichess-batch/refresh'), {
+    method: 'POST',
+    credentials: 'same-origin',
+    keepalive: true,
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'fetch',
+    },
+    body: JSON.stringify({ refresh }),
+  }).catch(() => {
+    // Background cache refresh is best-effort; the next request retries it.
+  });
+};
+
+export const apiFetch = async (path: string, options: RequestInit = {}): Promise<Response> => {
   const headers = new Headers(options.headers);
   headers.set('X-Requested-With', 'fetch');
-  return fetch(apiUrl(path), { credentials: 'same-origin', ...options, headers });
+  const res = await fetch(apiUrl(path), { credentials: 'same-origin', ...options, headers });
+  const refresh = res.headers?.get?.('X-Lichess-Batch-Refresh') ?? null;
+  if (refresh && path !== '/api/lichess-batch/refresh') triggerBatchRefresh(refresh);
+  return res;
 };
 
 export class Auth {

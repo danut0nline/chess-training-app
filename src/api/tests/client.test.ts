@@ -88,6 +88,27 @@ describe('createApiClient', () => {
     });
   });
 
+  it('fires a background cache refresh when the response carries a refresh hint', async () => {
+    const hinted = {
+      ...response({ ok: true }),
+      headers: new Headers({ 'X-Lichess-Batch-Refresh': 'hint-token' }),
+    } as Response;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(hinted)
+      .mockResolvedValue(response({ refreshed: 1 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await createApiClient('/api/woodpecker').post('/sets', { name: 'test' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [url, options] = fetchMock.mock.calls[1];
+    expect(url).toBe('/api/lichess-batch/refresh');
+    expect(options.method).toBe('POST');
+    expect(options.keepalive).toBe(true);
+    expect(JSON.parse(options.body)).toEqual({ refresh: 'hint-token' });
+    expect(new Headers(options.headers).get('X-Requested-With')).toBe('fetch');
+  });
+
   it('falls back to the status text when the body has no error message', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(invalidJson(502, 'Bad Gateway')));
 

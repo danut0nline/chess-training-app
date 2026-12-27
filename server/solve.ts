@@ -17,7 +17,6 @@ import {
   fetchPuzzleBatch,
   parsePuzzlePayload,
   upsertPlayedPuzzle,
-  upsertPuzzlePayloads,
   type PuzzlePayload,
 } from './lichessPuzzleBatch.ts';
 import {
@@ -373,13 +372,13 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
           angle,
           nb: 5,
           difficulty: 'normal',
+          excludeIds: [...excludeIds],
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Failed to fetch puzzle from Lichess';
         return c.json({ error: message }, 502);
       }
-      // Persist all fetched puzzles to DB (correction #21), then pick one.
-      await upsertPuzzlePayloads(db, batch);
+      // fetchPuzzleBatch persists all fetched puzzles to DB before serving.
       const picked = batch.find(p => !excludeIds.has(p.id));
       if (!picked) return c.json({ error: 'No more puzzles available for this session.' }, 422);
 
