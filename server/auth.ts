@@ -3,7 +3,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { Config } from './config.ts';
 import { decrypt, encrypt, pkceChallenge, randomToken } from './crypto.ts';
 import type { Db } from './db.ts';
-import { fetchPuzzleRating } from './lichess.ts';
+import { fetchPuzzleRating, LICHESS_OAUTH_TIMEOUT_MS, LICHESS_REVOKE_TIMEOUT_MS } from './lichess.ts';
 import {
   createSession,
   deleteSession,
@@ -131,26 +131,44 @@ export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
     const row = stored.rows[0];
     if (!row || Number(row.expires_at) < Date.now()) return c.text('Invalid or expired OAuth state', 400);
 
-    const tokenRes = await fetch(`${config.lichessHost}/api/token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        code,
-        redirect_uri: config.oauthRedirectUrl,
-        client_id: config.oauthClientId,
-        code_verifier: String(row.code_verifier),
-      }),
-    });
+    let tokenRes: Response;
+    try {
+      tokenRes = await fetch(`${config.lichessHost}/api/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: config.oauthRedirectUrl,
+          client_id: config.oauthClientId,
+          code_verifier: String(row.code_verifier),
+        }),
+        signal: AbortSignal.timeout(LICHESS_OAUTH_TIMEOUT_MS),
+      });
+    } catch (err) {
+      audit('oauth_token_exchange_failed', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return c.text('Token exchange failed', 502);
+    }
     if (!tokenRes.ok) {
       audit('oauth_token_exchange_failed', { status: tokenRes.status });
       return c.text('Token exchange failed', 502);
     }
     const token = (await tokenRes.json()) as TokenResponse;
 
-    const accountRes = await fetch(`${config.lichessHost}/api/account`, {
-      headers: { Authorization: `Bearer ${token.access_token}` },
-    });
+    let accountRes: Response;
+    try {
+      accountRes = await fetch(`${config.lichessHost}/api/account`, {
+        headers: { Authorization: `Bearer ${token.access_token}` },
+        signal: AbortSignal.timeout(LICHESS_OAUTH_TIMEOUT_MS),
+      });
+    } catch (err) {
+      audit('oauth_account_failed', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return c.text('Failed to fetch Lichess account', 502);
+    }
     if (!accountRes.ok) return c.text('Failed to fetch Lichess account', 502);
     const account = (await accountRes.json()) as Account;
 
@@ -236,6 +254,7 @@ export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
           await fetch(`${config.lichessHost}/api/token`, {
             method: 'DELETE',
             headers: { Authorization: `Bearer ${decrypt(String(access), config.tokenEncryptionKey)}` },
+            signal: AbortSignal.timeout(LICHESS_REVOKE_TIMEOUT_MS),
           });
       } catch (err) {
         audit('token_revocation_failed', {

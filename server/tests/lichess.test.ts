@@ -59,6 +59,8 @@ const setup = async () => {
     dashboardStatus: 200,
     batchUnauthorizedOnce: false,
     hangBatch: false,
+    hangDashboard: false,
+    hangAccount: false,
     rejectPuzzleIds: new Set<string>(),
     accountRating: undefined as number | undefined,
     accountStatus: 200,
@@ -96,6 +98,14 @@ const setup = async () => {
     }
     if (url.endsWith('/api/account')) {
       state.accountCalls.push(record(url, init));
+      if (state.hangAccount) {
+        const signal = init?.signal;
+        return await new Promise<Response>((_, reject) => {
+          const abort = () => reject(signal?.reason);
+          if (signal?.aborted) abort();
+          else signal?.addEventListener('abort', abort, { once: true });
+        });
+      }
       if (state.accountStatus >= 400)
         return Response.json({ error: 'account failed' }, { status: state.accountStatus });
       return Response.json({
@@ -148,6 +158,14 @@ const setup = async () => {
     }
     if (url.includes('/api/puzzle/dashboard/')) {
       state.dashboardCalls.push(record(url, init));
+      if (state.hangDashboard) {
+        const signal = init?.signal;
+        return await new Promise<Response>((_, reject) => {
+          const abort = () => reject(signal?.reason);
+          if (signal?.aborted) abort();
+          else signal?.addEventListener('abort', abort, { once: true });
+        });
+      }
       if (state.dashboardStatus >= 400)
         return Response.json({ error: 'dashboard failed' }, { status: state.dashboardStatus });
       const days = Number(url.split('/').pop());
@@ -592,6 +610,21 @@ describe('Lichess puzzle rating cache', () => {
     expect(state.accountCalls).toHaveLength(baseline + 2); // invalidated by the submission
   });
 
+  it('bounds the puzzle-rating account fetch on timeout', async () => {
+    const { app, state } = await setup();
+    const cookie = await login(app);
+    state.hangAccount = true;
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => realTimeout(5));
+    try {
+      const res = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
+      expect(res.status).toBe(200);
+      expect(await jsonOf<{ rating?: number }>(res)).toEqual({});
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
   it('does not cache reconnect failures', async () => {
     const { app, state } = await setup();
     const cookie = await login(app);
@@ -658,6 +691,23 @@ describe('Lichess stats dashboard', () => {
     );
     expect(afterSubmit.cached).toBe(false);
     expect(state.dashboardCalls).toHaveLength(4);
+  });
+
+  it('bounds the dashboard request on timeout', async () => {
+    const { app, state } = await setup();
+    const cookie = await login(app);
+    state.hangDashboard = true;
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => realTimeout(5));
+    try {
+      const res = await app.request('http://localhost/api/stats/dashboard?days=30', authed(cookie));
+      expect(res.status).toBe(502);
+      expect(await jsonOf<{ error: string }>(res)).toMatchObject({
+        error: 'Failed to load Lichess puzzle dashboard',
+      });
+    } finally {
+      timeoutSpy.mockRestore();
+    }
   });
 
   it('treats a Lichess 404 as an empty dashboard for periods without activity', async () => {
