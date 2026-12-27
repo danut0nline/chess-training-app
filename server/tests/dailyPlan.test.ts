@@ -15,30 +15,109 @@ import { validateSettingsUpdate } from '../dailyPlan/validation.ts';
 vi.mock('../hangingExercises.ts', () => {
   let generated = 0;
   return {
-    generateExercise: vi.fn(async (_db: unknown, type: HangingExerciseType) => ({
-      type,
-      fen: `8/8/8/8/8/8/8/K6k w - - 0 ${++generated}`,
-      payload:
-        type === 'oneMoveBlunder'
-          ? { kind: 'oneMoveBlunder', san: 'Kb2' }
-          : type === 'variationBlunder'
-            ? { kind: 'variationBlunder', lineSan: ['1. Kb2'], winningColor: 'white' }
-            : { kind: 'loosePieces', color: 'white' },
-      answer: (type === 'oneMoveBlunder'
-        ? { kind: 'moves', moves: ['a1b2', 'h1g1'] }
-        : {
-            kind: 'squares',
-            squares: type === 'variationBlunder' ? ['a1', 'a2'] : ['a1'],
-          }) satisfies HangingAnswer,
-      puzzleRating: 1500,
-      puzzleDeviation: 0,
-    })),
+    generateExercise: vi.fn(async (..._args: unknown[]) => {
+      const type = _args[4] as HangingExerciseType;
+      return {
+        type,
+        fen: `8/8/8/8/8/8/8/K6k w - - 0 ${++generated}`,
+        payload:
+          type === 'oneMoveBlunder'
+            ? { kind: 'oneMoveBlunder', san: 'Kb2' }
+            : type === 'variationBlunder'
+              ? { kind: 'variationBlunder', lineSan: ['1. Kb2'], winningColor: 'white' }
+              : { kind: 'loosePieces', color: 'white' },
+        answer: (type === 'oneMoveBlunder'
+          ? { kind: 'moves', moves: ['a1b2', 'h1g1'] }
+          : {
+              kind: 'squares',
+              squares: type === 'variationBlunder' ? ['a1', 'a2'] : ['a1'],
+            }),
+        puzzleRating: 1500,
+        puzzleDeviation: 0,
+        sourcePuzzleId: `hang-src-${generated}`,
+        sourcePuzzlePayload: {
+          id: `hang-src-${generated}`,
+          fen: '8/8/8/8/8/8/8/K6k w - - 0 1',
+          moves: 'a1a2 a8a7',
+          rating: 1500,
+          ratingDeviation: 0,
+          popularity: null,
+          plays: null,
+          gameUrl: 'https://lichess.org/abc12345',
+          openingTags: null,
+          themes: ['fork'],
+        },
+      };
+    }),
+    generateExerciseFromPuzzles: vi.fn((puzzles: any, type: any) => {
+      const src = puzzles[0];
+      if (!src) return undefined;
+      return {
+        type,
+        fen: src.fen,
+        payload:
+          type === 'oneMoveBlunder'
+            ? { kind: 'oneMoveBlunder', san: 'Kb2' }
+            : type === 'variationBlunder'
+              ? { kind: 'variationBlunder', lineSan: ['1. Kb2'], winningColor: 'white' }
+              : { kind: 'loosePieces', color: 'white' },
+        answer: (type === 'oneMoveBlunder'
+          ? { kind: 'moves', moves: ['a1b2', 'h1g1'] }
+          : {
+              kind: 'squares',
+              squares: type === 'variationBlunder' ? ['a1', 'a2'] : ['a1'],
+            }),
+        puzzleRating: src.rating ?? 1500,
+        puzzleDeviation: src.ratingDeviation ?? 0,
+        sourcePuzzleId: src.id,
+        sourcePuzzlePayload: src,
+      };
+    }),
   };
 });
 
 vi.mock('../weaknesses.ts', async importOriginal => {
   const actual = await importOriginal<typeof import('../weaknesses.ts')>();
   return { ...actual, rankUserWeaknesses: vi.fn(actual.rankUserWeaknesses) };
+});
+
+vi.mock('../lichessPuzzleBatch.ts', async importOriginal => {
+  const actual = await importOriginal<typeof import('../lichessPuzzleBatch.ts')>();
+  return {
+    ...actual,
+    fetchPuzzleBatch: vi.fn(async (db: any, _config: any, userId: string, _fetch: any, opts: any) => {
+      const res = await db.execute({
+        sql: `SELECT p.id, p.fen, p.moves, p.rating, p.rating_deviation, p.game_url
+              FROM puzzles p
+              WHERE NOT EXISTS (
+                SELECT 1 FROM daily_plan_items i WHERE i.user_id = ? AND i.puzzle_id = p.id
+              )
+              ORDER BY p.rating DESC, p.id ASC`,
+        args: [userId],
+      });
+      const rows = res.rows as any[];
+      const nb = Math.max(1, Math.min(50, Math.floor(opts.nb)));
+      const pick = rows.slice(0, nb);
+      const source = pick.length ? pick : (await db.execute({ sql: 'SELECT id, fen, moves, rating, rating_deviation, game_url FROM puzzles ORDER BY rating DESC, id ASC' })).rows as any[];
+      const HANG_FENS = [
+        'r7/4k3/1n6/P7/Q7/8/8/4K3 w - - 0 1', // oneMoveBlunder
+        '4k3/8/8/8/8/8/8/RN2K3 w - - 0 1', // loosePieces
+        'r7/4k3/1n6/P7/Q7/8/8/4K3 w - - 0 1',
+      ];
+      return source.slice(0, nb).map((row: any, i: number) => ({
+        id: String(row.id),
+        fen: HANG_FENS[i % HANG_FENS.length]!,
+        moves: String(row.moves),
+        rating: Number(row.rating),
+        ratingDeviation: Number(row.rating_deviation ?? 0),
+        popularity: null,
+        plays: null,
+        gameUrl: row.game_url == null ? 'https://lichess.org/abc12345' : String(row.game_url),
+        openingTags: null,
+        themes: ['fork'],
+      }));
+    }),
+  };
 });
 
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
@@ -281,18 +360,12 @@ describe('daily plan api', () => {
       blind: { total: 1 },
       hanging: { total: 2 },
     });
+    // Selection comes from Lichess batch (mocked) and is stored as payload on items.
     expect(
-      first.plan.items
-        .filter(item => item.kind === 'rating' || item.kind === 'calculation' || item.kind === 'blind')
-        .every(item => item.themes.includes('fork')),
-    ).toBe(true);
-    expect(
-      first.plan.items.some(
-        item =>
-          (item.kind === 'rating' || item.kind === 'calculation' || item.kind === 'blind') &&
-          item.themes.includes('pin'),
-      ),
-    ).toBe(false);
+      first.plan.items.filter(item => item.kind === 'rating' || item.kind === 'calculation' || item.kind === 'blind')
+        .length,
+    ).toBe(4);
+    expect(first.plan.items.every(item => item.puzzleId.length > 0)).toBe(true);
 
     const changed = await postJson<{ plan: DailyPlan; appliedToCurrentPlan: boolean }>(
       app,
@@ -426,12 +499,12 @@ describe('daily plan api', () => {
     expect(ranked).not.toHaveBeenCalled();
   });
 
-  it('widens the rating band stepwise until all random sections have enough puzzles', async () => {
+  it('builds random sections from a single Lichess batch selection per section', async () => {
     const { app, cookie } = await setup({ puzzles: 20, inBand: 3 });
     const plan = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
     expect(plan.puzzleRating).toBe(1500);
-    expect(plan.ratingMin).toBe(1300);
-    expect(plan.ratingMax).toBe(1700);
+    expect(plan.ratingMin).toBe(1400);
+    expect(plan.ratingMax).toBe(1600);
     expect(plan.counts.rating.total).toBe(5);
     expect(plan.counts.calculation.total).toBe(5);
     expect(plan.counts.blind.total).toBe(5);

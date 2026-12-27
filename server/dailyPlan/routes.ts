@@ -8,6 +8,7 @@ import { requireUser, requireFetchHeader, type Env } from '../middleware.ts';
 import { parseHangType, readJsonBody } from '../internal.ts';
 import { fetchLichessGamePgn } from '../lichessGame.ts';
 import { puzzlesByIds, themesForPuzzles } from '../puzzles.ts';
+import { parsePuzzlePayload } from '../lichessPuzzleBatch.ts';
 import { flushPendingSubmissions, submissionSummary } from '../submissions.ts';
 import { isValidPlanDate, type DailyPlanNext } from '../../shared/dailyPlan.ts';
 import type { HangingExercise } from '../../shared/hanging.ts';
@@ -108,7 +109,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     const userId = c.get('user').id;
     const plan = await loadSummaryFor(db, config, fetchImpl, userId, date);
     const pending = await db.execute({
-      sql: `SELECT position, kind, puzzle_id FROM daily_plan_items
+      sql: `SELECT position, kind, puzzle_id, puzzle_payload FROM daily_plan_items
             WHERE user_id = ? AND plan_date = ? AND completed_at IS NULL
             ORDER BY position LIMIT 1`,
       args: [userId, date],
@@ -168,6 +169,28 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
         },
       } satisfies DailyPlanNext);
     }
+
+    const payload = parsePuzzlePayload(row.puzzle_payload == null ? undefined : String(row.puzzle_payload));
+    if (payload) {
+      return c.json({
+        done: false,
+        plan,
+        puzzle: {
+          id: payload.id,
+          fen: payload.fen,
+          moves: payload.moves,
+          rating: payload.rating,
+          themes: payload.themes,
+          kind,
+          mode: kind === 'calculation' ? 'completeCalculation' : 'normal',
+          position,
+          index: position + 1,
+          total: plan.counts.total,
+        },
+      } satisfies DailyPlanNext);
+    }
+
+    // Legacy/review fallback: puzzle stored in puzzles table.
     const [puzzle] = await puzzlesByIds(db, [puzzleId]);
     if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
     const themes = (await themesForPuzzles(db, [puzzleId])).get(puzzleId) ?? [];
@@ -192,13 +215,16 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     const date = c.req.query('date');
     if (!date || !isValidPlanDate(date)) return c.json({ error: 'date must be YYYY-MM-DD' }, 422);
     const result = await db.execute({
-      sql: `SELECT p.game_url FROM daily_plan_items i
-            JOIN puzzles p ON p.id = i.puzzle_id
+      sql: `SELECT i.puzzle_payload, p.game_url FROM daily_plan_items i
+            LEFT JOIN puzzles p ON p.id = i.puzzle_id
             WHERE i.user_id = ? AND i.plan_date = ? AND i.puzzle_id = ? AND i.kind = 'blind'`,
       args: [c.get('user').id, date, c.req.param('puzzleId')],
     });
-    if (!result.rows[0]) return c.json({ error: 'Blind puzzle not found in this daily plan' }, 404);
-    const game = await fetchLichessGamePgn(result.rows[0].game_url, config, fetchImpl);
+    const row = result.rows[0];
+    if (!row) return c.json({ error: 'Blind puzzle not found in this daily plan' }, 404);
+    const payload = parsePuzzlePayload(row.puzzle_payload == null ? undefined : String(row.puzzle_payload));
+    const gameUrl = payload?.gameUrl ?? (row.game_url == null ? null : String(row.game_url));
+    const game = await fetchLichessGamePgn(gameUrl, config, fetchImpl);
     if ('error' in game) return c.json({ error: game.error }, game.status);
     return c.json(game);
   });

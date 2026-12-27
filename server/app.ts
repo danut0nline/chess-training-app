@@ -103,8 +103,8 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
   app.route('/api/solve', solveRoutes({ db, config, fetch }));
   app.route('/api/woodpecker', woodpeckerRoutes({ db, config, fetch }));
   app.route('/api/review', reviewRoutes({ db, config, fetch }));
-  app.route('/api/hanging', hangingRoutes({ db }));
-  app.route('/api/attacked-pieces', attackedPiecesRoutes({ db }));
+  app.route('/api/hanging', hangingRoutes({ db, config, fetch }));
+  app.route('/api/attacked-pieces', attackedPiecesRoutes({ db, config, fetch }));
   app.route('/api/rating', ratingRoutes({ db }));
   app.route('/api/endgame', endgameRoutes({ db, fetch }));
   app.route('/api/stats', statsRoutes({ db, config, fetch }));
