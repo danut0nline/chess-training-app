@@ -786,59 +786,61 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
 
   renderPuzzle = (): VNode => {
     const puzzle = this.currentPuzzle();
-    return h('div.d-flex.flex-wrap.gap-4.align-items-start.mt-4', [
-      h('div', { attrs: { style: 'max-width: 100%;' } }, [
-        this.renderTurnIndicator(),
-        this.isBlind() && !this.blindRevealed
-          ? h(
-              'p.text-body-secondary.small.mb-2',
-              'Frozen board — follow the move list as the position changes.',
-            )
-          : undefined,
-        this.renderBoard(),
-        this.renderBoardSettingsButton(),
-        this.renderBoardSettings(),
-      ]),
-      h('div', { attrs: { style: 'flex: 1 1 280px; min-width: 280px; max-width: 100%;' } }, [
-        this.renderHeader(),
-        h(
-          'div.card.mb-3',
-          h('div.card-body', [
-            h('div.d-flex.justify-content-between.align-items-center.mb-2', [
-              h('h3.card-title.mb-0', [this.puzzleTitle(), this.puzzleBadge()]),
-              this.showRatingThemesToggle()
-                ? h(
-                    'button.btn.btn-sm.btn-outline-secondary',
-                    {
-                      attrs: {
-                        type: 'button',
-                        'aria-expanded': this.showPuzzleRatingThemes ? 'true' : 'false',
+    return h('div.mt-4', [
+      this.renderHeader(),
+      h('div.d-flex.flex-wrap.gap-4.align-items-start', [
+        h('div', { attrs: { style: 'max-width: 100%;' } }, [
+          this.renderTurnIndicator(),
+          this.isBlind() && !this.blindRevealed
+            ? h(
+                'p.text-body-secondary.small.mb-2',
+                'Frozen board — follow the move list as the position changes.',
+              )
+            : undefined,
+          this.renderBoard(),
+          this.renderBoardSettingsButton(),
+          this.renderBoardSettings(),
+        ]),
+        h('div', { attrs: { style: 'flex: 1 1 280px; min-width: 280px; max-width: 100%;' } }, [
+          h(
+            'div.card.mb-3',
+            h('div.card-body', [
+              h('div.d-flex.justify-content-between.align-items-center.mb-2', [
+                h('h3.card-title.mb-0', [this.puzzleTitle(), this.puzzleBadge()]),
+                this.showRatingThemesToggle()
+                  ? h(
+                      'button.btn.btn-sm.btn-outline-secondary',
+                      {
+                        attrs: {
+                          type: 'button',
+                          'aria-expanded': this.showPuzzleRatingThemes ? 'true' : 'false',
+                        },
+                        on: { click: this.togglePuzzleRatingThemes },
                       },
-                      on: { click: this.togglePuzzleRatingThemes },
-                    },
-                    this.showPuzzleRatingThemes ? 'Hide rating & themes' : 'Show rating & themes',
+                      this.showPuzzleRatingThemes ? 'Hide rating & themes' : 'Show rating & themes',
+                    )
+                  : undefined,
+              ]),
+              puzzle && this.showPuzzleRatingThemes
+                ? h('div.mb-3', [
+                    h('span.badge.text-bg-secondary.me-1', `Rating ${puzzle.rating}`),
+                    ...puzzle.themes.map(t => h('span.badge.text-bg-secondary.me-1', themeLabel(t))),
+                  ])
+                : undefined,
+              this.renderTimerSection(),
+              this.renderFeedbackSection(),
+              this.blindGameError
+                ? h(
+                    'div.alert.alert-warning',
+                    `${this.blindGameError} The puzzle can still be played from its starting position.`,
                   )
                 : undefined,
+              this.isBlind() ? this.renderBlindMoveList() : undefined,
+              this.renderSolutionSection(),
+              this.isBlind() ? this.renderBlindControls() : this.renderActions(),
             ]),
-            puzzle && this.showPuzzleRatingThemes
-              ? h('div.mb-3', [
-                  h('span.badge.text-bg-secondary.me-1', `Rating ${puzzle.rating}`),
-                  ...puzzle.themes.map(t => h('span.badge.text-bg-secondary.me-1', themeLabel(t))),
-                ])
-              : undefined,
-            this.renderTimerSection(),
-            this.renderFeedbackSection(),
-            this.blindGameError
-              ? h(
-                  'div.alert.alert-warning',
-                  `${this.blindGameError} The puzzle can still be played from its starting position.`,
-                )
-              : undefined,
-            this.isBlind() ? this.renderBlindMoveList() : undefined,
-            this.renderSolutionSection(),
-            this.isBlind() ? this.renderBlindControls() : this.renderActions(),
-          ]),
-        ),
+          ),
+        ]),
       ]),
     ]);
   };
