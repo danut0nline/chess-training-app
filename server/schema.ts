@@ -181,6 +181,33 @@ export const lichessPuzzleRating = pgTable('lichess_puzzle_rating', {
   fetchedAt: epochMs('fetched_at').notNull(),
 });
 
+export const lichessBatchCache = pgTable(
+  'lichess_batch_cache',
+  {
+    userId: text('user_id').notNull(),
+    angle: text('angle').notNull(),
+    difficulty: text('difficulty').notNull(),
+    puzzleId: text('puzzle_id').notNull(),
+    fetchedAt: epochMs('fetched_at').notNull(),
+  },
+  t => [
+    primaryKey({ columns: [t.userId, t.angle, t.difficulty, t.puzzleId] }),
+    index('idx_lichess_batch_cache_key').on(t.userId, t.angle, t.difficulty),
+  ],
+);
+
+export const lichessBatchRefresh = pgTable(
+  'lichess_batch_refresh',
+  {
+    userId: text('user_id').notNull(),
+    angle: text('angle').notNull(),
+    difficulty: text('difficulty').notNull(),
+    inFlightUntil: epochMs('in_flight_until').notNull(),
+    lastRefreshAt: epochMs('last_refresh_at').notNull(),
+  },
+  t => [primaryKey({ columns: [t.userId, t.angle, t.difficulty] })],
+);
+
 export const reviewCards = pgTable(
   'review_cards',
   {

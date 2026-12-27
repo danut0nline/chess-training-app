@@ -81,8 +81,7 @@ const setup = async (opts: { puzzles?: number } = {}) => {
         const n = i + 1;
         return batchPuzzle(`p${n}`, 1450 + (n - 1) * 5, n % 2 ? 'fork' : 'pin');
       });
-      void angle; // angle is passed by the server; mock returns a broad pool.
-      const pool = all;
+      const pool = angle === 'mix' ? all : all.filter(entry => entry.puzzle.themes.includes(angle));
       // Return enough candidates so lazy one-by-one selection can skip already-used ids.
       return Response.json({
         puzzles: pool.slice(0, Math.max(nb, pool.length)),
@@ -294,7 +293,7 @@ describe('puzzle solving api', () => {
   });
 
   it('fills a weakness session from the band when weak themes are scarce', async () => {
-    const { app, db, cookie } = await setup({ puzzles: 12 });
+    const { app, db, cookie } = await setup({ puzzles: 24 });
     for (let i = 0; i < 3; i++) await addAttempt(db, 'alice', 'p1', 'failed');
     const res = await startSolveSession(app, cookie, { selection: 'weakness', mode: 'mixed' });
     const session = await jsonOf<SolveSessionSummary>(res);

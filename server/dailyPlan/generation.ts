@@ -2,12 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Config } from '../config.ts';
 import type { Db } from '../db.ts';
 import { fetchPuzzleRating } from '../lichess.ts';
-import {
-  encodePuzzlePayload,
-  fetchPuzzleBatch,
-  upsertPuzzlePayloads,
-  type PuzzlePayload,
-} from '../lichessPuzzleBatch.ts';
+import { encodePuzzlePayload, fetchPuzzleBatch, type PuzzlePayload } from '../lichessPuzzleBatch.ts';
 import { shuffle } from '../internal.ts';
 import type { SqlStatement } from '../review.ts';
 import { generateExerciseFromPuzzles } from '../hangingExercises.ts';
@@ -106,7 +101,6 @@ const ensureHangingExercises = async (
       nb: Math.min(50, Math.max(count * 3, count)),
       difficulty: 'normal',
     });
-    await upsertPuzzlePayloads(db, batch);
     const payloads = uniquePayloads(batch, new Set());
     const typeOrder = shuffle(
       Array.from({ length: count }, (_, index) => HANG_PATTERN[index % HANG_PATTERN.length]),
@@ -243,8 +237,8 @@ const pickBandFromBatch = async (
     angle: 'mix',
     nb: count,
     difficulty: 'normal',
+    ...(options.excludeIds?.length ? { excludeIds: options.excludeIds } : {}),
   });
-  await upsertPuzzlePayloads(db, batch);
   const excludeIds = new Set(options.excludeIds ?? []);
   // Exclude puzzles already reviewed by this user (local check, no API call).
   if (batch.length) {

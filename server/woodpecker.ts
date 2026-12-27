@@ -23,7 +23,6 @@ import {
   fetchPuzzleBatch,
   parsePuzzlePayload,
   upsertPlayedPuzzle,
-  upsertPuzzlePayloads,
   type PuzzlePayload,
 } from './lichessPuzzleBatch.ts';
 import { THEMES } from '../shared/woodpecker.ts';
@@ -383,7 +382,6 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
     });
     if (!puzzles.length)
       return c.json({ error: 'No puzzles were returned by Lichess for these filters.' }, 422);
-    await upsertPuzzlePayloads(db, puzzles);
 
     const id = randomUUID();
     const now = Date.now();

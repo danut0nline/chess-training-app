@@ -15,6 +15,12 @@ import { attackedPiecesRoutes } from './attackedPieces.ts';
 import { ratingRoutes } from './rating.ts';
 import { endgameRoutes } from './endgame.ts';
 import { tacticsRoutes } from './tacticsMetrics.ts';
+import { lichessBatchRefreshRoutes } from './lichessBatchRefresh.ts';
+import {
+  currentBatchRefreshHints,
+  encodeBatchRefreshHints,
+  runWithBatchRefreshContext,
+} from './batchRefreshContext.ts';
 import { CSP_HEADER } from '../shared/csp.ts';
 
 export interface AppDeps {
@@ -46,6 +52,18 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && c.req.header('x-requested-with') !== 'fetch')
       return c.json({ error: 'Missing X-Requested-With header' }, 403);
     await next();
+  });
+
+  // Collect stale puzzle-cache refresh hints recorded by batch reads and expose
+  // them to the browser so it can refresh in the background after the response.
+  app.use('/api/*', async (c, next) => {
+    await runWithBatchRefreshContext(async () => {
+      await next();
+      const hints = currentBatchRefreshHints();
+      if (hints.length && !c.res.headers.has('X-Lichess-Batch-Refresh')) {
+        c.header('X-Lichess-Batch-Refresh', encodeBatchRefreshHints(hints));
+      }
+    });
   });
 
   // SEC-07: throttle the unauthenticated OAuth endpoints, which otherwise let
@@ -97,8 +115,11 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
     }),
   );
 
+  app.use('/api/lichess-batch/*', rateLimit({ windowMs: 60_000, max: 60 }));
+
   app.get('/api/health', c => c.json({ ok: true }));
   app.route('/api/auth', authRoutes({ db, config, fetch }));
+  app.route('/api/lichess-batch', lichessBatchRefreshRoutes({ db, config, fetch }));
   app.route('/api/daily-plan', dailyPlanRoutes({ db, config, fetch }));
   app.route('/api/solve', solveRoutes({ db, config, fetch }));
   app.route('/api/woodpecker', woodpeckerRoutes({ db, config, fetch }));
