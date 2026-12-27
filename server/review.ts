@@ -7,7 +7,7 @@ import { requireUser, type Env } from './middleware.ts';
 import { readJsonBody, toInt } from './internal.ts';
 import { puzzlesByIds, themesForPuzzles } from './puzzles.ts';
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
-import { flushPendingSubmissions, submissionSummary } from './submissions.ts';
+import { flushPendingSubmissions, schedulePendingSubmissionFlush, submissionSummary } from './submissions.ts';
 import { ratingEventKey, ratingEventStatements } from './rating.ts';
 import type {
   ReviewAttemptInput,
@@ -382,13 +382,9 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
       'write',
     );
 
-    // Best-effort sync, like Woodpecker attempts: the local review already
-    // succeeded at this point.
-    try {
-      await flushPendingSubmissions(db, config, fetchImpl, userId);
-    } catch (err) {
-      console.warn('Failed to sync review result to Lichess', err);
-    }
+    // Best-effort background sync, like Woodpecker attempts: the local review
+    // already succeeded, so a slow Lichess call must not delay the response.
+    schedulePendingSubmissionFlush(db, config, fetchImpl, userId);
 
     const counts = await countsFor(userId);
     return c.json({

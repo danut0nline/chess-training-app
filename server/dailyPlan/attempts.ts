@@ -11,7 +11,7 @@ import { puzzlesByIds } from '../puzzles.ts';
 import { parsePuzzlePayload, upsertPlayedPuzzle } from '../lichessPuzzleBatch.ts';
 import { validatePlayedMoves } from '../puzzleValidation.ts';
 import { prepareReviewAttempt, queueFailedPuzzleStatement, type SqlStatement } from '../review.ts';
-import { flushPendingSubmissions } from '../submissions.ts';
+import { schedulePendingSubmissionFlush } from '../submissions.ts';
 import {
   ratingEventKey,
   ratingEventStatements,
@@ -174,11 +174,9 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
   }
   await db.batch(statements, 'write');
 
-  try {
-    await flushPendingSubmissions(db, config, fetchImpl, userId);
-  } catch (err) {
-    console.warn('Failed to sync daily plan result to Lichess', err);
-  }
+  // The local attempt/plan state is committed; sync with Lichess in the
+  // background so a slow or hung submission never delays the response.
+  schedulePendingSubmissionFlush(db, config, fetchImpl, userId);
 
   const plan = await loadPlan(userId, parsed.date, planError);
   return c.json(summaryOf(plan));

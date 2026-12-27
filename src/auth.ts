@@ -67,20 +67,22 @@ export class Auth {
     }
   }
 
-  // Keeps profile ratings in sync after a puzzle result was recorded.
+  // Keeps profile ratings in sync after a puzzle result was recorded. Both
+  // ratings refresh concurrently so neither waits on the other.
   async refreshPuzzleRating(): Promise<void> {
-    if (this.me) {
+    if (!this.me) return;
+    const puzzleRatingTask = (async () => {
       try {
         const res = await apiFetch('/api/auth/puzzle-rating');
         if (res.ok) {
           const { rating } = (await res.json()) as { rating?: number };
-          if (typeof rating === 'number') this.me.puzzleRating = rating;
+          if (typeof rating === 'number' && this.me) this.me.puzzleRating = rating;
         }
       } catch (err) {
         console.error(err);
       }
-    }
-    await this.refreshLocalRating();
+    })();
+    await Promise.allSettled([puzzleRatingTask, this.refreshLocalRating()]);
   }
 
   async refreshLocalRating(): Promise<void> {

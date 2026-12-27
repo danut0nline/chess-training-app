@@ -4,12 +4,35 @@ import { createApp } from '../app.ts';
 import { loadConfig } from '../config.ts';
 import { createTestDb } from './helpers/testDb.ts';
 import { createSession } from '../sessions.ts';
+import { waitForPendingSubmissionFlushes } from '../submissions.ts';
 import type { LichessSubmissionSummary, PuzzleDashboard, StatsDashboard } from '../../shared/lichess.ts';
 import type { NextPuzzle, Run, WoodpeckerSet } from '../../shared/woodpecker.ts';
 
 const KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 
 const jsonOf = <T>(res: Response): Promise<T> => res.json() as Promise<T>;
+
+const deferred = (): { promise: Promise<void>; resolve: () => void } => {
+  let resolve!: () => void;
+  const promise = new Promise<void>(r => {
+    resolve = r;
+  });
+  return { promise, resolve };
+};
+
+const withTimeout = async <T>(promise: Promise<T>, ms: number): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timed out waiting for attempt response')), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
 
 // The user's moves in a Lichess puzzle solution are the odd-indexed entries
 // (the list starts with the opponent's setup move).
@@ -59,6 +82,7 @@ const setup = async () => {
     dashboardStatus: 200,
     batchUnauthorizedOnce: false,
     hangBatch: false,
+    batchGate: undefined as Promise<void> | undefined,
     hangDashboard: false,
     hangAccount: false,
     rejectPuzzleIds: new Set<string>(),
@@ -133,6 +157,7 @@ const setup = async () => {
         return Response.json({ puzzles, glicko: { rating: 1500, deviation: 50 } });
       }
       state.batchCalls.push(call);
+      if (state.batchGate) await state.batchGate;
       if (state.hangBatch) {
         // Never resolves on its own; only the abort signal ends the request.
         const signal = init?.signal;
@@ -277,7 +302,7 @@ const getSubmissions = async (
 
 describe('Lichess result sync', () => {
   it('submits the first attempt of each puzzle in a run as a rated result', async () => {
-    const { app, state } = await setup();
+    const { app, db, state } = await setup();
     const cookie = await login(app);
     const { run } = await createRun(app, cookie, 3, 2);
 
@@ -289,6 +314,7 @@ describe('Lichess result sync', () => {
       const result = i % 2 ? 'failed' : 'solved';
       const res = await postAttempt(app, cookie, run.id, puzzle, result);
       expect(res.status).toBe(200);
+      await waitForPendingSubmissionFlushes(db, 'alice');
       if (i < 3) submitted.push({ id: puzzle.id, win: result === 'solved' });
     }
 
@@ -311,7 +337,7 @@ describe('Lichess result sync', () => {
   });
 
   it('keeps failed submissions pending and retries them later', async () => {
-    const { app, state } = await setup();
+    const { app, db, state } = await setup();
     const cookie = await login(app);
     state.batchStatus = 500;
     const { run } = await createRun(app, cookie, 1, 1);
@@ -320,6 +346,7 @@ describe('Lichess result sync', () => {
 
     const attempt = await postAttempt(app, cookie, run.id, puzzle, 'solved');
     expect(attempt.status).toBe(200);
+    await waitForPendingSubmissionFlushes(db, 'alice');
     expect(state.batchCalls).toHaveLength(1);
     const pending = await getSubmissions(app, cookie, run.id);
     expect(pending).toEqual({
@@ -356,7 +383,7 @@ describe('Lichess result sync', () => {
   });
 
   it('bounds the Lichess submission call and leaves the attempt pending on timeout', async () => {
-    const { app, state } = await setup();
+    const { app, db, state } = await setup();
     const cookie = await login(app);
     const { run } = await createRun(app, cookie, 1, 1);
     const next = await nextPuzzle(app, cookie, run.id);
@@ -369,6 +396,7 @@ describe('Lichess result sync', () => {
     try {
       const attempt = await postAttempt(app, cookie, run.id, next.puzzle!, 'solved');
       expect(attempt.status).toBe(200);
+      await waitForPendingSubmissionFlushes(db, 'alice');
     } finally {
       timeoutSpy.mockRestore();
     }
@@ -381,8 +409,89 @@ describe('Lichess result sync', () => {
     expect(summary.lastError).toBeTruthy();
   });
 
+  it('returns the attempt response before a slow Lichess submission completes', async () => {
+    const { app, db, state } = await setup();
+    const cookie = await login(app);
+    const { run } = await createRun(app, cookie, 1, 1);
+    const next = await nextPuzzle(app, cookie, run.id);
+    const gate = deferred();
+    state.batchGate = gate.promise;
+    try {
+      const response = await withTimeout(postAttempt(app, cookie, run.id, next.puzzle!, 'solved'), 1500);
+      expect(response.status).toBe(200);
+      const summary = await jsonOf<Run>(response);
+      expect(summary).toMatchObject({ solved: 1, failed: 0, total: 1, status: 'finished' });
+
+      // The local attempt and pending submission are already durable.
+      const pendingRows = await db.execute({
+        sql: 'SELECT status FROM lichess_submissions WHERE run_id = ?',
+        args: [run.id],
+      });
+      expect(pendingRows.rows.map(row => String(row.status))).toEqual(['pending']);
+      await vi.waitFor(() => expect(state.batchCalls).toHaveLength(1));
+      expect(await getSubmissions(app, cookie, run.id)).toMatchObject({ sent: 0, pending: 1 });
+
+      gate.resolve();
+      await waitForPendingSubmissionFlushes(db, 'alice');
+      expect(await getSubmissions(app, cookie, run.id)).toEqual({
+        sent: 1,
+        pending: 0,
+        needsReconnect: false,
+      });
+    } finally {
+      gate.resolve();
+      await waitForPendingSubmissionFlushes(db, 'alice');
+    }
+  });
+
+  it('single-flights background flushes per user and never submits a puzzle twice', async () => {
+    const { app, db, state } = await setup();
+    const cookie = await login(app);
+    const { run } = await createRun(app, cookie, 2, 1);
+    const gate = deferred();
+    state.batchGate = gate.promise;
+    try {
+      const first = await nextPuzzle(app, cookie, run.id);
+      const firstAttempt = await withTimeout(postAttempt(app, cookie, run.id, first.puzzle!, 'solved'), 1500);
+      expect(firstAttempt.status).toBe(200);
+      await vi.waitFor(() => expect(state.batchCalls).toHaveLength(1));
+
+      const second = await nextPuzzle(app, cookie, run.id);
+      expect(second.puzzle!.id).not.toBe(first.puzzle!.id);
+      const secondAttempt = await withTimeout(
+        postAttempt(app, cookie, run.id, second.puzzle!, 'failed'),
+        1500,
+      );
+      expect(secondAttempt.status).toBe(200);
+
+      // While the first flush is still blocked on Lichess, the second attempt
+      // must not start a concurrent submission call.
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(state.batchCalls).toHaveLength(1);
+      expect(await getSubmissions(app, cookie, run.id)).toMatchObject({ sent: 0, pending: 2 });
+
+      gate.resolve();
+      await waitForPendingSubmissionFlushes(db, 'alice');
+    } finally {
+      gate.resolve();
+      await waitForPendingSubmissionFlushes(db, 'alice');
+    }
+
+    const submittedIds = state.batchCalls.flatMap(call => {
+      const body = JSON.parse(call.body ?? '{}') as { solutions?: { id: string }[] };
+      return (body.solutions ?? []).map(solution => solution.id);
+    });
+    expect(submittedIds).toHaveLength(2);
+    expect(new Set(submittedIds).size).toBe(2);
+    expect(await getSubmissions(app, cookie, run.id)).toEqual({
+      sent: 2,
+      pending: 0,
+      needsReconnect: false,
+    });
+  });
+
   it('retries pending results on the next attempt without resubmitting repetitions', async () => {
-    const { app, state } = await setup();
+    const { app, db, state } = await setup();
     const cookie = await login(app);
     state.batchStatus = 500;
     const { run } = await createRun(app, cookie, 1, 2);
@@ -390,6 +499,7 @@ describe('Lichess result sync', () => {
     expect(round1.puzzle!.round).toBe(1);
     const first = await postAttempt(app, cookie, run.id, round1.puzzle!, 'failed');
     expect(first.status).toBe(200);
+    await waitForPendingSubmissionFlushes(db, 'alice');
     expect(await getSubmissions(app, cookie, run.id)).toMatchObject({ sent: 0, pending: 1 });
 
     state.batchStatus = 200;
@@ -398,6 +508,7 @@ describe('Lichess result sync', () => {
     expect(round2.puzzle!.id).toBe(round1.puzzle!.id);
     const second = await postAttempt(app, cookie, run.id, round2.puzzle!, 'solved');
     expect(second.status).toBe(200);
+    await waitForPendingSubmissionFlushes(db, 'alice');
 
     expect(state.batchCalls).toHaveLength(2);
     expect(JSON.parse(state.batchCalls[1].body ?? '{}')).toEqual({
@@ -411,7 +522,7 @@ describe('Lichess result sync', () => {
   });
 
   it('keeps puzzles Lichess does not accept pending with an error', async () => {
-    const { app, state } = await setup();
+    const { app, db, state } = await setup();
     const cookie = await login(app);
     const { run } = await createRun(app, cookie, 1, 1);
     const next = await nextPuzzle(app, cookie, run.id);
@@ -419,6 +530,7 @@ describe('Lichess result sync', () => {
     state.rejectPuzzleIds.add(puzzle.id);
     const attempt = await postAttempt(app, cookie, run.id, puzzle, 'solved');
     expect(attempt.status).toBe(200);
+    await waitForPendingSubmissionFlushes(db, 'alice');
     const summary = await getSubmissions(app, cookie, run.id);
     expect(summary).toMatchObject({ sent: 0, pending: 1, needsReconnect: false });
     expect(summary.lastError).toContain(`Lichess did not accept puzzle ${puzzle.id}`);
@@ -450,9 +562,11 @@ describe('Lichess result sync', () => {
     const round1 = await nextPuzzle(app, cookie, run.id);
     const puzzle = round1.puzzle!;
     await postAttempt(app, cookie, run.id, puzzle, 'failed');
+    await waitForPendingSubmissionFlushes(db, 'alice');
     const round2 = await nextPuzzle(app, cookie, run.id);
     expect(round2.puzzle!.id).toBe(puzzle.id);
     await postAttempt(app, cookie, run.id, round2.puzzle!, 'solved');
+    await waitForPendingSubmissionFlushes(db, 'alice');
 
     // Queue the second attempt of the same puzzle again: the same puzzle is
     // now pending twice, which happens across modules or repeated runs.
@@ -497,13 +611,14 @@ describe('Lichess result sync', () => {
   });
 
   it('submits failures as win:false and flags reconnects on 403', async () => {
-    const { app, state } = await setup();
+    const { app, db, state } = await setup();
     const cookie = await login(app);
     state.batchStatus = 403;
     const { run } = await createRun(app, cookie, 1, 1);
     const next = await nextPuzzle(app, cookie, run.id);
     const attempt = await postAttempt(app, cookie, run.id, next.puzzle!, 'failed');
     expect(attempt.status).toBe(200);
+    await waitForPendingSubmissionFlushes(db, 'alice');
 
     const pending = await getSubmissions(app, cookie, run.id);
     expect(pending.sent).toBe(0);
@@ -542,6 +657,7 @@ describe('Lichess result sync', () => {
     });
     const attempt = await postAttempt(app, cookie, run.id, next.puzzle!, 'solved');
     expect(attempt.status).toBe(200);
+    await waitForPendingSubmissionFlushes(db, 'alice');
     expect(state.batchCalls).toHaveLength(0);
     expect(state.tokenCalls).toHaveLength(1); // login only; Lichess has no refresh tokens
     expect(await getSubmissions(app, cookie, run.id)).toEqual({
@@ -554,13 +670,14 @@ describe('Lichess result sync', () => {
   });
 
   it('flags a reconnect on 401 from Lichess without retrying', async () => {
-    const { app, state } = await setup();
+    const { app, db, state } = await setup();
     const cookie = await login(app);
     state.batchUnauthorizedOnce = true;
     const { run } = await createRun(app, cookie, 1, 1);
     const next = await nextPuzzle(app, cookie, run.id);
     const attempt = await postAttempt(app, cookie, run.id, next.puzzle!, 'solved');
     expect(attempt.status).toBe(200);
+    await waitForPendingSubmissionFlushes(db, 'alice');
     expect(state.batchCalls).toHaveLength(1);
     expect(state.batchCalls[0].authorization).toBe('Bearer token-abc');
     expect(state.tokenCalls).toHaveLength(1);
@@ -586,8 +703,8 @@ describe('Lichess result sync', () => {
 });
 
 describe('Lichess puzzle rating cache', () => {
-  it('serves the cached rating until a submission invalidates it', async () => {
-    const { app, state } = await setup();
+  it('serves the cached rating after a submission without an immediate account fetch', async () => {
+    const { app, db, state } = await setup();
     const cookie = await login(app);
     state.accountRating = 1512;
     const baseline = state.accountCalls.length; // the OAuth login lookup
@@ -604,10 +721,17 @@ describe('Lichess puzzle rating cache', () => {
     const next = await nextPuzzle(app, cookie, run.id);
     const attempt = await postAttempt(app, cookie, run.id, next.puzzle!, 'solved');
     expect(attempt.status).toBe(200);
+    await waitForPendingSubmissionFlushes(db, 'alice');
 
     const third = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
     expect(await jsonOf<{ rating?: number }>(third)).toEqual({ rating: 1512 });
-    expect(state.accountCalls).toHaveLength(baseline + 2); // invalidated by the submission
+    expect(state.accountCalls).toHaveLength(baseline + 1); // stale cache keeps serving
+    // The persisted Lichess rating row is invalidated for later revalidation.
+    const cachedRow = await db.execute({
+      sql: 'SELECT rating FROM lichess_puzzle_rating WHERE user_id = ?',
+      args: ['alice'],
+    });
+    expect(cachedRow.rows).toHaveLength(0);
   });
 
   it('bounds the puzzle-rating account fetch on timeout', async () => {
@@ -641,7 +765,7 @@ describe('Lichess puzzle rating cache', () => {
 
 describe('Lichess stats dashboard', () => {
   it('caches the dashboard per user and period and refreshes on demand', async () => {
-    const { app, state } = await setup();
+    const { app, db, state } = await setup();
     const cookie = await login(app);
 
     const firstRes = await app.request('http://localhost/api/stats/dashboard', authed(cookie));
@@ -686,6 +810,7 @@ describe('Lichess stats dashboard', () => {
     const next = await nextPuzzle(app, cookie, run.id);
     const attempt = await postAttempt(app, cookie, run.id, next.puzzle!, 'solved');
     expect(attempt.status).toBe(200);
+    await waitForPendingSubmissionFlushes(db, 'alice');
     const afterSubmit = await jsonOf<StatsDashboard>(
       await app.request('http://localhost/api/stats/dashboard?days=30', authed(cookie)),
     );

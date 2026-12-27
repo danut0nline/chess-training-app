@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { onTestFinished } from 'vitest';
 import { closeDb, createDb, migrate, type Db } from '../../db.ts';
+import { waitForPendingSubmissionFlushes } from '../../submissions.ts';
 
 const { Client } = pg;
 
@@ -34,6 +35,12 @@ export async function createTestDb(): Promise<Db> {
 
   try {
     onTestFinished(async () => {
+      // Let background attempt-sync flushes finish before dropping the DB,
+      // bounded so a deliberately hung mock fetch cannot stall the hook.
+      await Promise.race([
+        waitForPendingSubmissionFlushes(db),
+        new Promise<void>(resolve => setTimeout(resolve, 1000)),
+      ]).catch(() => {});
       await destroyTestDb(db);
     });
   } catch {

@@ -492,7 +492,9 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
       if (!this.isActive) return false;
       this.feedback = { kind: 'danger', text: errorMessage(err) };
     }
-    if (recorded) await syncAttemptExtras(this.app.auth, this.loadSubmissions);
+    // Refresh submissions and ratings in the background; the local attempt is
+    // recorded, so the next puzzle must not wait on supplementary requests.
+    if (recorded) syncAttemptExtras(this.app.auth, this.loadSubmissions, this.redraw);
     if (redraw || !recorded) this.redraw();
     return recorded;
   };

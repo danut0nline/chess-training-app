@@ -152,6 +152,25 @@ describe('WoodpeckerRunPage', () => {
     expect(document.body.textContent).not.toContain('Next puzzle');
   });
 
+  it('loads the next puzzle without waiting for slow rating or submission refreshes', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...run, solved: 1, total: 1 });
+    let nextCalls = 0;
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path.endsWith('/submissions')) return new Promise(() => {}) as never;
+      nextCalls++;
+      return (nextCalls === 1 ? next : secondPuzzle) as never;
+    });
+    const auth = { me, refreshPuzzleRating: vi.fn(() => new Promise<void>(() => {})) };
+    const page = new WoodpeckerRunPage({ auth, redraw } as unknown as App, 'run1');
+    await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
+
+    page.onMove('e1' as Key, 'e8' as Key);
+
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Puzzle 2 / 2'));
+    expect(auth.refreshPuzzleRating).toHaveBeenCalled();
+  });
+
   it('offers retry or solution after a wrong move and restores the position', async () => {
     vi.mocked(apiPost).mockResolvedValueOnce({ ...run, failed: 1, total: 1 });
 
