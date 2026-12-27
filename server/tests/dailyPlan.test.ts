@@ -364,9 +364,8 @@ describe('daily plan api', () => {
 
   it('resets hanging and blind claim flags when batch fetches time out', async () => {
     const { app, db, cookie } = await setup();
-    vi.mocked(fetchPuzzleBatch)
-      .mockRejectedValueOnce(new Error('Lichess batch timed out'))
-      .mockRejectedValueOnce(new Error('Lichess batch timed out'));
+    vi.mocked(fetchPuzzleBatch).mockClear();
+    vi.mocked(fetchPuzzleBatch).mockRejectedValueOnce(new Error('Lichess batch timed out'));
     const settings = { review: 0, rating: 0, calculation: 0, blind: 1, hanging: 1 };
     const res = await app.request(
       'http://localhost/api/daily-plan/settings',
@@ -383,6 +382,7 @@ describe('daily plan api', () => {
     });
     expect(Number(plan.rows[0]?.hanging_ready)).toBe(0);
     expect(Number(plan.rows[0]?.blind_ready)).toBe(0);
+    expect(vi.mocked(fetchPuzzleBatch)).toHaveBeenCalledTimes(1);
   });
 
   it('requires a session and validates the date', async () => {
@@ -557,8 +557,9 @@ describe('daily plan api', () => {
     expect(ranked).not.toHaveBeenCalled();
   });
 
-  it('builds random sections from a single Lichess batch selection per section', async () => {
+  it('builds random sections from one pooled Lichess batch when they fit the cap', async () => {
     const { app, cookie } = await setup({ puzzles: 20, inBand: 3 });
+    vi.mocked(fetchPuzzleBatch).mockClear();
     const plan = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
     expect(plan.puzzleRating).toBe(1500);
     expect(plan.ratingMin).toBe(1400);
@@ -570,6 +571,123 @@ describe('daily plan api', () => {
       15,
     );
     expect(plan.counts.hanging.total).toBe(5);
+    expect(vi.mocked(fetchPuzzleBatch)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(fetchPuzzleBatch).mock.calls[0]?.[4]).toMatchObject({
+      angle: 'mix',
+      nb: 20,
+      difficulty: 'normal',
+    });
+  });
+
+  it('parallelizes section batches with bounded concurrency above the cap', async () => {
+    const { app, cookie } = await setup({ puzzles: 80 });
+    const baseImpl = vi.mocked(fetchPuzzleBatch).getMockImplementation()!;
+    let active = 0;
+    let maxActive = 0;
+    vi.mocked(fetchPuzzleBatch).mockClear();
+    vi.mocked(fetchPuzzleBatch).mockImplementation(async (...args) => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      try {
+        await new Promise(resolve => setTimeout(resolve, 20));
+        const opts = args[4];
+        const count = opts.nb;
+        const prefix = count === 40 ? 'r' : count === 10 ? 'b' : 'h';
+        return Array.from({ length: count }, (_, index) => ({
+          id: `${prefix}${index + 1}`,
+          fen: '8/8/8/8/8/8/8/K6k w - - 0 1',
+          moves: 'a1a2 a8a7',
+          rating: 1500,
+          ratingDeviation: 0,
+          popularity: null,
+          plays: null,
+          gameUrl: 'https://lichess.org/abc12345',
+          openingTags: null,
+          themes: ['fork'],
+        }));
+      } finally {
+        active--;
+      }
+    });
+    try {
+      const response = await postJson<{ plan: DailyPlan }>(app, cookie, '/api/daily-plan/settings', {
+        date: DATE,
+        settings: {
+          review: 0,
+          rating: 20,
+          calculation: 20,
+          blind: 10,
+          hanging: 10,
+          endgameEnabled: false,
+        },
+      });
+      expect(response.plan.counts.rating.total).toBe(20);
+      expect(response.plan.counts.calculation.total).toBe(20);
+      expect(response.plan.counts.blind.total).toBe(10);
+      expect(response.plan.counts.hanging.total).toBe(10);
+      expect(maxActive).toBeGreaterThan(1);
+      expect(maxActive).toBeLessThanOrEqual(2);
+      const requested = vi
+        .mocked(fetchPuzzleBatch)
+        .mock.calls.map(call => call[4].nb)
+        .sort((a, b) => a - b);
+      expect(requested).toEqual([10, 30, 40]);
+    } finally {
+      vi.mocked(fetchPuzzleBatch).mockImplementation(baseImpl);
+    }
+  });
+
+  it('handles a partial pooled batch without failing the hanging section', async () => {
+    const { app, cookie } = await setup({ puzzles: 6 });
+    const baseImpl = vi.mocked(fetchPuzzleBatch).getMockImplementation()!;
+    vi.mocked(fetchPuzzleBatch).mockClear();
+    vi.mocked(fetchPuzzleBatch).mockImplementation(async (db, config, userId, _fetch, opts) => {
+      const rows = await baseImpl(db, config, userId, _fetch, opts);
+      return rows.slice(0, 5);
+    });
+    try {
+      const plan = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+      expect(plan.counts.hanging.total).toBe(5);
+      expect(plan.randomError).toContain('Not enough puzzles');
+      expect(plan.randomError).toContain('found 5, need 10');
+    } finally {
+      vi.mocked(fetchPuzzleBatch).mockImplementation(baseImpl);
+    }
+  });
+
+  it('shares one generation across concurrent overview, next and settings requests', async () => {
+    const { app, cookie } = await setup();
+    const baseImpl = vi.mocked(fetchPuzzleBatch).getMockImplementation()!;
+    let calls = 0;
+    vi.mocked(fetchPuzzleBatch).mockClear();
+    vi.mocked(fetchPuzzleBatch).mockImplementation(async (...args) => {
+      calls++;
+      await new Promise(resolve => setTimeout(resolve, 150));
+      return baseImpl(...args);
+    });
+    try {
+      const [overview, next, settings] = await Promise.all([
+        getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`),
+        getJson<DailyPlanNext>(app, cookie, `/api/daily-plan/next?date=${DATE}`),
+        postJson<{ plan: DailyPlan }>(app, cookie, '/api/daily-plan/settings', {
+          date: DATE,
+          settings: {
+            review: 0,
+            rating: 5,
+            calculation: 5,
+            blind: 5,
+            hanging: 5,
+            endgameEnabled: false,
+          },
+        }),
+      ]);
+      expect(calls).toBe(1);
+      expect(overview.counts.total).toBe(20);
+      expect(next.plan.counts.total).toBe(20);
+      expect(settings.plan.counts.total).toBe(20);
+    } finally {
+      vi.mocked(fetchPuzzleBatch).mockImplementation(baseImpl);
+    }
   });
 
   it('backfills blind-tactics items into an existing persisted daily plan', async () => {

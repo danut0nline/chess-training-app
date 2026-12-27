@@ -12,7 +12,7 @@ import { parsePuzzlePayload } from '../lichessPuzzleBatch.ts';
 import { flushPendingSubmissions, submissionSummary } from '../submissions.ts';
 import { isValidPlanDate, type DailyPlanNext } from '../../shared/dailyPlan.ts';
 import type { HangingExercise } from '../../shared/hanging.ts';
-import { ensurePlan } from './generation.ts';
+import { ensurePlan, isPlanGenerationInFlight } from './generation.ts';
 import { loadFor, loadPlan, loadSummaryFor, parseKind } from './serving.ts';
 import { getPlan, saveSettings } from './store.ts';
 import { validateSettingsUpdate } from './validation.ts';
@@ -50,7 +50,10 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     if ('error' in parsed) return c.json({ error: parsed.error }, 422);
 
     const userId = c.get('user').id;
-    const existing = await getPlan(db, userId, parsed.date);
+    // A concurrent load may be generating this plan right now; let that
+    // generation finish instead of deleting rows it is about to insert.
+    const existingRow = await getPlan(db, userId, parsed.date);
+    const existing = isPlanGenerationInFlight(db, userId, parsed.date) ? undefined : existingRow;
     let appliedToCurrentPlan = true;
     if (existing) {
       const completed = await db.execute({

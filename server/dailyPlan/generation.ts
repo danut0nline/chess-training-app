@@ -14,6 +14,233 @@ import { ensureDailyPlanEndgame } from './endgame.ts';
 import type { EnsureOutcome, PickedBand, PlanError } from './types.ts';
 
 const MAX_RATING = 4000;
+const MAX_BATCH_PUZZLES = 50;
+const MAX_PARALLEL_BATCH_FETCHES = 2;
+
+interface BatchOutcome {
+  payloads: PuzzlePayload[];
+  error?: unknown;
+}
+
+interface SectionNeeds {
+  regular: number;
+  blind: number;
+  hanging: number;
+}
+
+interface SectionOutcomes {
+  regular?: BatchOutcome;
+  blind?: BatchOutcome;
+  hanging?: BatchOutcome;
+}
+
+type BatchPlan =
+  | { kind: 'pool'; needs: SectionNeeds; outcome: Promise<BatchOutcome> }
+  | { kind: 'parallel'; needs: SectionNeeds; outcomes: Promise<SectionOutcomes> };
+
+const failedOutcome = (error: unknown): BatchOutcome => ({ payloads: [], error });
+
+const fetchOutcome = (promise: Promise<PuzzlePayload[]>): Promise<BatchOutcome> =>
+  promise.then(
+    payloads => ({ payloads }),
+    (error: unknown) => failedOutcome(error),
+  );
+
+const runBounded = async <T>(
+  tasks: Array<() => Promise<T>>,
+  limit: number,
+): Promise<PromiseSettledResult<T>[]> => {
+  const results: PromiseSettledResult<T>[] = new Array(tasks.length);
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const index = next++;
+      if (index >= tasks.length) return;
+      try {
+        results[index] = { status: 'fulfilled', value: await tasks[index]!() };
+      } catch (reason) {
+        results[index] = { status: 'rejected', reason };
+      }
+    }
+  };
+  const workers = Math.min(limit, tasks.length);
+  await Promise.all(Array.from({ length: workers }, () => worker()));
+  return results;
+};
+
+const hangingBatchSize = (count: number): number => Math.min(MAX_BATCH_PUZZLES, Math.max(count * 3, count));
+
+const startBatchPlan = (
+  db: Db,
+  config: Config,
+  fetchImpl: typeof fetch,
+  userId: string,
+  needs: SectionNeeds,
+): BatchPlan => {
+  const total = needs.regular + needs.blind + needs.hanging;
+  if (total <= 0) return { kind: 'parallel', needs, outcomes: Promise.resolve({}) };
+  if (total <= MAX_BATCH_PUZZLES) {
+    return {
+      kind: 'pool',
+      needs,
+      outcome: fetchOutcome(
+        fetchPuzzleBatch(db, config, userId, fetchImpl, {
+          angle: 'mix',
+          nb: total,
+          difficulty: 'normal',
+        }),
+      ),
+    };
+  }
+
+  const tasks: Array<{ section: keyof SectionNeeds; run: () => Promise<PuzzlePayload[]> }> = [];
+  if (needs.regular > 0) {
+    tasks.push({
+      section: 'regular',
+      run: () =>
+        fetchPuzzleBatch(db, config, userId, fetchImpl, {
+          angle: 'mix',
+          nb: needs.regular,
+          difficulty: 'normal',
+        }),
+    });
+  }
+  if (needs.blind > 0) {
+    tasks.push({
+      section: 'blind',
+      run: () =>
+        fetchPuzzleBatch(db, config, userId, fetchImpl, {
+          angle: 'mix',
+          nb: needs.blind,
+          difficulty: 'normal',
+        }),
+    });
+  }
+  if (needs.hanging > 0) {
+    tasks.push({
+      section: 'hanging',
+      run: () =>
+        fetchPuzzleBatch(db, config, userId, fetchImpl, {
+          angle: 'mix',
+          nb: hangingBatchSize(needs.hanging),
+          difficulty: 'normal',
+        }),
+    });
+  }
+  return {
+    kind: 'parallel',
+    needs,
+    outcomes: runBounded(
+      tasks.map(task => task.run),
+      MAX_PARALLEL_BATCH_FETCHES,
+    ).then(results => {
+      const outcomes: SectionOutcomes = {};
+      for (const [index, task] of tasks.entries()) {
+        const result = results[index]!;
+        outcomes[task.section] =
+          result.status === 'fulfilled' ? { payloads: result.value } : failedOutcome(result.reason);
+      }
+      return outcomes;
+    }),
+  };
+};
+
+const reviewedPuzzleIds = async (db: Db, userId: string, puzzleIds: string[]): Promise<Set<string>> => {
+  const reviewed = new Set<string>();
+  if (!puzzleIds.length) return reviewed;
+  const res = await db.execute({
+    sql: `SELECT puzzle_id FROM review_cards WHERE user_id = ? AND puzzle_id IN (${puzzleIds.map(() => '?').join(',')})`,
+    args: [userId, ...puzzleIds],
+  });
+  for (const row of res.rows) reviewed.add(String(row.puzzle_id));
+  return reviewed;
+};
+
+const allocatePool = async (
+  db: Db,
+  userId: string,
+  planDate: string,
+  candidates: PuzzlePayload[],
+  needs: SectionNeeds,
+): Promise<{ regular: PuzzlePayload[]; blind: PuzzlePayload[]; hanging: PuzzlePayload[] }> => {
+  const pool = uniquePayloads(candidates, new Set());
+  const reviewed =
+    needs.regular > 0 || needs.blind > 0
+      ? await reviewedPuzzleIds(
+          db,
+          userId,
+          pool.map(payload => payload.id),
+        )
+      : new Set<string>();
+  const existingItemIds = new Set<string>();
+  if (needs.blind > 0) {
+    const res = await db.execute({
+      sql: 'SELECT puzzle_id FROM daily_plan_items WHERE user_id = ? AND plan_date = ?',
+      args: [userId, planDate],
+    });
+    for (const row of res.rows) existingItemIds.add(String(row.puzzle_id));
+  }
+  const remaining = [...pool];
+  const take = (count: number, predicate: (payload: PuzzlePayload) => boolean) => {
+    const picked: PuzzlePayload[] = [];
+    for (let index = 0; index < remaining.length && picked.length < count; ) {
+      const payload = remaining[index]!;
+      if (predicate(payload)) {
+        picked.push(payload);
+        remaining.splice(index, 1);
+      } else {
+        index++;
+      }
+    }
+    return picked;
+  };
+  const regular = take(needs.regular, payload => !reviewed.has(payload.id));
+  const blind = take(
+    needs.blind,
+    payload => !!payload.gameUrl && !existingItemIds.has(payload.id) && !reviewed.has(payload.id),
+  );
+  const hanging = take(needs.hanging, () => true);
+  return { regular, blind, hanging };
+};
+
+const awaitSectionOutcomes = async (
+  db: Db,
+  userId: string,
+  planDate: string,
+  batchPlan: BatchPlan,
+  allocationNeeds: SectionNeeds,
+): Promise<SectionOutcomes> => {
+  if (batchPlan.kind === 'parallel') return batchPlan.outcomes;
+  const outcome = await batchPlan.outcome;
+  if (outcome.error !== undefined) {
+    const failed = failedOutcome(outcome.error);
+    return { regular: failed, blind: failed, hanging: failed };
+  }
+  const allocated = await allocatePool(db, userId, planDate, outcome.payloads, allocationNeeds);
+  return {
+    regular: { payloads: allocated.regular },
+    blind: { payloads: allocated.blind },
+    hanging: { payloads: allocated.hanging },
+  };
+};
+
+const awaitHangingOutcome = async (
+  db: Db,
+  userId: string,
+  planDate: string,
+  batchPlan: BatchPlan,
+  hangingCount: number,
+): Promise<BatchOutcome | undefined> => {
+  if (batchPlan.kind === 'parallel') return (await batchPlan.outcomes).hanging;
+  const outcome = await batchPlan.outcome;
+  if (outcome.error !== undefined) return failedOutcome(outcome.error);
+  const allocated = await allocatePool(db, userId, planDate, outcome.payloads, {
+    regular: 0,
+    blind: 0,
+    hanging: hangingCount,
+  });
+  return { payloads: allocated.hanging };
+};
 
 const randomizeHangingPositions = async (db: Db, userId: string, planDate: string) => {
   const res = await db.execute({
@@ -78,6 +305,7 @@ const ensureHangingExercises = async (
   userId: string,
   planDate: string,
   count: number,
+  prefetched?: BatchOutcome,
 ): Promise<EnsureOutcome> => {
   const claimed = await db.execute({
     sql: `UPDATE daily_plans SET hanging_ready = -1
@@ -95,12 +323,26 @@ const ensureHangingExercises = async (
       return { changed: true };
     }
 
-    // One batch request for the whole hanging section.
-    const batch = await fetchPuzzleBatch(db, config, userId, fetchImpl, {
-      angle: 'mix',
-      nb: Math.min(50, Math.max(count * 3, count)),
-      difficulty: 'normal',
-    });
+    let batch: PuzzlePayload[];
+    if (prefetched) {
+      if (prefetched.error !== undefined) throw prefetched.error;
+      batch = prefetched.payloads;
+      if (batch.length < count) {
+        const extra = await fetchPuzzleBatch(db, config, userId, fetchImpl, {
+          angle: 'mix',
+          nb: hangingBatchSize(count),
+          difficulty: 'normal',
+          ...(batch.length ? { excludeIds: batch.map(payload => payload.id) } : {}),
+        });
+        batch = [...batch, ...extra];
+      }
+    } else {
+      batch = await fetchPuzzleBatch(db, config, userId, fetchImpl, {
+        angle: 'mix',
+        nb: hangingBatchSize(count),
+        difficulty: 'normal',
+      });
+    }
     const payloads = uniquePayloads(batch, new Set());
     const typeOrder = shuffle(
       Array.from({ length: count }, (_, index) => HANG_PATTERN[index % HANG_PATTERN.length]),
@@ -220,6 +462,34 @@ const ensureHangingExercises = async (
   }
 };
 
+const selectBandFromBatch = async (
+  db: Db,
+  userId: string,
+  rating: number,
+  count: number,
+  candidates: PuzzlePayload[],
+  options: { excludeIds?: string[]; requireGameUrl?: boolean } = {},
+): Promise<PickedBand & { payloads: PuzzlePayload[] }> => {
+  const center = Math.min(MAX_RATING, Math.max(0, rating));
+  const ratingMin = Math.max(0, center - DAILY_PLAN_BAND);
+  const ratingMax = Math.min(MAX_RATING, center + DAILY_PLAN_BAND);
+  const excludeIds = new Set(options.excludeIds ?? []);
+  let payloads = uniquePayloads(candidates, excludeIds);
+  // Exclude puzzles already reviewed by this user (local check, no API call).
+  if (payloads.length) {
+    const reviewed = await reviewedPuzzleIds(
+      db,
+      userId,
+      payloads.map(payload => payload.id),
+    );
+    for (const id of reviewed) excludeIds.add(id);
+  }
+  payloads = payloads.filter(payload => !excludeIds.has(payload.id));
+  if (options.requireGameUrl) payloads = payloads.filter(payload => !!payload.gameUrl);
+  payloads = payloads.slice(0, count);
+  return { ids: payloads.map(p => p.id), ratingMin, ratingMax, payloads };
+};
+
 const pickBandFromBatch = async (
   db: Db,
   config: Config,
@@ -229,30 +499,53 @@ const pickBandFromBatch = async (
   count: number,
   options: { excludeIds?: string[]; requireGameUrl?: boolean } = {},
 ): Promise<PickedBand & { payloads: PuzzlePayload[] }> => {
-  const center = Math.min(MAX_RATING, Math.max(0, rating));
-  const ratingMin = Math.max(0, center - DAILY_PLAN_BAND);
-  const ratingMax = Math.min(MAX_RATING, center + DAILY_PLAN_BAND);
-  // One batch request per section needing puzzles (full nb in single call).
+  // One batch request for the page of candidates; local filters run afterwards.
   const batch = await fetchPuzzleBatch(db, config, userId, fetchImpl, {
     angle: 'mix',
     nb: count,
     difficulty: 'normal',
     ...(options.excludeIds?.length ? { excludeIds: options.excludeIds } : {}),
   });
-  const excludeIds = new Set(options.excludeIds ?? []);
-  // Exclude puzzles already reviewed by this user (local check, no API call).
-  if (batch.length) {
-    const ids = batch.map(p => p.id);
-    const reviewed = await db.execute({
-      sql: `SELECT puzzle_id FROM review_cards WHERE user_id = ? AND puzzle_id IN (${ids.map(() => '?').join(',')})`,
-      args: [userId, ...ids],
-    });
-    for (const row of reviewed.rows) excludeIds.add(String(row.puzzle_id));
+  return selectBandFromBatch(db, userId, rating, count, batch, options);
+};
+
+const mergePickedPayloads = (
+  picked: PickedBand & { payloads: PuzzlePayload[] },
+  extra: PickedBand & { payloads: PuzzlePayload[] },
+  count: number,
+): PickedBand & { payloads: PuzzlePayload[] } => {
+  const payloads = uniquePayloads([...picked.payloads, ...extra.payloads], new Set()).slice(0, count);
+  return {
+    ids: payloads.map(payload => payload.id),
+    ratingMin: picked.ratingMin,
+    ratingMax: picked.ratingMax,
+    payloads,
+  };
+};
+
+const resolveRegularSelection = async (
+  db: Db,
+  config: Config,
+  userId: string,
+  fetchImpl: typeof fetch,
+  rating: number,
+  count: number,
+  prefetched?: BatchOutcome,
+): Promise<PickedBand & { payloads: PuzzlePayload[] }> => {
+  let picked: PickedBand & { payloads: PuzzlePayload[] };
+  if (prefetched) {
+    if (prefetched.error !== undefined) throw prefetched.error;
+    picked = await selectBandFromBatch(db, userId, rating, count, prefetched.payloads);
+  } else {
+    picked = await pickBandFromBatch(db, config, userId, fetchImpl, rating, count);
   }
-  let payloads = uniquePayloads(batch, excludeIds);
-  if (options.requireGameUrl) payloads = payloads.filter(p => !!p.gameUrl);
-  payloads = payloads.slice(0, count);
-  return { ids: payloads.map(p => p.id), ratingMin, ratingMax, payloads };
+  if (picked.payloads.length < count) {
+    const extra = await pickBandFromBatch(db, config, userId, fetchImpl, rating, count, {
+      excludeIds: picked.ids,
+    });
+    picked = mergePickedPayloads(picked, extra, count);
+  }
+  return picked;
 };
 
 const ensureBlindPuzzles = async (
@@ -261,6 +554,7 @@ const ensureBlindPuzzles = async (
   fetchImpl: typeof fetch,
   userId: string,
   planDate: string,
+  prefetched?: BatchOutcome,
 ): Promise<EnsureOutcome> => {
   const plan = await getPlan(db, userId, planDate);
   if (!plan) return { changed: false };
@@ -287,10 +581,26 @@ const ensureBlindPuzzles = async (
     });
     const excludeIds = existing.rows.map(row => String(row.puzzle_id));
     const center = Math.min(MAX_RATING, Math.max(0, Number(plan.puzzle_rating)));
-    const picked = await pickBandFromBatch(db, config, userId, fetchImpl, center, settings.blind, {
-      excludeIds,
-      requireGameUrl: true,
-    });
+    let picked: PickedBand & { payloads: PuzzlePayload[] };
+    if (prefetched) {
+      if (prefetched.error !== undefined) throw prefetched.error;
+      picked = await selectBandFromBatch(db, userId, center, settings.blind, prefetched.payloads, {
+        excludeIds,
+        requireGameUrl: true,
+      });
+    } else {
+      picked = await pickBandFromBatch(db, config, userId, fetchImpl, center, settings.blind, {
+        excludeIds,
+        requireGameUrl: true,
+      });
+    }
+    if (picked.payloads.length < settings.blind) {
+      const extra = await pickBandFromBatch(db, config, userId, fetchImpl, center, settings.blind, {
+        excludeIds: [...excludeIds, ...picked.ids],
+        requireGameUrl: true,
+      });
+      picked = mergePickedPayloads(picked, extra, settings.blind);
+    }
     if (picked.payloads.length < settings.blind) {
       await db.execute({
         sql: `UPDATE daily_plans SET blind_ready = 0 WHERE user_id = ? AND plan_date = ? AND blind_ready = -1`,
@@ -338,7 +648,7 @@ const ensureBlindPuzzles = async (
   }
 };
 
-export const ensurePlan = async (
+const runEnsurePlan = async (
   db: Db,
   config: Config,
   fetchImpl: typeof fetch,
@@ -347,97 +657,72 @@ export const ensurePlan = async (
 ): Promise<PlanError> => {
   let changed = false;
   let endgameError: string | undefined;
-  const result = await (async (): Promise<PlanError> => {
-    const now = Date.now();
-    const settings = await getSettings(db, userId);
-    const querySyzygy = createSyzygyClient(fetchImpl);
-    const existing = await getPlan(db, userId, planDate);
-    if (!existing) {
-      const due = await db.execute({
-        sql: `SELECT c.puzzle_id
-              FROM review_cards c JOIN puzzles p ON p.id = c.puzzle_id
-              WHERE c.user_id = ? AND c.due_at <= ?
-              ORDER BY c.due_at, c.puzzle_id LIMIT ?`,
-        args: [userId, now, settings.review],
-      });
-      const inserted = await db.execute({
-        sql: `INSERT INTO daily_plans (user_id, plan_date, created_at, updated_at)
-              VALUES (?, ?, ?, ?)
-              ON CONFLICT (user_id, plan_date) DO NOTHING`,
-        args: [userId, planDate, now, now],
-      });
-      if (inserted.rowsAffected > 0) {
-        const dueIds = due.rows.map(row => String(row.puzzle_id));
-        if (dueIds.length)
-          await db.batch(
-            dueIds.map((puzzleId, position) => ({
-              sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
-                    VALUES (?, ?, ?, 'review', ?)
-                    ON CONFLICT DO NOTHING`,
-              args: [userId, planDate, position, puzzleId],
-            })),
-            'write',
-          );
-      }
+  const now = Date.now();
+  const settings = await getSettings(db, userId);
+  const querySyzygy = createSyzygyClient(fetchImpl);
+  const existing = await getPlan(db, userId, planDate);
+  if (!existing) {
+    const due = await db.execute({
+      sql: `SELECT c.puzzle_id
+            FROM review_cards c JOIN puzzles p ON p.id = c.puzzle_id
+            WHERE c.user_id = ? AND c.due_at <= ?
+            ORDER BY c.due_at, c.puzzle_id LIMIT ?`,
+      args: [userId, now, settings.review],
+    });
+    const inserted = await db.execute({
+      sql: `INSERT INTO daily_plans (user_id, plan_date, created_at, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (user_id, plan_date) DO NOTHING`,
+      args: [userId, planDate, now, now],
+    });
+    if (inserted.rowsAffected > 0) {
+      const dueIds = due.rows.map(row => String(row.puzzle_id));
+      if (dueIds.length)
+        await db.batch(
+          dueIds.map((puzzleId, position) => ({
+            sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
+                  VALUES (?, ?, ?, 'review', ?)
+                  ON CONFLICT DO NOTHING`,
+            args: [userId, planDate, position, puzzleId],
+          })),
+          'write',
+        );
     }
+  }
 
-    const plan = await getPlan(db, userId, planDate);
-    if (!plan) return { needsReconnect: false, randomError: 'Failed to create the daily plan' };
-    const endgame = await ensureDailyPlanEndgame(db, userId, planDate, settings, querySyzygy);
-    changed = endgame.changed || changed;
-    endgameError = endgame.error;
-    if (plan.puzzle_rating != null) {
-      const hanging = await ensureHangingExercises(db, config, fetchImpl, userId, planDate, settings.hanging);
-      changed = hanging.changed || changed;
-      const blind = await ensureBlindPuzzles(db, config, fetchImpl, userId, planDate);
-      changed = blind.changed || changed;
-      const errors = [hanging.error, blind.error].filter(Boolean);
-      return { needsReconnect: false, ...(errors.length ? { randomError: errors.join(' ') } : {}) };
-    }
+  const plan = await getPlan(db, userId, planDate);
+  if (!plan) return { needsReconnect: false, randomError: 'Failed to create the daily plan' };
 
-    const randomTotal = settings.rating + settings.calculation + settings.blind;
-    if (!randomTotal) {
-      const hanging = await ensureHangingExercises(db, config, fetchImpl, userId, planDate, settings.hanging);
-      changed = hanging.changed || changed;
-      return { needsReconnect: false, ...(hanging.error ? { randomError: hanging.error } : {}) };
-    }
+  const endgameSettled = ensureDailyPlanEndgame(db, userId, planDate, settings, querySyzygy).then(
+    endgame => ({ ok: true as const, endgame }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+  let endgameFinalized: Promise<void> | undefined;
+  const finishEndgame = () =>
+    (endgameFinalized ??= (async () => {
+      const settled = await endgameSettled;
+      if (!settled.ok) throw settled.error;
+      changed = settled.endgame.changed || changed;
+      endgameError = settled.endgame.error;
+    })());
 
-    // Fetch Lichess rating (needed to store on plan; selection uses Lichess batch).
-    let rating: number | undefined;
-    try {
-      rating = await fetchPuzzleRating(db, config, userId, fetchImpl);
-    } catch (err) {
-      console.error('Failed to fetch the Lichess rating for the daily plan', err);
-      const hanging = await ensureHangingExercises(db, config, fetchImpl, userId, planDate, settings.hanging);
-      changed = hanging.changed || changed;
-      return {
-        needsReconnect: true,
-        randomError: hanging.error
-          ? `Failed to load your Lichess puzzle rating. ${hanging.error}`
-          : 'Failed to load your Lichess puzzle rating',
-      };
-    }
-    if (rating === undefined) {
-      const hanging = await ensureHangingExercises(db, config, fetchImpl, userId, planDate, settings.hanging);
-      changed = hanging.changed || changed;
-      return {
-        needsReconnect: true,
-        randomError: hanging.error
-          ? `Your Lichess account has no puzzle rating yet. ${hanging.error}`
-          : 'Your Lichess account has no puzzle rating yet. Solve a rated puzzle to unlock the random sections.',
-      };
-    }
+  const regularTotal = settings.rating + settings.calculation;
+  const randomTotal = regularTotal + settings.blind;
+  const needHanging = Number(plan.hanging_ready ?? 0) === 0 && settings.hanging > 0;
+  const needBlind = Number(plan.blind_ready ?? 0) === 0 && settings.blind > 0;
 
-    const regularTotal = settings.rating + settings.calculation;
-    let picked: PickedBand & { payloads: PuzzlePayload[] } = {
-      ids: [],
-      payloads: [],
-      ratingMin: Math.max(0, rating - DAILY_PLAN_BAND),
-      ratingMax: Math.min(MAX_RATING, rating + DAILY_PLAN_BAND),
-    };
-    if (regularTotal) {
-      picked = await pickBandFromBatch(db, config, userId, fetchImpl, rating, regularTotal);
-      if (picked.payloads.length < regularTotal) {
+  let result: PlanError;
+  try {
+    result = await (async (): Promise<PlanError> => {
+      if (plan.puzzle_rating != null) {
+        const needs: SectionNeeds = {
+          regular: 0,
+          blind: needBlind ? settings.blind : 0,
+          hanging: needHanging ? settings.hanging : 0,
+        };
+        const batchPlan = startBatchPlan(db, config, fetchImpl, userId, needs);
+        await finishEndgame();
+        const outcomes = await awaitSectionOutcomes(db, userId, planDate, batchPlan, needs);
         const hanging = await ensureHangingExercises(
           db,
           config,
@@ -445,53 +730,195 @@ export const ensurePlan = async (
           userId,
           planDate,
           settings.hanging,
+          needHanging ? outcomes.hanging : undefined,
+        );
+        changed = hanging.changed || changed;
+        const blind = await ensureBlindPuzzles(
+          db,
+          config,
+          fetchImpl,
+          userId,
+          planDate,
+          needBlind ? outcomes.blind : undefined,
+        );
+        changed = blind.changed || changed;
+        const errors = [hanging.error, blind.error].filter(Boolean);
+        return { needsReconnect: false, ...(errors.length ? { randomError: errors.join(' ') } : {}) };
+      }
+
+      if (!randomTotal) {
+        const needs: SectionNeeds = {
+          regular: 0,
+          blind: 0,
+          hanging: needHanging ? settings.hanging : 0,
+        };
+        const batchPlan = startBatchPlan(db, config, fetchImpl, userId, needs);
+        await finishEndgame();
+        const outcomes = await awaitSectionOutcomes(db, userId, planDate, batchPlan, needs);
+        const hanging = await ensureHangingExercises(
+          db,
+          config,
+          fetchImpl,
+          userId,
+          planDate,
+          settings.hanging,
+          needHanging ? outcomes.hanging : undefined,
+        );
+        changed = hanging.changed || changed;
+        return { needsReconnect: false, ...(hanging.error ? { randomError: hanging.error } : {}) };
+      }
+
+      const ratingOutcome = fetchPuzzleRating(db, config, userId, fetchImpl).then(
+        rating => ({ ok: true as const, rating }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
+      const needs: SectionNeeds = {
+        regular: regularTotal,
+        blind: needBlind ? settings.blind : 0,
+        hanging: needHanging ? settings.hanging : 0,
+      };
+      const batchPlan = startBatchPlan(db, config, fetchImpl, userId, needs);
+      const ratingResult = await ratingOutcome;
+      await finishEndgame();
+
+      if (!ratingResult.ok) {
+        console.error('Failed to fetch the Lichess rating for the daily plan', ratingResult.error);
+        const hangingOutcome = needHanging
+          ? await awaitHangingOutcome(db, userId, planDate, batchPlan, settings.hanging)
+          : undefined;
+        const hanging = await ensureHangingExercises(
+          db,
+          config,
+          fetchImpl,
+          userId,
+          planDate,
+          settings.hanging,
+          hangingOutcome,
         );
         changed = hanging.changed || changed;
         return {
-          needsReconnect: false,
-          randomError: [
-            `Not enough puzzles in your weakness themes to build the daily plan (found ${picked.payloads.length}, need ${regularTotal}).`,
-            hanging.error,
-          ]
-            .filter(Boolean)
-            .join(' '),
+          needsReconnect: true,
+          randomError: hanging.error
+            ? `Failed to load your Lichess puzzle rating. ${hanging.error}`
+            : 'Failed to load your Lichess puzzle rating',
         };
       }
-    }
+      if (ratingResult.rating === undefined) {
+        const hangingOutcome = needHanging
+          ? await awaitHangingOutcome(db, userId, planDate, batchPlan, settings.hanging)
+          : undefined;
+        const hanging = await ensureHangingExercises(
+          db,
+          config,
+          fetchImpl,
+          userId,
+          planDate,
+          settings.hanging,
+          hangingOutcome,
+        );
+        changed = hanging.changed || changed;
+        return {
+          needsReconnect: true,
+          randomError: hanging.error
+            ? `Your Lichess account has no puzzle rating yet. ${hanging.error}`
+            : 'Your Lichess account has no puzzle rating yet. Solve a rated puzzle to unlock the random sections.',
+        };
+      }
 
-    const countRes = await db.execute({
-      sql: 'SELECT COUNT(*) AS n FROM daily_plan_items WHERE user_id = ? AND plan_date = ?',
-      args: [userId, planDate],
-    });
-    const startPosition = Number(countRes.rows[0]?.n ?? 0);
-    const statements: SqlStatement[] = picked.payloads.map((payload, i) => ({
-      sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id, puzzle_payload)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT DO NOTHING`,
-      args: [
+      const rating = ratingResult.rating;
+      const outcomes = await awaitSectionOutcomes(db, userId, planDate, batchPlan, needs);
+      let picked: PickedBand & { payloads: PuzzlePayload[] } = {
+        ids: [],
+        payloads: [],
+        ratingMin: Math.max(0, rating - DAILY_PLAN_BAND),
+        ratingMax: Math.min(MAX_RATING, rating + DAILY_PLAN_BAND),
+      };
+      if (regularTotal) {
+        picked = await resolveRegularSelection(
+          db,
+          config,
+          userId,
+          fetchImpl,
+          rating,
+          regularTotal,
+          outcomes.regular,
+        );
+        if (picked.payloads.length < regularTotal) {
+          const hanging = await ensureHangingExercises(
+            db,
+            config,
+            fetchImpl,
+            userId,
+            planDate,
+            settings.hanging,
+            needHanging ? outcomes.hanging : undefined,
+          );
+          changed = hanging.changed || changed;
+          return {
+            needsReconnect: false,
+            randomError: [
+              `Not enough puzzles in your weakness themes to build the daily plan (found ${picked.payloads.length}, need ${regularTotal}).`,
+              hanging.error,
+            ]
+              .filter(Boolean)
+              .join(' '),
+          };
+        }
+      }
+
+      const countRes = await db.execute({
+        sql: 'SELECT COUNT(*) AS n FROM daily_plan_items WHERE user_id = ? AND plan_date = ?',
+        args: [userId, planDate],
+      });
+      const startPosition = Number(countRes.rows[0]?.n ?? 0);
+      const statements: SqlStatement[] = picked.payloads.map((payload, i) => ({
+        sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id, puzzle_payload)
+              VALUES (?, ?, ?, ?, ?, ?)
+              ON CONFLICT DO NOTHING`,
+        args: [
+          userId,
+          planDate,
+          startPosition + i,
+          i < settings.rating ? 'rating' : 'calculation',
+          payload.id,
+          encodePuzzlePayload(payload),
+        ],
+      }));
+      statements.push({
+        sql: `UPDATE daily_plans
+              SET puzzle_rating = ?, rating_min = ?, rating_max = ?, updated_at = ?
+              WHERE user_id = ? AND plan_date = ? AND puzzle_rating IS NULL`,
+        args: [rating, picked.ratingMin, picked.ratingMax, Date.now(), userId, planDate],
+      });
+      await db.batch(statements, 'write');
+      if (picked.payloads.length) changed = true;
+      const hanging = await ensureHangingExercises(
+        db,
+        config,
+        fetchImpl,
         userId,
         planDate,
-        startPosition + i,
-        i < settings.rating ? 'rating' : 'calculation',
-        payload.id,
-        encodePuzzlePayload(payload),
-      ],
-    }));
-    statements.push({
-      sql: `UPDATE daily_plans
-            SET puzzle_rating = ?, rating_min = ?, rating_max = ?, updated_at = ?
-            WHERE user_id = ? AND plan_date = ? AND puzzle_rating IS NULL`,
-      args: [rating, picked.ratingMin, picked.ratingMax, Date.now(), userId, planDate],
-    });
-    await db.batch(statements, 'write');
-    if (picked.payloads.length) changed = true;
-    const hanging = await ensureHangingExercises(db, config, fetchImpl, userId, planDate, settings.hanging);
-    changed = hanging.changed || changed;
-    const blind = await ensureBlindPuzzles(db, config, fetchImpl, userId, planDate);
-    changed = blind.changed || changed;
-    const errors = [hanging.error, blind.error].filter(Boolean);
-    return { needsReconnect: false, ...(errors.length ? { randomError: errors.join(' ') } : {}) };
-  })();
+        settings.hanging,
+        needHanging ? outcomes.hanging : undefined,
+      );
+      changed = hanging.changed || changed;
+      const blind = await ensureBlindPuzzles(
+        db,
+        config,
+        fetchImpl,
+        userId,
+        planDate,
+        needBlind ? outcomes.blind : undefined,
+      );
+      changed = blind.changed || changed;
+      const errors = [hanging.error, blind.error].filter(Boolean);
+      return { needsReconnect: false, ...(errors.length ? { randomError: errors.join(' ') } : {}) };
+    })();
+    await finishEndgame();
+  } catch (error) {
+    await finishEndgame().catch(() => {});
+    throw error;
+  }
   if (endgameError) {
     result.randomError = [result.randomError, endgameError].filter(Boolean).join(' ');
   }
@@ -499,4 +926,34 @@ export const ensurePlan = async (
   // order is already final, so repeated loads stay stable.
   if (changed) await randomizeHangingPositions(db, userId, planDate);
   return result;
+};
+
+const inFlightPlans = new WeakMap<Db, Map<string, Promise<PlanError>>>();
+
+const planKey = (userId: string, planDate: string): string => `${userId}\u0000${planDate}`;
+
+export const isPlanGenerationInFlight = (db: Db, userId: string, planDate: string): boolean =>
+  inFlightPlans.get(db)?.has(planKey(userId, planDate)) ?? false;
+
+export const ensurePlan = (
+  db: Db,
+  config: Config,
+  fetchImpl: typeof fetch,
+  userId: string,
+  planDate: string,
+): Promise<PlanError> => {
+  let byPlan = inFlightPlans.get(db);
+  if (!byPlan) {
+    byPlan = new Map();
+    inFlightPlans.set(db, byPlan);
+  }
+  const key = planKey(userId, planDate);
+  const running = byPlan.get(key);
+  if (running) return running;
+  let promise: Promise<PlanError>;
+  promise = runEnsurePlan(db, config, fetchImpl, userId, planDate).finally(() => {
+    if (byPlan.get(key) === promise) byPlan.delete(key);
+  });
+  byPlan.set(key, promise);
+  return promise;
 };
