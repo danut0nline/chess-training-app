@@ -27,6 +27,8 @@ interface GameDetailResponse {
 }
 
 const classificationLabel: Record<string, string> = {
+  brilliant: 'Brilliant',
+  sharp: 'Sharp',
   best: 'Best',
   good: 'Good',
   inaccuracy: 'Inaccuracy',
@@ -35,6 +37,8 @@ const classificationLabel: Record<string, string> = {
 };
 
 const classificationClass: Record<string, string> = {
+  brilliant: 'text-bg-primary',
+  sharp: 'text-bg-info',
   best: 'text-bg-success',
   good: 'text-bg-secondary',
   inaccuracy: 'text-bg-warning',
@@ -337,7 +341,7 @@ export class ChessComGamePage {
         h('h3.h6', label),
         h('div.fs-4.fw-semibold', `${acc.toFixed(1)}%`),
         h('div.small.text-body-secondary', [
-          `Best ${sum.best} · Good ${sum.good} · Inaccuracy ${sum.inaccuracy} · Mistake ${sum.mistake} · Blunder ${sum.blunder}`,
+          `Brilliant ${sum.brilliant ?? 0} · Sharp ${sum.sharp ?? 0} · Best ${sum.best} · Good ${sum.good} · Inaccuracy ${sum.inaccuracy} · Mistake ${sum.mistake} · Blunder ${sum.blunder}`,
         ]),
       ]);
     return h('div', [
