@@ -6,6 +6,7 @@ import type { App } from '../../app';
 import type { Me } from '../../auth';
 import type { SolveCounts, SolveNext, SolveSessionSummary } from '../../../shared/solve';
 import { apiGet, apiPost } from '../../solve/api';
+import { SOLUTION_PLAYBACK_DELAY_MS } from '../puzzleRunCore';
 import { SolveRunPage } from '../solveRun';
 
 vi.mock('../../solve/api', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
@@ -128,6 +129,7 @@ describe('SolveRunPage', () => {
 
   afterEach(() => {
     redraw(h('div')); // removes the board: fires chessground/timer destroy hooks
+    vi.useRealTimers();
   });
 
   it('records a solved puzzle and advances to the summary', async () => {
@@ -288,6 +290,81 @@ describe('SolveRunPage', () => {
     expect(document.body.textContent).toContain('Next puzzle');
     expect(document.body.textContent).toContain('Show solution');
     expect(document.body.textContent).toContain('added to your review queue');
+  });
+
+  it('plays and numbers both sides of the full solution line', async () => {
+    const linePuzzle: SolveNext = {
+      ...nextNormal,
+      puzzle: {
+        ...nextNormal.puzzle!,
+        fen: '4k3/8/8/8/8/8/8/4K2R b - - 0 4',
+        moves: 'e8d8 h1h8 d8c7 h8h7',
+      },
+    };
+    const page = await render(linePuzzle);
+    page.stopTimer();
+    vi.useFakeTimers();
+
+    page.showSolution();
+    expect(
+      [...document.querySelectorAll('.puzzle-solution [data-color]')].map(move => move.textContent),
+    ).toEqual(['5. Rh8+', '5... Kc7', '6. Rh7+']);
+    expect(page.board?.state.pieces.get('d8')).toMatchObject({ color: 'black', role: 'king' });
+    expect(page.board?.state.pieces.get('h1')).toMatchObject({ color: 'white', role: 'rook' });
+
+    await vi.advanceTimersByTimeAsync(SOLUTION_PLAYBACK_DELAY_MS);
+    expect(page.board?.state.pieces.get('h8')).toMatchObject({ color: 'white', role: 'rook' });
+    expect(page.board?.state.pieces.get('d8')).toMatchObject({ color: 'black', role: 'king' });
+
+    await vi.advanceTimersByTimeAsync(SOLUTION_PLAYBACK_DELAY_MS);
+    expect(page.board?.state.pieces.get('c7')).toMatchObject({ color: 'black', role: 'king' });
+    expect(page.board?.state.pieces.get('h8')).toMatchObject({ color: 'white', role: 'rook' });
+
+    await vi.advanceTimersByTimeAsync(SOLUTION_PLAYBACK_DELAY_MS);
+    expect(page.board?.state.pieces.get('h7')).toMatchObject({ color: 'white', role: 'rook' });
+    expect(page.board?.state.pieces.get('h8')).toBeUndefined();
+  });
+
+  it('stops solution playback when the page is destroyed', async () => {
+    const linePuzzle: SolveNext = {
+      ...nextNormal,
+      puzzle: {
+        ...nextNormal.puzzle!,
+        fen: '4k3/8/8/8/8/8/8/4K2R b - - 0 4',
+        moves: 'e8d8 h1h8 d8c7 h8h7',
+      },
+    };
+    const page = await render(linePuzzle);
+    page.stopTimer();
+    vi.useFakeTimers();
+
+    page.showSolution();
+    const timerCount = vi.getTimerCount();
+    expect(timerCount).toBeGreaterThan(0);
+    page.destroy();
+
+    expect(vi.getTimerCount()).toBe(timerCount - 1);
+  });
+
+  it('stops solution playback when advancing to another puzzle', async () => {
+    const linePuzzle: SolveNext = {
+      ...nextNormal,
+      puzzle: {
+        ...nextNormal.puzzle!,
+        fen: '4k3/8/8/8/8/8/8/4K2R b - - 0 4',
+        moves: 'e8d8 h1h8 d8c7 h8h7',
+      },
+    };
+    const page = await render(linePuzzle);
+    page.stopTimer();
+    vi.useFakeTimers();
+
+    page.showSolution();
+    await page.nextPuzzle();
+    await vi.advanceTimersByTimeAsync(SOLUTION_PLAYBACK_DELAY_MS);
+
+    expect(page.board?.state.pieces.get('h1')).toMatchObject({ color: 'white', role: 'rook' });
+    expect(page.board?.state.pieces.get('h8')).toBeUndefined();
   });
 
   it('does not record attempts solved in practice mode', async () => {

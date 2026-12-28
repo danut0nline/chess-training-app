@@ -8,6 +8,15 @@ export interface UciMove {
   promotion?: string;
 }
 
+export interface PuzzleSolutionPly {
+  color: 'w' | 'b';
+  from: string;
+  to: string;
+  san: string;
+  fen: string;
+  moveNumber: number;
+}
+
 export const parseUci = (uci: string): UciMove => ({
   from: uci.slice(0, 2),
   to: uci.slice(2, 4),
@@ -27,9 +36,14 @@ export class PuzzleSession {
   readonly game: Chess;
   private readonly moves: string[];
   private readonly initialFen: string;
+  private readonly solutionStartPly: number;
   private next = 0;
   private legalMovesCache?: { moveIndex: number; moves: Move[] };
-  private solutionCache?: { fens: string[]; sanByIndex: (string | undefined)[] };
+  private solutionCache?: {
+    fens: string[];
+    sanByIndex: (string | undefined)[];
+    plies: (PuzzleSolutionPly | undefined)[];
+  };
   userMovesPlayed = 0;
   lastMove?: { orig: string; dest: string; capture: boolean };
   lastUserMove?: { orig: string; dest: string; capture: boolean };
@@ -39,6 +53,7 @@ export class PuzzleSession {
     this.initialFen = fen;
     this.moves = moves.split(' ').filter(Boolean);
     this.applyOpponentMove();
+    this.solutionStartPly = this.next;
   }
 
   private applyOpponentMove() {
@@ -124,27 +139,52 @@ export class PuzzleSession {
 
   // Replays the solution once per session (the move list never changes) and
   // records the FEN after every ply plus the SAN of the user's moves.
-  private replaySolution = (): { fens: string[]; sanByIndex: (string | undefined)[] } => {
+  private replaySolution = (): {
+    fens: string[];
+    sanByIndex: (string | undefined)[];
+    plies: (PuzzleSolutionPly | undefined)[];
+  } => {
     if (this.solutionCache) return this.solutionCache;
     const game = new Chess(this.initialFen);
     const fens = [game.fen()];
     const sanByIndex: (string | undefined)[] = [];
+    const plies: (PuzzleSolutionPly | undefined)[] = [];
+    const [, initialTurn, , , , fullmoveField] = this.initialFen.split(' ');
+    const initialMoveNumber = Number(fullmoveField) || 1;
     this.moves.forEach((uci, i) => {
       try {
         const move = game.move(parseUci(uci));
         if (i % 2 === 1) sanByIndex[i] = move.san;
+        plies.push({
+          color: move.color,
+          from: move.from,
+          to: move.to,
+          san: move.san,
+          fen: game.fen(),
+          moveNumber: initialMoveNumber + Math.floor((i + (initialTurn === 'b' ? 1 : 0)) / 2),
+        });
       } catch {
         // Keep replaying from the last valid position.
+        plies.push(undefined);
       }
       fens.push(game.fen());
     });
-    this.solutionCache = { fens, sanByIndex };
+    this.solutionCache = { fens, sanByIndex, plies };
     return this.solutionCache;
   };
 
   // SAN of the user's moves in the solution, for the "show solution" option.
   solutionSan = (): string[] =>
     this.replaySolution().sanByIndex.filter((san): san is string => san !== undefined);
+
+  // The first puzzle move is the opponent's setup move, already applied by the
+  // constructor. Return the line from the displayed puzzle position onward.
+  solutionLine = (): PuzzleSolutionPly[] =>
+    this.replaySolution()
+      .plies.slice(this.solutionStartPly)
+      .filter((ply): ply is PuzzleSolutionPly => ply !== undefined);
+
+  solutionStartFen = (): string => this.solutionFen(this.solutionStartPly);
 
   // FEN of the solution, optionally at a given move index (0 is the start).
   solutionFen = (moveIndex = this.moves.length): string => {

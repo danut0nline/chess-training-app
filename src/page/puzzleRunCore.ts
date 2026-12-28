@@ -8,7 +8,7 @@ import { apiUrl } from '../auth';
 import { turnIndicator } from '../view/turnIndicator';
 import { boardAppearanceStyle } from '../board/themes';
 import { playBoardSound, setSoundEnabled } from '../board/sounds';
-import { PuzzleSession } from '../puzzle/session';
+import { PuzzleSession, type PuzzleSolutionPly } from '../puzzle/session';
 import { formatDuration, themeLabel } from '../woodpecker/util';
 import { COMPLETE_CALCULATION_MOVE_MS } from '../../shared/woodpecker';
 import type { LichessSubmissionSummary } from '../../shared/lichess';
@@ -26,6 +26,8 @@ import { BlindSquareControls } from '../view/blindSquareControls';
 import { syncAttemptExtras } from './attemptSync';
 
 export type RunPhase = 'playing' | 'choice' | 'practice' | 'solution';
+
+export const SOLUTION_PLAYBACK_DELAY_MS = 650;
 
 export interface RunFeedback {
   kind: 'success' | 'danger' | 'info';
@@ -62,7 +64,9 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   pendingPromotion?: { from: string; to: string };
   practiceSolved = false;
   showPuzzleRatingThemes = false;
-  solutionSan?: string[];
+  solutionLine?: PuzzleSolutionPly[];
+  private solutionPlaybackTimer?: ReturnType<typeof setTimeout>;
+  private solutionPlaybackId = 0;
   feedback?: RunFeedback;
   attemptSent = false;
   pendingAttempt?: Promise<boolean>;
@@ -98,8 +102,41 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
 
   destroy = () => {
     this.isActive = false;
+    this.stopSolutionPlayback();
     this.stopTimer();
     this.stopBoardResize();
+  };
+
+  private stopSolutionPlayback = () => {
+    if (this.solutionPlaybackTimer !== undefined) clearTimeout(this.solutionPlaybackTimer);
+    this.solutionPlaybackTimer = undefined;
+    this.solutionPlaybackId++;
+  };
+
+  private playSolution = (startFen: string, line: PuzzleSolutionPly[]) => {
+    this.stopSolutionPlayback();
+    const board = this.board;
+    if (!board || !this.isActive) return;
+    const playbackId = this.solutionPlaybackId;
+    const setPosition = (fen: string, lastMove: [Key, Key] | []) =>
+      board.set({
+        fen,
+        turnColor: fen.split(' ')[1] === 'w' ? 'white' : 'black',
+        lastMove,
+        movable: { color: undefined, dests: new Map() },
+      });
+
+    setPosition(startFen, []);
+    let index = 0;
+    const playNext = () => {
+      this.solutionPlaybackTimer = undefined;
+      if (!this.isActive || this.solutionPlaybackId !== playbackId || this.board !== board) return;
+      const ply = line[index++];
+      if (!ply) return;
+      setPosition(ply.fen, [ply.from as Key, ply.to as Key]);
+      if (index < line.length) this.solutionPlaybackTimer = setTimeout(playNext, SOLUTION_PLAYBACK_DELAY_MS);
+    };
+    if (line.length) this.solutionPlaybackTimer = setTimeout(playNext, SOLUTION_PLAYBACK_DELAY_MS);
   };
 
   abstract render(): VNode;
@@ -354,6 +391,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
 
   /** Resets the clock and per-puzzle state, then starts the timer and board. */
   protected startPuzzleRun = () => {
+    this.stopSolutionPlayback();
     this.startedAt = Date.now();
     this.paused = false;
     this.pausedAt = 0;
@@ -364,7 +402,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.phase = 'playing';
     this.pendingPromotion = undefined;
     this.practiceSolved = false;
-    this.solutionSan = undefined;
+    this.solutionLine = undefined;
     this.feedback = undefined;
     this.attemptSent = false;
     this.pendingAttempt = undefined;
@@ -458,7 +496,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     const solvedMs = this.elapsedMs();
     if (this.isBlind()) {
       this.blindRevealed = true;
-      this.solutionSan = this.session?.solutionSan() ?? [];
+      this.solutionLine = this.session?.solutionLine() ?? [];
       this.syncBoard();
     }
     this.moveDeadlineAt = undefined;
@@ -502,10 +540,12 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   retry = () => {
     const puzzle = this.currentPuzzle();
     if (!puzzle || this.paused) return;
+    this.stopSolutionPlayback();
     this.phase = 'practice';
     this.practiceSolved = false;
     this.moveDeadlineAt = undefined;
     this.pausedMoveRemainingMs = undefined;
+    this.solutionLine = undefined;
     this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
     this.boardOrientation = this.session.orientation();
     this.blindSelectedFrom = undefined;
@@ -518,17 +558,24 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   };
 
   showSolution = () => {
+    const session = this.session;
+    this.stopSolutionPlayback();
+    this.stopTimer();
+    this.moveDeadlineAt = undefined;
+    this.pausedMoveRemainingMs = undefined;
     this.phase = 'solution';
-    this.solutionSan = this.session?.solutionSan() ?? [];
+    const line = session?.solutionLine() ?? [];
+    this.solutionLine = line;
     if (this.isBlind()) this.blindRevealed = true;
     this.feedback = { kind: 'info', text: 'Solution shown.' };
-    if (this.isBlind()) this.syncBoard();
     this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    if (session) this.playSolution(session.solutionStartFen(), line);
     this.redraw();
   };
 
   nextPuzzle = async () => {
     if (this.loading) return;
+    this.stopSolutionPlayback();
     this.loading = true;
     this.redraw();
     // Ensure a failed attempt is recorded before fetching the next puzzle.
@@ -722,6 +769,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
               if (this.hasBoardPosition()) this.board = Chessground(this.boardEl, this.boardConfig());
             },
             destroy: () => {
+              this.stopSolutionPlayback();
               this.stopTimer();
               this.board?.destroy();
               this.board = undefined;
@@ -866,10 +914,24 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
         : h('p.text-body-secondary', this.promptText());
 
   protected renderSolutionSection = (): VNode | undefined =>
-    this.solutionSan
-      ? h('div.mb-3', [
+    this.solutionLine
+      ? h('div.puzzle-solution.mb-3', [
           h('strong.me-2', 'Solution:'),
-          ...this.solutionSan.map(san => h('span.badge.text-bg-success.me-1', san)),
+          h(
+            'div.d-flex.flex-wrap.gap-2',
+            this.solutionLine.map(ply =>
+              h(
+                'span.badge.text-bg-success',
+                {
+                  attrs: {
+                    'data-color': ply.color,
+                    'data-move-number': ply.moveNumber,
+                  },
+                },
+                `${ply.moveNumber}${ply.color === 'w' ? '.' : '...'} ${ply.san}`,
+              ),
+            ),
+          ),
         ])
       : undefined;
 
