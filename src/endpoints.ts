@@ -31,6 +31,11 @@ export const endpoints: Endpoint[] = [
     path: '/endpoint/review',
   },
   {
+    name: 'Review mistakes',
+    desc: 'Practice mistakes and blunders from your analyzed games',
+    path: '/endpoint/review-mistakes',
+  },
+  {
     name: "Don't hang your pieces",
     desc: 'Timed drill to spot hanging and undefended pieces',
     path: '/endpoint/hanging',

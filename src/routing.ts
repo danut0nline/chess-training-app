@@ -116,6 +116,14 @@ export default function (app: App) {
       () => void load(import('./page/reviewRun'), ({ ReviewRunPage }) => new ReviewRunPage(app).redraw()),
     ),
   );
+  page('/endpoint/review-mistakes', _ =>
+    withAuth(
+      () =>
+        void load(import('./page/reviewMistakes'), ({ ReviewMistakesPage }) =>
+          new ReviewMistakesPage(app).redraw(),
+        ),
+    ),
+  );
   page('/endpoint/hanging', _ =>
     withAuth(() => void load(import('./page/hanging'), ({ HangingPage }) => new HangingPage(app).redraw())),
   );
