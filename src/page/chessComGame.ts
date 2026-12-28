@@ -20,6 +20,7 @@ import type {
   MoveAnalysis,
 } from '../../shared/chesscomAnalysis';
 import { analyzePgnMoves } from '../../shared/chesscomAnalysis';
+import { evalBarState, formatEval } from '../chesscom/evalBar';
 
 interface GameDetailResponse {
   game?: ChessComGameDetail;
@@ -44,13 +45,6 @@ const classificationClass: Record<string, string> = {
   inaccuracy: 'text-bg-warning',
   mistake: 'text-bg-danger',
   blunder: 'text-bg-danger',
-};
-
-const formatEval = (cp: number | null, mate: number | null): string => {
-  if (mate !== null) return `${mate > 0 ? '+' : ''}M${mate}`;
-  if (cp === null) return '0.0';
-  const v = cp / 100;
-  return `${v > 0 ? '+' : ''}${v.toFixed(2)}`;
 };
 
 const plyTurn = (fen: string): 'white' | 'black' => (fen.split(' ')[1] === 'w' ? 'white' : 'black');
@@ -251,6 +245,48 @@ export class ChessComGamePage {
   private moveAnalysis = (ply: number): MoveAnalysis | undefined =>
     this.analysis?.moves.find(m => m.ply === ply);
 
+  private currentEval = (): { cp: number | null; mate: number | null } => {
+    if (!this.analysis) return { cp: null, mate: null };
+    if (this.selectedPly === 0) {
+      const first = this.analysis.moves[0];
+      return { cp: first?.bestEvalCp ?? null, mate: first?.bestMate ?? null };
+    }
+    const move = this.moveAnalysis(this.selectedPly);
+    return { cp: move?.evalCp ?? null, mate: move?.mate ?? null };
+  };
+
+  private renderEvalBar = () => {
+    const { cp, mate } = this.currentEval();
+    const state = evalBarState(cp, mate);
+    const percent = Math.round(state.whitePercent * 10) / 10;
+    return h(
+      'div.eval-bar',
+      {
+        attrs: {
+          role: 'meter',
+          'aria-label': 'Evaluation',
+          'aria-valuemin': '0',
+          'aria-valuemax': '100',
+          'aria-valuenow': String(Math.round(percent)),
+          'aria-valuetext': state.label,
+          title: state.available ? `Evaluation: ${state.label}` : 'Evaluation unavailable until analysis',
+        },
+      },
+      [
+        h('div.eval-bar-white', {
+          hook: {
+            insert: vnode => {
+              (vnode.elm as HTMLElement).style.height = `${percent}%`;
+            },
+            update: vnode => {
+              (vnode.elm as HTMLElement).style.height = `${percent}%`;
+            },
+          },
+        }),
+      ],
+    );
+  };
+
   private renderMoveList = () => {
     const rows: ReturnType<typeof h>[] = [];
     for (let i = 0; i < this.moves.length; i += 2) {
@@ -388,32 +424,35 @@ export class ChessComGamePage {
                 ])
               : h('div.row.g-4', [
                   h('div.col-lg-6', [
-                    h(
-                      'div#chesscom-board.position-relative.woodpecker-board',
-                      {
-                        attrs: {
-                          style: `width: ${this.boardSize}px; max-width: 100%; ${boardAppearanceStyle(this.boardTheme, this.pieceSet)};`,
-                          'data-board': this.boardTheme,
-                          'data-piece-set': this.pieceSet,
-                        },
-                      },
-                      [
-                        h('div.cg-wrap', {
-                          hook: {
-                            insert: vnode => {
-                              this.boardEl = vnode.elm as HTMLElement;
-                              this.ground = undefined;
-                              this.syncBoard();
-                            },
-                            destroy: () => {
-                              this.ground?.destroy();
-                              this.ground = undefined;
-                              this.boardEl = undefined;
-                            },
+                    h('div.eval-board-row.d-flex.gap-2.align-items-stretch', [
+                      this.renderEvalBar(),
+                      h(
+                        'div#chesscom-board.position-relative.woodpecker-board.eval-board-board',
+                        {
+                          attrs: {
+                            style: `width: ${this.boardSize}px; max-width: 100%; ${boardAppearanceStyle(this.boardTheme, this.pieceSet)};`,
+                            'data-board': this.boardTheme,
+                            'data-piece-set': this.pieceSet,
                           },
-                        }),
-                      ],
-                    ),
+                        },
+                        [
+                          h('div.cg-wrap', {
+                            hook: {
+                              insert: vnode => {
+                                this.boardEl = vnode.elm as HTMLElement;
+                                this.ground = undefined;
+                                this.syncBoard();
+                              },
+                              destroy: () => {
+                                this.ground?.destroy();
+                                this.ground = undefined;
+                                this.boardEl = undefined;
+                              },
+                            },
+                          }),
+                        ],
+                      ),
+                    ]),
                     h('div.mt-2.d-flex.flex-wrap.gap-2.align-items-center', [
                       h(
                         'button.btn.btn-outline-secondary.btn-sm',
@@ -445,6 +484,14 @@ export class ChessComGamePage {
                         'span.small.text-body-secondary.ms-2',
                         `Ply ${this.selectedPly}/${this.moves.length}`,
                       ),
+                      (() => {
+                        const { cp, mate } = this.currentEval();
+                        const state = evalBarState(cp, mate);
+                        return h(
+                          'span.small.text-body-secondary.ms-2',
+                          state.available ? `Eval ${state.label}` : 'Eval —',
+                        );
+                      })(),
                     ]),
                     this.selectedPly > 0
                       ? h('div.mt-2.small.text-body-secondary', [
