@@ -262,8 +262,10 @@ export class ChessComImportPage {
                             : h('span.badge.text-bg-secondary', 'Not analyzed'),
                         ]),
                         h('td', [
+                          h('a', { attrs: href(`/endpoint/chesscom/games/${g.id}`) }, 'Review'),
+                          ' ',
                           h(
-                            'a',
+                            'a.text-body-secondary.small',
                             {
                               attrs: {
                                 href: g.gameUrl,
@@ -271,7 +273,7 @@ export class ChessComImportPage {
                                 rel: 'noopener noreferrer',
                               },
                             },
-                            'Open',
+                            'Chess.com',
                           ),
                         ]),
                       ]),

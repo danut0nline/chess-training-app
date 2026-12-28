@@ -718,3 +718,18 @@ export const chesscomGames = pgTable(
     index('idx_chesscom_games_user_end_time').on(t.userId, t.endTime),
   ],
 );
+
+export const chesscomAnalyses = pgTable(
+  'chesscom_analyses',
+  {
+    userId: text('user_id').notNull(),
+    gameId: text('game_id').notNull(),
+    analysisJson: text('analysis_json').notNull(),
+    accuracyWhite: real('accuracy_white'),
+    accuracyBlack: real('accuracy_black'),
+    engine: text('engine').notNull(),
+    depth: integer('depth').notNull(),
+    analyzedAt: epochMs('analyzed_at').notNull(),
+  },
+  t => [primaryKey({ columns: [t.userId, t.gameId] }), index('idx_chesscom_analyses_user').on(t.userId)],
+);
