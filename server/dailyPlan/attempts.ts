@@ -207,9 +207,11 @@ export const handleHangingAttempt = async (c: Context<Env>, deps: AttemptDeps): 
   const skillType = skillTypeForHangingType(String(exercise.type));
   if (!skillType) return c.json({ error: 'Unsupported hanging exercise type' }, 500);
   const expected = JSON.parse(String(exercise.answer)) as HangingAnswer;
-  if (!answersMatch(expected, parsed.answer)) return c.json({ correct: false });
+  if (!parsed.giveUp && parsed.answer && !answersMatch(expected, parsed.answer))
+    return c.json({ correct: false });
 
   const now = Date.now();
+  const solved = !parsed.giveUp;
   const payload = parsePuzzlePayload(
     exercise.source_puzzle_payload == null ? undefined : String(exercise.source_puzzle_payload),
   );
@@ -217,9 +219,9 @@ export const handleHangingAttempt = async (c: Context<Env>, deps: AttemptDeps): 
   const updated = await db.batch(
     [
       {
-        sql: `UPDATE daily_plan_items SET completed_at = ?, result = 'solved'
+        sql: `UPDATE daily_plan_items SET completed_at = ?, result = ?
               WHERE user_id = ? AND plan_date = ? AND puzzle_id = ? AND kind = 'hanging' AND completed_at IS NULL`,
-        args: [now, userId, parsed.date, parsed.exerciseId],
+        args: [now, solved ? 'solved' : 'failed', userId, parsed.date, parsed.exerciseId],
       },
       {
         sql: `UPDATE daily_plan_hanging_exercises SET completed_at = ?
@@ -235,12 +237,16 @@ export const handleHangingAttempt = async (c: Context<Env>, deps: AttemptDeps): 
         ratingEventKey('dailyHanging', userId, `${parsed.date}:${parsed.exerciseId}`),
         Number(exercise.puzzle_rating),
         Number(exercise.puzzle_deviation),
-        true,
+        solved,
         now,
       )),
     ],
     'write',
   );
   if (!updated[0]?.rowsAffected) return c.json({ error: 'Daily hanging exercise already completed' }, 409);
-  return c.json({ correct: true, plan: summaryOf(await loadPlan(userId, parsed.date)) });
+  return c.json({
+    correct: solved,
+    ...(parsed.giveUp ? { gaveUp: true, answer: expected } : {}),
+    plan: summaryOf(await loadPlan(userId, parsed.date)),
+  });
 };

@@ -20,7 +20,7 @@ import type { LichessSubmissionSummary } from '../../shared/lichess';
 import type { PuzzleRunItem } from '../../shared/puzzle';
 import type { SolvePuzzleGame } from '../../shared/solve';
 import { HANG_EXERCISE_LABELS } from '../../shared/hanging';
-import type { HangingAnswer } from '../../shared/hanging';
+import type { HangingAnswer, HangingExercise } from '../../shared/hanging';
 import {
   localPlanDate,
   type DailyPlanKind,
@@ -51,6 +51,7 @@ export class DailyPlanRunPage extends PuzzleRunCore {
   hangingAfterFirstFen?: string;
   hangingMarks: Key[] = [];
   hangingLastMove?: [Key, Key];
+  hangingDone = false;
 
   constructor(app: App) {
     super(app);
@@ -125,6 +126,7 @@ export class DailyPlanRunPage extends PuzzleRunCore {
       this.hangingAfterFirstFen = undefined;
       this.hangingMarks = [];
       this.hangingLastMove = undefined;
+      this.hangingDone = false;
       this.boardOrientation = puzzle.hanging.orientation;
     } else {
       this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
@@ -396,6 +398,46 @@ export class DailyPlanRunPage extends PuzzleRunCore {
 
   protected retrySubmissionSync = () => apiPost<LichessSubmissionSummary>('/submissions/retry');
 
+  private hangingSolutionText = (ex: HangingExercise, answer?: HangingAnswer): string => {
+    if (!answer) return 'Solution revealed.';
+    if (ex.type === 'oneMoveBlunder' && answer.kind === 'moves')
+      return `Solution: play ${ex.prompt.kind === 'oneMoveBlunder' ? ex.prompt.san : 'the move'}, then ${answer.moves[1]}.`;
+    if (ex.type === 'variationBlunder' && answer.kind === 'squares')
+      return `Winning move: ${answer.squares.join(' → ')}.`;
+    if (ex.type === 'loosePieces' && answer.kind === 'squares')
+      return `Undefended pieces: ${answer.squares.join(', ') || 'none'}.`;
+    return 'Solution revealed.';
+  };
+
+  giveUpHanging = async () => {
+    const puzzle = this.next?.puzzle;
+    const ex = puzzle?.hanging;
+    if (!ex || this.attemptSent || this.hangingDone || this.paused || this.loading) return;
+    this.attemptSent = true;
+    this.stopTimer();
+    this.updateTimerText();
+    try {
+      const res = await apiPost<{
+        correct: boolean;
+        gaveUp?: boolean;
+        answer?: HangingAnswer;
+        plan: DailyPlanSummary;
+      }>('/hanging-attempts', { date: this.planDate, exerciseId: ex.id, giveUp: true });
+      if (!this.isActive) return;
+      if (this.next) this.next.plan = res.plan;
+      this.hangingDone = true;
+      this.hangingChess = undefined;
+      this.session = undefined;
+      this.feedback = { kind: 'danger', text: `You gave up. ${this.hangingSolutionText(ex, res.answer)}` };
+      this.redraw();
+    } catch (err) {
+      if (!this.isActive) return;
+      this.attemptSent = false;
+      this.feedback = { kind: 'danger', text: errorMessage(err) };
+      this.redraw();
+    }
+  };
+
   render = () =>
     layout(
       this.app,
@@ -495,7 +537,22 @@ export class DailyPlanRunPage extends PuzzleRunCore {
             'Analyze on Lichess',
           )
         : undefined;
-    if (puzzle?.hanging) return undefined;
+    if (puzzle?.hanging) {
+      if (this.hangingDone)
+        return h('div.d-flex.flex-wrap.gap-2', [
+          h('button.btn.btn-primary.btn-lg', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
+        ]);
+      if (!this.attemptSent)
+        return h('div.d-flex.flex-wrap.gap-2', [
+          h('button.btn.btn-outline-danger', { on: { click: this.giveUpHanging } }, 'Give up'),
+        ]);
+      return undefined;
+    }
+    if (this.phase === 'playing' && !this.attemptSent)
+      return h('div.d-flex.flex-wrap.gap-2', [
+        h('button.btn.btn-outline-danger', { on: { click: this.giveUpPuzzle } }, 'Give up'),
+        analyze,
+      ]);
     if (this.phase === 'choice') {
       return h('div.d-flex.flex-wrap.gap-2', [
         h('button.btn.btn-warning', { on: { click: this.retry } }, 'Retry'),
