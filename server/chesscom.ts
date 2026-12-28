@@ -313,25 +313,30 @@ export function chesscomRoutes(deps: { db: Db }): Hono<Env> {
     });
 
     // Auto-extract the user's mistakes/blunders into review-queue puzzles.
-    const userRow = await db.execute({
-      sql: `SELECT chess_com_username FROM users WHERE id = ? LIMIT 1`,
-      args: [user.id],
-    });
-    const chessComUsername = (userRow.rows[0] as Record<string, unknown> | undefined)?.chess_com_username as
-      | string
-      | null
-      | undefined;
+    const gameUrl = String(gameRow.game_url);
+    const isLichess = gameUrl.startsWith('https://lichess.org/');
+    let username: string | null | undefined;
+    if (isLichess) {
+      username = user.username;
+    } else {
+      const userRow = await db.execute({
+        sql: `SELECT chess_com_username FROM users WHERE id = ? LIMIT 1`,
+        args: [user.id],
+      });
+      username = (userRow.rows[0] as Record<string, unknown> | undefined)?.chess_com_username as
+        | string
+        | null
+        | undefined;
+    }
     const userColor = chessComUserColor(
-      chessComUsername,
+      username,
       String(gameRow.white_username),
       String(gameRow.black_username),
     );
     if (userColor) {
-      const extracted = extractMistakePuzzles(
-        { source: 'chesscom', sourceGameId: id, gameUrl: String(gameRow.game_url) },
-        parsed.moves,
-        userColor,
-      );
+      const source = isLichess ? 'lichess' : 'chesscom';
+      const sourceGameId = isLichess ? gameUrl.split('/').filter(Boolean).pop()! : id;
+      const extracted = extractMistakePuzzles({ source, sourceGameId, gameUrl }, parsed.moves, userColor);
       await saveMistakePuzzles(db, user.id, extracted, analyzedAt);
     }
 

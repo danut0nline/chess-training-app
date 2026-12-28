@@ -207,6 +207,39 @@ export class ChessComImportPage {
     }
   };
 
+  syncLichess = async () => {
+    if (this.syncing) return;
+    this.syncing = true;
+    this.error = undefined;
+    this.status = 'Syncing recent Lichess games...';
+    this.redraw();
+    try {
+      const res = await apiFetch('/api/lichess-games/sync', { method: 'POST' });
+      const body = (await res.json().catch(() => ({}))) as {
+        imported?: number;
+        skipped?: number;
+        total?: number;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(body.error || `Lichess sync failed (${res.status})`);
+      const total = typeof body.total === 'number' ? body.total : 0;
+      this.status = total
+        ? `Synced ${total} Lichess games: ${body.imported ?? 0} imported, ${body.skipped ?? 0} skipped.`
+        : 'No recent Lichess rapid/classical games found.';
+      await this.load();
+      this.status = total
+        ? `Synced ${total} Lichess games: ${body.imported ?? 0} imported, ${body.skipped ?? 0} skipped.`
+        : 'No recent Lichess rapid/classical games found.';
+      void this.runBackgroundQueue();
+    } catch (err) {
+      this.error = errorMessage(err);
+      this.status = undefined;
+    } finally {
+      this.syncing = false;
+      this.redraw();
+    }
+  };
+
   private analyzeGame = async (game: ChessComImportedGame): Promise<boolean> => {
     this.bgStatus = `Analyzing ${game.whiteUsername} vs ${game.blackUsername}...`;
     this.redraw();
@@ -316,7 +349,7 @@ export class ChessComImportPage {
         [
           breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Games' }]),
           h('h1.mt-3', 'Games'),
-          h('p.lead', 'Sync and review your last 30 days of Chess.com rapid and daily games.'),
+          h('p.lead', 'Sync and review your last 30 days of Chess.com and Lichess rapid and daily games.'),
 
           !this.username
             ? h('div.alert.alert-warning', [
@@ -341,6 +374,18 @@ export class ChessComImportPage {
                 on: { click: () => void this.sync() },
               },
               this.syncing ? 'Syncing...' : 'Sync last 30 days games',
+            ),
+            ' ',
+            h(
+              'button.btn.btn-outline-primary',
+              {
+                attrs: {
+                  type: 'button',
+                  ...(this.syncing ? { disabled: 'disabled' } : {}),
+                },
+                on: { click: () => void this.syncLichess() },
+              },
+              'Sync Lichess games',
             ),
             ' ',
             h(
