@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.ts';
 import { loadConfig } from '../config.ts';
+import { invalidatePuzzleActivity } from '../lichess.ts';
 import { createTestDb } from './helpers/testDb.ts';
 import { createSession } from '../sessions.ts';
 import { waitForPendingSubmissionFlushes } from '../submissions.ts';
@@ -1044,6 +1045,32 @@ describe('Lichess stats dashboard', () => {
     expect(refreshRes.status).toBe(401);
     expect(await jsonOf<{ code: string }>(refreshRes)).toMatchObject({ code: 'reconnect' });
     expect(state.dashboardCalls).toHaveLength(3);
+  });
+
+  it('invalidates the PostgreSQL cache lease for stored puzzle activity', async () => {
+    const db = await createTestDb();
+    const now = 1_700_000_000_000;
+    await db.execute({
+      sql: `INSERT INTO lichess_puzzle_activity (user_id, max, payload, fetched_at)
+            VALUES (?, ?, ?, ?)`,
+      args: ['alice', 30, '[]', now - 1_000],
+    });
+    await db.execute({
+      sql: `INSERT INTO lichess_cache_leases
+              (user_id, resource, in_flight_until, last_refresh_at, invalidated_at)
+            VALUES (?, ?, 0, 0, ?)`,
+      args: ['alice', 'activity:30', now - 2_000],
+    });
+
+    await invalidatePuzzleActivity(db, 'alice', now);
+
+    const lease = await db.execute({
+      sql: `SELECT invalidated_at FROM lichess_cache_leases
+            WHERE user_id = ? AND resource = ?`,
+      args: ['alice', 'activity:30'],
+    });
+    expect(lease.rows).toHaveLength(1);
+    expect(Number(lease.rows[0]?.invalidated_at)).toBe(now);
   });
 
   it('caches puzzle activity briefly, serves stale data in the background, and refreshes explicitly', async () => {
