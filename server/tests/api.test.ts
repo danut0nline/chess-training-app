@@ -114,7 +114,7 @@ describe('auth', () => {
     const cookie = await login(app);
     expect(cookie).toMatch(/^liu_session=/);
     const me = await app.request('http://localhost/api/auth/me', authed(cookie));
-    expect(await jsonOf(me)).toEqual({ id: 'alice', username: 'Alice' });
+    expect(await jsonOf(me)).toEqual({ id: 'alice', username: 'Alice', chessComUsername: null });
   });
 
   it('exposes the Lichess puzzle rating for the navbar', async () => {
@@ -175,6 +175,94 @@ describe('CSRF guard', () => {
       body: JSON.stringify({ name: 'x' }),
     });
     expect(res.status).toBe(403);
+  });
+});
+
+describe('profile chess.com username', () => {
+  it('requires auth to read/update', async () => {
+    const { app } = await setup();
+    const get = await app.request('http://localhost/api/auth/me');
+    expect(get.status).toBe(401);
+    const put = await app.request('http://localhost/api/auth/chess-com-username', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+      body: JSON.stringify({ chessComUsername: 'alice' }),
+    });
+    expect(put.status).toBe(401);
+  });
+
+  it('saves, trims, and clears the username for the logged-in user only', async () => {
+    const { app, db } = await setup();
+    const cookie = await login(app);
+
+    const saved = await app.request(
+      'http://localhost/api/auth/chess-com-username',
+      authed(cookie, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chessComUsername: '  Alice_Chess-1  ' }),
+      }),
+    );
+    expect(saved.status).toBe(200);
+    expect(await jsonOf(saved)).toEqual({ chessComUsername: 'Alice_Chess-1' });
+
+    const me = await app.request('http://localhost/api/auth/me', authed(cookie));
+    expect(await jsonOf(me)).toMatchObject({ id: 'alice', chessComUsername: 'Alice_Chess-1' });
+
+    const cleared = await app.request(
+      'http://localhost/api/auth/chess-com-username',
+      authed(cookie, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chessComUsername: '   ' }),
+      }),
+    );
+    expect(cleared.status).toBe(200);
+    expect(await jsonOf(cleared)).toEqual({ chessComUsername: null });
+
+    const row = await db.execute({
+      sql: 'SELECT chess_com_username FROM users WHERE id = ?',
+      args: ['alice'],
+    });
+    expect(row.rows[0]?.chess_com_username).toBeNull();
+  });
+
+  it('rejects invalid usernames', async () => {
+    const { app } = await setup();
+    const cookie = await login(app);
+
+    const badChars = await app.request(
+      'http://localhost/api/auth/chess-com-username',
+      authed(cookie, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chessComUsername: 'bad name!' }),
+      }),
+    );
+    expect(badChars.status).toBe(400);
+    expect(await jsonOf<{ error: string }>(badChars)).toMatchObject({
+      error: expect.stringContaining('letters, numbers, underscores, and hyphens'),
+    });
+
+    const tooLong = await app.request(
+      'http://localhost/api/auth/chess-com-username',
+      authed(cookie, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chessComUsername: 'a'.repeat(51) }),
+      }),
+    );
+    expect(tooLong.status).toBe(400);
+
+    const badType = await app.request(
+      'http://localhost/api/auth/chess-com-username',
+      authed(cookie, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chessComUsername: 123 }),
+      }),
+    );
+    expect(badType.status).toBe(400);
   });
 });
 

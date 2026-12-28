@@ -3,6 +3,7 @@ import { BASE_PATH } from './util';
 export interface Me {
   id: string;
   username: string;
+  chessComUsername?: string | null;
   puzzleRating?: number;
   localRating?: number;
 }
@@ -40,7 +41,11 @@ export class Auth {
     try {
       const meRes = await apiFetch('/api/auth/me');
       if (!meRes.ok) return;
-      const user = (await meRes.json()) as { id: string; username: string };
+      const user = (await meRes.json()) as {
+        id: string;
+        username: string;
+        chessComUsername?: string | null;
+      };
       this.me = { ...user };
       // Ratings are fetched in the background so page init is not blocked by
       // Lichess. this.me is updated when they resolve.

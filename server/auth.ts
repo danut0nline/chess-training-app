@@ -223,6 +223,45 @@ export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
     return user ? c.json(user) : c.json({ error: 'Unauthorized' }, 401);
   });
 
+  app.put('/chess-com-username', async c => {
+    const user = await readSession(db, getCookie(c, SESSION_COOKIE));
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ error: 'Invalid request body' }, 400);
+    }
+    const raw = (body as { chessComUsername?: unknown }).chessComUsername;
+    if (raw !== null && raw !== undefined && typeof raw !== 'string') {
+      return c.json({ error: 'chessComUsername must be a string or null' }, 400);
+    }
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    const chessComUsername = trimmed === '' ? null : trimmed;
+    if (chessComUsername !== null) {
+      if (chessComUsername.length > 50) {
+        return c.json({ error: 'Chess.com username is too long (max 50 characters)' }, 400);
+      }
+      if (!/^[A-Za-z0-9_-]+$/.test(chessComUsername)) {
+        return c.json(
+          { error: 'Chess.com username may contain only letters, numbers, underscores, and hyphens' },
+          400,
+        );
+      }
+    }
+
+    const now = Date.now();
+    await db.execute({
+      sql: 'UPDATE users SET chess_com_username = ?, updated_at = ? WHERE id = ?',
+      args: [chessComUsername, now, user.id],
+    });
+    return c.json({ chessComUsername });
+  });
+
   // The navbar shows the Lichess puzzle rating on every page and refreshes it
   // after each played puzzle. The token stays on the server; a Lichess
   // hiccup only means the rating is omitted, never a broken page. Cached
