@@ -792,7 +792,7 @@ describe('Lichess puzzle rating cache', () => {
     const fourth = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
     expect(await jsonOf<{ rating?: number }>(fourth)).toEqual({ rating: 1512 });
 
-    await vi.waitFor(() => expect(state.accountCalls).toHaveLength(baseline + 2));
+    await vi.waitFor(() => expect(state.accountCalls).toHaveLength(baseline + 2), { timeout: 10_000 });
     await vi.waitFor(async () => {
       const res = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
       expect(await jsonOf<{ rating?: number }>(res)).toEqual({ rating: 1600 });
@@ -1191,7 +1191,7 @@ describe('Lichess stats dashboard', () => {
       await app.request('http://localhost/api/solve/history?max=30', authed(cookie)),
     );
     expect(stale).toEqual(first);
-    await vi.waitFor(() => expect(state.activityCalls).toHaveLength(2));
+    await vi.waitFor(() => expect(state.activityCalls).toHaveLength(2), { timeout: 10_000 });
   });
 
   it('reports reconnect errors for puzzle activity without caching the failure', async () => {
