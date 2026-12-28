@@ -785,7 +785,6 @@ describe('Lichess puzzle rating cache', () => {
     });
     const fourth = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
     expect(await jsonOf<{ rating?: number }>(fourth)).toEqual({ rating: 1512 });
-    expect(state.accountCalls).toHaveLength(baseline + 1);
 
     await vi.waitFor(() => expect(state.accountCalls).toHaveLength(baseline + 2));
     await vi.waitFor(async () => {

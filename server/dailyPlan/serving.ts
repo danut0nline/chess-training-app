@@ -22,15 +22,17 @@ import type { PlanError } from './types.ts';
 export const parseKind = (value: unknown): DailyPlanKind =>
   value === 'review'
     ? 'review'
-    : value === 'calculation'
-      ? 'calculation'
-      : value === 'blind'
-        ? 'blind'
-        : value === 'hanging'
-          ? 'hanging'
-          : value === 'endgame'
-            ? 'endgame'
-            : 'rating';
+    : value === 'reviewMistake'
+      ? 'reviewMistake'
+      : value === 'calculation'
+        ? 'calculation'
+        : value === 'blind'
+          ? 'blind'
+          : value === 'hanging'
+            ? 'hanging'
+            : value === 'endgame'
+              ? 'endgame'
+              : 'rating';
 
 const parseResult = (value: unknown): DailyPlanResult => (value === 'solved' ? 'solved' : 'failed');
 
@@ -50,6 +52,7 @@ const countItems = (items: DailyPlanItem[]): DailyPlanCounts => ({
   solved: items.filter(item => item.result === 'solved').length,
   failed: items.filter(item => item.result === 'failed').length,
   review: sectionCount(items, 'review'),
+  reviewMistakes: sectionCount(items, 'reviewMistake'),
   rating: sectionCount(items, 'rating'),
   calculation: sectionCount(items, 'calculation'),
   blind: sectionCount(items, 'blind'),
@@ -79,6 +82,7 @@ const countPlanItems = async (db: Db, userId: string, planDate: string): Promise
     solved: 0,
     failed: 0,
     review: emptySection(),
+    reviewMistakes: emptySection(),
     rating: emptySection(),
     calculation: emptySection(),
     blind: emptySection(),
@@ -97,8 +101,9 @@ const countPlanItems = async (db: Db, userId: string, planDate: string): Promise
     counts.completed += section.completed;
     counts.solved += section.solved;
     counts.failed += section.failed;
-    const existing = counts[kind];
-    counts[kind] = {
+    const key = kind === 'reviewMistake' ? 'reviewMistakes' : kind;
+    const existing = counts[key];
+    counts[key] = {
       total: existing.total + section.total,
       completed: existing.completed + section.completed,
       solved: existing.solved + section.solved,
@@ -120,7 +125,7 @@ const syncReviewCompletions = async (
   const changed = await db.execute({
     sql: `SELECT 1 FROM daily_plan_items i
           JOIN review_cards rc ON rc.user_id = i.user_id AND rc.puzzle_id = i.puzzle_id
-          WHERE i.user_id = ? AND i.plan_date = ? AND i.kind = 'review' AND i.completed_at IS NULL
+          WHERE i.user_id = ? AND i.plan_date = ? AND i.kind IN ('review', 'reviewMistake') AND i.completed_at IS NULL
             AND rc.last_reviewed_at IS NOT NULL AND rc.last_reviewed_at >= ?
           LIMIT 1`,
     args: [userId, planDate, createdAt],
@@ -132,7 +137,7 @@ const syncReviewCompletions = async (
               result = rc.last_result
           FROM review_cards rc
           WHERE daily_plan_items.user_id = ? AND daily_plan_items.plan_date = ?
-            AND daily_plan_items.kind = 'review' AND daily_plan_items.completed_at IS NULL
+            AND daily_plan_items.kind IN ('review', 'reviewMistake') AND daily_plan_items.completed_at IS NULL
             AND rc.user_id = daily_plan_items.user_id
             AND rc.puzzle_id = daily_plan_items.puzzle_id
             AND rc.last_reviewed_at IS NOT NULL AND rc.last_reviewed_at >= ?`,

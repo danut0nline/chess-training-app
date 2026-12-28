@@ -36,6 +36,7 @@ export const skillTypeForDailyPlanKind = (kind: string): RatingSkillType | undef
   switch (kind) {
     case 'rating':
     case 'review':
+    case 'reviewMistake':
       return 'normalTactics';
     case 'calculation':
       return 'fullCalculation';
