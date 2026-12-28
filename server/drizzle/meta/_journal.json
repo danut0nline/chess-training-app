@@ -71,6 +71,13 @@
       "when": 1798340179000,
       "tag": "0009_chesscom_analyses",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798340180000,
+      "tag": "0010_game_mistake_puzzles",
+      "breakpoints": true
     }
   ]
 }

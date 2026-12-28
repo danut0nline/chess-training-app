@@ -1,4 +1,4 @@
-﻿import {
+import {
   bigint,
   doublePrecision,
   index,
@@ -289,6 +289,29 @@ export const reviewAttempts = pgTable(
   t => [index('idx_review_attempts_user').on(t.userId, t.startedAt)],
 );
 
+export const gameMistakePuzzles = pgTable(
+  'game_mistake_puzzles',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    source: text('source').notNull(),
+    sourceGameId: text('source_game_id').notNull(),
+    gameUrl: text('game_url'),
+    ply: integer('ply').notNull(),
+    classification: text('classification').notNull(),
+    playedSan: text('played_san').notNull(),
+    playedUci: text('played_uci').notNull(),
+    bestUci: text('best_uci'),
+    fenBefore: text('fen_before').notNull(),
+    puzzleId: text('puzzle_id').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+  },
+  t => [
+    uniqueIndex('game_mistake_puzzles_user_source_game_ply').on(t.userId, t.source, t.sourceGameId, t.ply),
+    index('idx_game_mistake_puzzles_user_created').on(t.userId, t.createdAt),
+    index('idx_game_mistake_puzzles_user_puzzle').on(t.userId, t.puzzleId),
+  ],
+);
 export const dailyPlans = pgTable(
   'daily_plans',
   {

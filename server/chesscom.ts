@@ -17,6 +17,7 @@ import type {
   SideSummary,
   GameAnalysisSummary,
 } from '../shared/chesscomAnalysis.ts';
+import { chessComUserColor, extractMistakePuzzles, saveMistakePuzzles } from './gameMistakes.ts';
 
 const MAX_IMPORT_GAMES = 500;
 const MAX_PGN_LENGTH = 20_000;
@@ -276,10 +277,11 @@ export function chesscomRoutes(deps: { db: Db }): Hono<Env> {
     if (!parsed) return c.json({ error: 'Invalid analysis payload' }, 400);
 
     const gameRes = await db.execute({
-      sql: `SELECT id FROM chesscom_games WHERE id = ? AND user_id = ? LIMIT 1`,
+      sql: `SELECT id, game_url, white_username, black_username FROM chesscom_games WHERE id = ? AND user_id = ? LIMIT 1`,
       args: [id, user.id],
     });
-    if (!gameRes.rows[0]) return c.json({ error: 'Game not found' }, 404);
+    const gameRow = gameRes.rows[0] as Record<string, unknown> | undefined;
+    if (!gameRow) return c.json({ error: 'Game not found' }, 404);
 
     const analyzedAt = Date.now();
     const analysisJson = JSON.stringify({ moves: parsed.moves, summary: parsed.summary });
@@ -309,6 +311,29 @@ export function chesscomRoutes(deps: { db: Db }): Hono<Env> {
       sql: `UPDATE chesscom_games SET analyzed_at = ? WHERE id = ? AND user_id = ?`,
       args: [analyzedAt, id, user.id],
     });
+
+    // Auto-extract the user's mistakes/blunders into review-queue puzzles.
+    const userRow = await db.execute({
+      sql: `SELECT chess_com_username FROM users WHERE id = ? LIMIT 1`,
+      args: [user.id],
+    });
+    const chessComUsername = (userRow.rows[0] as Record<string, unknown> | undefined)?.chess_com_username as
+      | string
+      | null
+      | undefined;
+    const userColor = chessComUserColor(
+      chessComUsername,
+      String(gameRow.white_username),
+      String(gameRow.black_username),
+    );
+    if (userColor) {
+      const extracted = extractMistakePuzzles(
+        { source: 'chesscom', sourceGameId: id, gameUrl: String(gameRow.game_url) },
+        parsed.moves,
+        userColor,
+      );
+      await saveMistakePuzzles(db, user.id, extracted, analyzedAt);
+    }
 
     const analysis: ChessComGameAnalysis = {
       gameId: id,
