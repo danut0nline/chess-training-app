@@ -14,7 +14,8 @@
 // `style` attributes. Origins are limited to the app itself plus Lichess assets.
 const DIRECTIVES = [
   "default-src 'self'",
-  "script-src 'self'",
+  // Stockfish runs as WebAssembly; Chrome requires 'wasm-unsafe-eval' for it.
+  "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: https://lichess1.org",
   'media-src https://lichess1.org',
