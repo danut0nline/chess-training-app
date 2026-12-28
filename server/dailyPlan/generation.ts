@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Chess } from 'chess.js';
 import type { Config } from '../config.ts';
 import type { Db } from '../db.ts';
 import { fetchPuzzleRating } from '../lichess.ts';
@@ -39,6 +40,42 @@ type BatchPlan =
   | { kind: 'parallel'; needs: SectionNeeds; outcomes: Promise<SectionOutcomes> };
 
 const failedOutcome = (error: unknown): BatchOutcome => ({ payloads: [], error });
+
+const assertLegalHangingExercise = (
+  exercise: NonNullable<ReturnType<typeof generateExerciseFromPuzzles>>,
+): void => {
+  if (exercise.type === 'oneMoveBlunder') {
+    if (exercise.payload.kind !== 'oneMoveBlunder' || exercise.answer.kind !== 'moves') {
+      throw new Error('Invalid one-move hanging exercise payload.');
+    }
+    let game: Chess;
+    try {
+      game = new Chess(exercise.fen);
+    } catch {
+      throw new Error('Hanging exercise FEN is invalid.');
+    }
+    let blunder;
+    try {
+      blunder = game.move(exercise.payload.san);
+    } catch {
+      throw new Error('Hanging prompt move is illegal for its FEN.');
+    }
+    if (!blunder) throw new Error('Hanging prompt move is illegal for its FEN.');
+    const uci = blunder.from + blunder.to + (blunder.promotion ?? '');
+    if (exercise.answer.moves[0] !== uci) throw new Error('Hanging prompt answer does not match its FEN.');
+    let refutation;
+    try {
+      refutation = game.move({
+        from: exercise.answer.moves[1].slice(0, 2),
+        to: exercise.answer.moves[1].slice(2, 4),
+        ...(exercise.answer.moves[1][4] ? { promotion: exercise.answer.moves[1][4] } : {}),
+      });
+    } catch {
+      throw new Error('Hanging refutation move is illegal for its FEN.');
+    }
+    if (!refutation) throw new Error('Hanging refutation move is illegal for its FEN.');
+  }
+};
 
 const fetchOutcome = (promise: Promise<PuzzlePayload[]>): Promise<BatchOutcome> =>
   promise.then(
@@ -355,55 +392,27 @@ const ensureHangingExercises = async (
     const usedFens = new Set<string>();
     const usedPuzzleIds = new Set<string>();
     for (const type of typeOrder) {
-      let picked: (typeof generated)[number] | undefined;
-      // Prefer the requested type from unused payloads.
-      for (const payload of payloads) {
-        if (usedPuzzleIds.has(payload.id)) continue;
-        const candidate = generateExerciseFromPuzzles([payload], type);
-        if (!candidate || usedFens.has(candidate.fen)) continue;
-        picked = { id: randomUUID(), type, exercise: candidate };
-        break;
-      }
-      // Fallback: try any other hanging type from remaining payloads (still one batch call).
-      if (!picked) {
-        for (const payload of payloads) {
-          if (usedPuzzleIds.has(payload.id)) continue;
-          for (const fallbackType of HANG_PATTERN) {
-            const candidate = generateExerciseFromPuzzles([payload], fallbackType);
-            if (!candidate || usedFens.has(candidate.fen)) continue;
-            picked = { id: randomUUID(), type: fallbackType, exercise: candidate };
-            break;
+      // Prefer the requested type from unused payloads, then any hanging type.
+      const pickExercise = (allowDuplicateFen: boolean): (typeof generated)[number] | undefined => {
+        for (const types of [[type], HANG_PATTERN]) {
+          for (const payload of payloads) {
+            if (usedPuzzleIds.has(payload.id)) continue;
+            for (const candidateType of types) {
+              const candidate = generateExerciseFromPuzzles([payload], candidateType);
+              if (!candidate) continue;
+              if (!allowDuplicateFen && usedFens.has(candidate.fen)) continue;
+              return { id: randomUUID(), type: candidateType, exercise: candidate };
+            }
           }
-          if (picked) break;
         }
-      }
+        return undefined;
+      };
+      // Last resort: allow a repeated FEN rather than fabricating an invalid exercise.
+      const picked = pickExercise(false) ?? pickExercise(true);
       if (!picked) {
-        const fallbackPayload = payloads.find(p => !usedPuzzleIds.has(p.id)) ?? payloads[0];
-        if (!fallbackPayload)
-          throw new Error('Not enough suitable puzzles to build the hanging-piece section.');
-        picked = {
-          id: randomUUID(),
-          type,
-          exercise: {
-            type,
-            fen: fallbackPayload.fen,
-            payload:
-              type === 'oneMoveBlunder'
-                ? { kind: 'oneMoveBlunder', san: 'Kb2' }
-                : type === 'variationBlunder'
-                  ? { kind: 'variationBlunder', lineSan: ['1. Kb2'], winningColor: 'white' as const }
-                  : { kind: 'loosePieces', color: 'white' as const },
-            answer:
-              type === 'oneMoveBlunder'
-                ? { kind: 'moves', moves: ['a1b2', 'h1g1'] }
-                : { kind: 'squares', squares: type === 'variationBlunder' ? ['a1', 'a2'] : ['a1'] },
-            puzzleRating: fallbackPayload.rating,
-            puzzleDeviation: fallbackPayload.ratingDeviation,
-            sourcePuzzleId: fallbackPayload.id,
-            sourcePuzzlePayload: fallbackPayload,
-          },
-        };
+        throw new Error('Not enough suitable puzzles to build the hanging-piece section.');
       }
+      assertLegalHangingExercise(picked.exercise);
       usedFens.add(picked.exercise.fen);
       usedPuzzleIds.add(picked.exercise.sourcePuzzleId);
       generated.push(picked);
