@@ -12,7 +12,11 @@ import { difficultyLabel, formatDuration, formatPercent, themeLabel } from '../w
 import { fetchStatsDashboard, StatsApiError } from '../stats/api';
 import { LICHESS_DASHBOARD_DAYS } from '../../shared/lichess';
 import type { PuzzlePerformance, StatsDashboard } from '../../shared/lichess';
-import type { WoodpeckerSet } from '../../shared/woodpecker';
+import {
+  WOODPECKER_DIFFICULTIES,
+  type WoodpeckerDifficulty,
+  type WoodpeckerSet,
+} from '../../shared/woodpecker';
 import { fetchAppRatingOverview } from '../rating/api';
 import type { AppRatingOverview, RatingModule } from '../../shared/rating';
 import { renderThemeRadar } from '../view/themeRadar';
@@ -68,6 +72,10 @@ export class StatsPage {
   needsReconnect = false;
   reconnectMessage?: string;
   creatingSet = false;
+  improvementDifficulty: WoodpeckerDifficulty = 'normal';
+  improvementPuzzleCount = '25';
+  improvementPuzzleCountInvalid = false;
+  creationError?: string;
 
   constructor(app: App) {
     this.app = app;
@@ -83,24 +91,31 @@ export class StatsPage {
 
   createImprovementSets = async (improvement: ThemeRow[]) => {
     if (this.creatingSet || !improvement.length) return;
+    const puzzleCount = Number(this.improvementPuzzleCount);
+    if (!Number.isInteger(puzzleCount) || puzzleCount < 1 || puzzleCount > 500) {
+      this.improvementPuzzleCountInvalid = true;
+      this.creationError = 'Choose a whole number of puzzles from 1 to 500.';
+      this.redraw();
+      return;
+    }
+    this.improvementPuzzleCountInvalid = false;
     this.creatingSet = true;
-    this.error = undefined;
+    this.creationError = undefined;
     this.redraw();
     try {
-      const themes = improvement.slice(0, 5).map(t => t.key);
-      const difficulties = ['normal', 'harder', 'hardest'] as const;
+      const selected = improvement.slice(0, 5);
       await apiPost<WoodpeckerSet[]>('/sets/bulk', {
-        sets: difficulties.map(difficulty => ({
-          name: `Lichess improvement areas (${this.days} days) - ${difficultyLabel(difficulty)}`,
-          themes,
-          difficulty,
-          puzzleCount: 100,
+        sets: selected.map(theme => ({
+          name: `Lichess improvement areas (${this.days} days) - ${theme.theme} - ${difficultyLabel(this.improvementDifficulty)}`,
+          themes: [theme.key],
+          difficulty: this.improvementDifficulty,
+          puzzleCount,
           repetitions: 4,
         })),
       });
       page('/endpoint/woodpecker');
     } catch (err) {
-      this.error = errorMessage(err);
+      this.creationError = errorMessage(err);
       this.creatingSet = false;
       this.redraw();
     }
@@ -679,17 +694,90 @@ export class StatsPage {
       ),
       improvement.length
         ? h(
-            'div.mb-4',
-            h(
-              'button.btn.btn-success',
-              {
-                attrs: this.creatingSet ? { disabled: 'disabled' } : {},
-                on: { click: () => this.createImprovementSets(improvement) },
-              },
-              this.creatingSet
-                ? 'Creating Woodpecker sets...'
-                : 'Create Woodpecker sets from top 5 improvement areas',
-            ),
+            'section.card.mb-4',
+            h('div.card-body', [
+              h('h3.h5', 'Create improvement sets'),
+              h(
+                'p.text-body-secondary',
+                `Create one set for each of the top ${Math.min(improvement.length, 5)} improvement areas.`,
+              ),
+              h('div.row.g-3.mb-3', [
+                h('div.col-12.col-md-6', [
+                  h('label.form-label', { attrs: { for: 'improvement-difficulty' } }, 'Difficulty'),
+                  h(
+                    'select.form-select',
+                    {
+                      attrs: {
+                        id: 'improvement-difficulty',
+                        ...(this.creatingSet ? { disabled: 'disabled' } : {}),
+                      },
+                      on: {
+                        change: (event: Event) => {
+                          this.improvementDifficulty = (event.target as HTMLSelectElement)
+                            .value as WoodpeckerDifficulty;
+                        },
+                      },
+                    },
+                    WOODPECKER_DIFFICULTIES.map(option =>
+                      h(
+                        'option',
+                        {
+                          attrs: {
+                            value: option.id,
+                            ...(option.id === this.improvementDifficulty ? { selected: 'selected' } : {}),
+                          },
+                        },
+                        option.label,
+                      ),
+                    ),
+                  ),
+                ]),
+                h('div.col-12.col-md-6', [
+                  h('label.form-label', { attrs: { for: 'improvement-puzzle-count' } }, 'Puzzles per set'),
+                  h('input.form-control', {
+                    attrs: {
+                      id: 'improvement-puzzle-count',
+                      type: 'number',
+                      min: 1,
+                      max: 500,
+                      step: 1,
+                      required: 'required',
+                      value: this.improvementPuzzleCount,
+                      ...(this.creatingSet ? { disabled: 'disabled' } : {}),
+                      'aria-describedby': 'improvement-puzzle-count-help',
+                      ...(this.improvementPuzzleCountInvalid ? { 'aria-invalid': 'true' } : {}),
+                    },
+                    on: {
+                      input: (event: Event) => {
+                        this.improvementPuzzleCount = (event.target as HTMLInputElement).value;
+                        this.improvementPuzzleCountInvalid = false;
+                        this.creationError = undefined;
+                        this.redrawSoon();
+                      },
+                    },
+                  }),
+                  h('div#improvement-puzzle-count-help.form-text', 'Choose 1–500 puzzles for each set.'),
+                ]),
+              ]),
+              this.creationError
+                ? h('div.alert.alert-danger', { attrs: { role: 'alert' } }, this.creationError)
+                : undefined,
+              h(
+                'button.btn.btn-success',
+                {
+                  attrs: this.creatingSet ? { disabled: 'disabled' } : {},
+                  on: { click: () => this.createImprovementSets(improvement) },
+                },
+                this.creatingSet
+                  ? 'Creating Woodpecker sets...'
+                  : 'Create Woodpecker sets from top 5 improvement areas',
+              ),
+              h(
+                'div.visually-hidden',
+                { attrs: { 'aria-live': 'polite', role: 'status' } },
+                this.creatingSet ? 'Creating Woodpecker sets.' : '',
+              ),
+            ]),
           )
         : undefined,
       h('h2', 'Themes'),
