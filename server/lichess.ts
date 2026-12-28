@@ -203,7 +203,7 @@ export async function invalidatePuzzleActivity(db: Db, userId: string, now = Dat
   await db.execute({
     sql: `INSERT INTO lichess_cache_leases
             (user_id, resource, in_flight_until, last_refresh_at, invalidated_at)
-          SELECT DISTINCT user_id, 'activity:' || max, 0, 0, ?
+          SELECT DISTINCT user_id, 'activity:' || max, 0, 0, CAST(? AS BIGINT)
           FROM lichess_puzzle_activity WHERE user_id = ?
           ON CONFLICT (user_id, resource) DO UPDATE SET
             invalidated_at = excluded.invalidated_at`,
