@@ -158,6 +158,14 @@ export default function (app: App) {
         ),
     ),
   );
+  page('/endpoint/chesscom', _ =>
+    withAuth(
+      () =>
+        void load(import('./page/chessComImport'), ({ ChessComImportPage }) =>
+          new ChessComImportPage(app).redraw(),
+        ),
+    ),
+  );
   page('/settings', _ =>
     withAuth(
       () => void load(import('./page/settings'), ({ SettingsPage }) => new SettingsPage(app).redraw()),
