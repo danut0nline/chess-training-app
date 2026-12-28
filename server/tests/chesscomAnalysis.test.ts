@@ -123,6 +123,30 @@ describe('chesscom analysis logic', () => {
     expect(summary.accuracyWhite).toBeGreaterThan(0);
     expect(summary.accuracyBlack).toBeLessThan(summary.accuracyWhite);
   });
+
+  it('analyzes games that start from a preconfigured position (SetUp/FEN)', () => {
+    const pgn = [
+      '[Event "Thematic"]',
+      '[SetUp "1"]',
+      '[FEN "rnbqkb1r/pppp1ppp/8/4p3/2B1n3/2N5/PPPP1PPP/R1BQK1NR w KQkq - 0 4"]',
+      '[Result "1-0"]',
+      '',
+      '4. Qh5 Nd6 1-0',
+      '',
+    ].join('\n');
+    const evals: EngineEval[] = [
+      { cp: 30, mate: null, bestUci: 'd1h5' },
+      { cp: 20, mate: null, bestUci: 'e4d6' },
+      { cp: 25, mate: null, bestUci: 'g1f3' },
+    ];
+
+    const { moves } = analyzePgnMoves(pgn, evals, 12);
+    expect(moves).toHaveLength(2);
+    expect(moves[0]!.san).toBe('Qh5');
+    expect(moves[0]!.uci).toBe('d1h5');
+    expect(moves[0]!.fenBefore).toBe('rnbqkb1r/pppp1ppp/8/4p3/2B1n3/2N5/PPPP1PPP/R1BQK1NR w KQkq - 0 4');
+    expect(moves[1]!.san).toBe('Nd6');
+  });
 });
 
 describe('chesscom analysis persistence', () => {

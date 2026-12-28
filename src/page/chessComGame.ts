@@ -9,6 +9,8 @@ import { breadcrumbs } from '../view/breadcrumbs';
 import { errorMessage } from '../util';
 import { apiFetch } from '../auth';
 import { href } from '../view/util';
+import { boardAppearanceStyle, loadBoardTheme, loadPieceSet } from '../board/themes';
+import { loadBoardSize } from '../board/size';
 import { StockfishEngine, DEFAULT_ANALYSIS_DEPTH, STOCKFISH_NAME } from '../chesscom/engine';
 import type {
   ChessComAnalysisResponse,
@@ -60,6 +62,9 @@ export class ChessComGamePage {
   error?: string;
   status?: string;
   selectedPly = 0; // 0 = start position
+  boardTheme = loadBoardTheme();
+  pieceSet = loadPieceSet();
+  boardSize = loadBoardSize();
   private ground?: Api;
   private boardEl?: HTMLElement;
   private engine?: StockfishEngine;
@@ -106,7 +111,9 @@ export class ChessComGamePage {
     const chess = new Chess();
     chess.loadPgn(pgn);
     const history = chess.history({ verbose: true });
-    const replay = new Chess();
+    // Games can start from a custom position (SetUp/FEN headers).
+    const startFen = chess.header().FEN;
+    const replay = startFen ? new Chess(startFen) : new Chess();
     this.positions = [replay.fen()];
     this.moves = [];
     for (const m of history) {
@@ -166,7 +173,7 @@ export class ChessComGamePage {
     this.progress = 'Starting Stockfish...';
     this.cancelled = false;
     this.redraw();
-    const engine = new StockfishEngine(`${import.meta.env.BASE_URL}stockfish/stockfish-nnue-16-single.js`);
+    const engine = new StockfishEngine(`${import.meta.env.BASE_URL}stockfish/stockfish-19-lite-single.js`);
     this.engine = engine;
     try {
       const evals: EngineEval[] = [];
@@ -356,7 +363,7 @@ export class ChessComGamePage {
         [
           breadcrumbs([
             { label: 'Home', path: '/' },
-            { label: 'Chess.com games', path: '/endpoint/chesscom' },
+            { label: 'Games', path: '/endpoint/games' },
             { label: 'Game review' },
           ]),
           h('h1.mt-3', 'Chess.com game review'),
@@ -373,29 +380,35 @@ export class ChessComGamePage {
             : !this.game
               ? h('div.alert.alert-warning', [
                   'Game not found. ',
-                  h('a', { attrs: href('/endpoint/chesscom') }, 'Back to list'),
+                  h('a', { attrs: href('/endpoint/games') }, 'Back to list'),
                 ])
               : h('div.row.g-4', [
                   h('div.col-lg-6', [
                     h(
-                      'div#chesscom-board',
+                      'div#chesscom-board.position-relative.woodpecker-board',
                       {
-                        attrs: { style: 'width: var(--board-size); height: var(--board-size);' },
-                        hook: {
-                          insert: vnode => {
-                            this.boardEl = vnode.elm as HTMLElement;
-                            this.boardEl.innerHTML = '';
-                            this.ground = undefined;
-                            this.syncBoard();
-                          },
-                          destroy: () => {
-                            this.ground?.destroy();
-                            this.ground = undefined;
-                            this.boardEl = undefined;
-                          },
+                        attrs: {
+                          style: `width: ${this.boardSize}px; max-width: 100%; ${boardAppearanceStyle(this.boardTheme, this.pieceSet)};`,
+                          'data-board': this.boardTheme,
+                          'data-piece-set': this.pieceSet,
                         },
                       },
-                      [],
+                      [
+                        h('div.cg-wrap', {
+                          hook: {
+                            insert: vnode => {
+                              this.boardEl = vnode.elm as HTMLElement;
+                              this.ground = undefined;
+                              this.syncBoard();
+                            },
+                            destroy: () => {
+                              this.ground?.destroy();
+                              this.ground = undefined;
+                              this.boardEl = undefined;
+                            },
+                          },
+                        }),
+                      ],
                     ),
                     h('div.mt-2.d-flex.flex-wrap.gap-2.align-items-center', [
                       h(

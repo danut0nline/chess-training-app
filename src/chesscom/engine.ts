@@ -1,7 +1,7 @@
 import type { EngineEval } from '../../shared/chesscomAnalysis';
 
-export const STOCKFISH_NAME = 'stockfish-16-nnue-single';
-// Safe default for typical machines: single-threaded, depth 12 per position, sequential.
+export const STOCKFISH_NAME = 'stockfish-19-lite-single';
+// Safe default for typical machines: single-threaded lite NNUE, depth 12 per position, sequential.
 export const DEFAULT_ANALYSIS_DEPTH = 12;
 
 type Resolver = (value: EngineEval) => void;

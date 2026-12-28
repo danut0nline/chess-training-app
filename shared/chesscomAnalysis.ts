@@ -139,7 +139,9 @@ export const analyzePgnMoves = (
   const chess = new Chess();
   chess.loadPgn(pgn);
   const history = chess.history({ verbose: true });
-  const replay = new Chess();
+  // Games can start from a custom position (SetUp/FEN headers).
+  const startFen = chess.header().FEN;
+  const replay = startFen ? new Chess(startFen) : new Chess();
   const fensBefore: string[] = [];
   const fensAfter: string[] = [];
   const sans: string[] = [];

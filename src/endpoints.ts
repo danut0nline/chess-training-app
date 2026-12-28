@@ -51,9 +51,9 @@ export const endpoints: Endpoint[] = [
     path: '/endpoint/stats',
   },
   {
-    name: 'Chess.com games',
-    desc: 'Sync and review your last 30 days of Chess.com rapid games',
-    path: '/endpoint/chesscom',
+    name: 'Games',
+    desc: 'Sync and review your last 30 days of Chess.com rapid and daily games',
+    path: '/endpoint/games',
   },
   {
     name: 'Settings',
