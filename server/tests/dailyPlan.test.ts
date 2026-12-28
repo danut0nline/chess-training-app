@@ -357,9 +357,15 @@ describe('daily plan api', () => {
 
     const followingWeek = await getJson<DailyPlanNext>(app, cookie, '/api/daily-plan/next?date=2026-12-21');
     expect(followingWeek.endgame?.challengeId).toBe(firstDay.endgame?.challengeId);
-    expect(await completeWeeklyEndgame(db, 'alice', DATE, firstDay.endgame!.challengeId, Date.now())).toBe(
-      true,
-    );
+    expect(
+      await completeWeeklyEndgame(
+        db,
+        'alice',
+        DATE,
+        firstDay.endgame!.challengeId,
+        Date.parse('2026-12-22T12:00:00Z'),
+      ),
+    ).toBe(true);
     const restOfWeek = await getJson<DailyPlanNext>(app, cookie, '/api/daily-plan/next?date=2026-12-22');
     expect(restOfWeek.done).toBe(true);
     const afterCompletion = await getJson<DailyPlanNext>(app, cookie, '/api/daily-plan/next?date=2026-12-28');
