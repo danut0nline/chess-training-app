@@ -710,6 +710,34 @@ html[data-bs-theme='dark'] .app-home {
   }
 }
 
+.eval-board-row {
+  max-width: 100%;
+}
+
+.eval-board-board {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.eval-bar {
+  position: relative;
+  flex: 0 0 24px;
+  width: 24px;
+  border-radius: var(--bs-border-radius);
+  overflow: hidden;
+  background: #212529;
+  border: 1px solid rgb(255 255 255 / 20%);
+
+  .eval-bar-white {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    background: #f8f9fa;
+    transition: height 0.18s ease;
+  }
+}
+
 .board-settings-toggle {
   display: inline-flex;
   align-items: center;
