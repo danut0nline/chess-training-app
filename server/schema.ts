@@ -332,6 +332,7 @@ export const dailyPlans = pgTable(
 export const dailyPlanSettings = pgTable('daily_plan_settings', {
   userId: text('user_id').primaryKey(),
   reviewCount: integer('review_count').notNull().default(50),
+  reviewMistakesCount: integer('review_mistakes_count').notNull().default(5),
   ratingCount: integer('rating_count').notNull().default(5),
   calculationCount: integer('calculation_count').notNull().default(5),
   blindCount: integer('blind_count').notNull().default(5),

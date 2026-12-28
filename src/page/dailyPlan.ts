@@ -17,6 +17,7 @@ import { ENDGAME_GENERATED_MATERIAL_FAMILIES, formatEndgameMaterialFamily } from
 
 const SETTINGS_ROWS: { key: keyof DailyPlanSettings; label: string; help: string }[] = [
   { key: 'review', label: 'Review due now', help: 'Due review puzzles to include.' },
+  { key: 'reviewMistakes', label: 'Review mistakes', help: 'Your game mistake/blunder puzzles to include.' },
   { key: 'rating', label: 'Rating puzzles', help: 'Normal puzzles in your Lichess rating range.' },
   { key: 'calculation', label: 'Full calculation', help: 'Puzzles with the complete-calculation timer.' },
   { key: 'blind', label: 'Blind tactics', help: 'Game-backed puzzles with hidden moves.' },

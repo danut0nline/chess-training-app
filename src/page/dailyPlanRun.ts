@@ -32,15 +32,17 @@ import { PuzzleRunCore } from './puzzleRunCore';
 const kindLabel = (kind: DailyPlanKind): string =>
   kind === 'review'
     ? 'Puzzle review'
-    : kind === 'rating'
-      ? 'Rating puzzle'
-      : kind === 'calculation'
-        ? 'Complete calculation'
-        : kind === 'blind'
-          ? 'Blind tactics'
-          : kind === 'endgame'
-            ? 'Weekly endgame'
-            : 'Hanging pieces';
+    : kind === 'reviewMistake'
+      ? 'Review mistake'
+      : kind === 'rating'
+        ? 'Rating puzzle'
+        : kind === 'calculation'
+          ? 'Complete calculation'
+          : kind === 'blind'
+            ? 'Blind tactics'
+            : kind === 'endgame'
+              ? 'Weekly endgame'
+              : 'Hanging pieces';
 
 export class DailyPlanRunPage extends PuzzleRunCore {
   planDate = localPlanDate();
@@ -370,7 +372,8 @@ export class DailyPlanRunPage extends PuzzleRunCore {
   protected currentPuzzle = (): PuzzleRunItem | undefined => this.next?.puzzle;
 
   protected wrongMoveText(): string {
-    return this.next?.puzzle?.kind === 'review'
+    const kind = this.next?.puzzle?.kind;
+    return kind === 'review' || kind === 'reviewMistake'
       ? 'Wrong move - puzzle failed. It is scheduled again tomorrow.'
       : super.wrongMoveText();
   }

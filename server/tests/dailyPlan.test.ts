@@ -313,6 +313,7 @@ describe('daily plan api', () => {
     const { app, cookie, db } = await setup();
     const initialSettings = {
       review: 0,
+      reviewMistakes: 0,
       rating: 0,
       calculation: 0,
       blind: 0,
@@ -324,6 +325,7 @@ describe('daily plan api', () => {
     };
     const settings = {
       review: 0,
+      reviewMistakes: 0,
       rating: 0,
       calculation: 0,
       blind: 0,
