@@ -369,7 +369,7 @@ describe('Stats page', () => {
     await vi.waitFor(() => expect(fetchStatsDashboard).toHaveBeenCalledWith(7, false));
   });
 
-  it('creates three 100-puzzle Woodpecker sets at normal, harder and hardest difficulty from the top 5 improvement areas', async () => {
+  it('creates one default 25-puzzle normal Woodpecker set for each of the top five improvement areas', async () => {
     const dashboard: PuzzleDashboard = {
       days: 30,
       global: {
@@ -407,14 +407,14 @@ describe('Stats page', () => {
       },
     };
     vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats({ dashboard }));
-    vi.mocked(apiPost).mockResolvedValueOnce([
-      { id: 'set1' } as WoodpeckerSet,
-      { id: 'set2' } as WoodpeckerSet,
-      { id: 'set3' } as WoodpeckerSet,
-    ]);
+    vi.mocked(apiPost).mockResolvedValueOnce(
+      Array.from({ length: 5 }, (_, index) => ({ id: `set${index}` }) as WoodpeckerSet),
+    );
     await render();
 
     await vi.waitFor(() => expect(document.body.textContent).toContain('Improvement areas'));
+    expect(document.querySelector<HTMLSelectElement>('#improvement-difficulty')?.value).toBe('normal');
+    expect(document.querySelector<HTMLInputElement>('#improvement-puzzle-count')?.value).toBe('25');
     const button = [...document.querySelectorAll('button')].find(b =>
       b.textContent?.includes('Create Woodpecker sets'),
     );
@@ -422,22 +422,85 @@ describe('Stats page', () => {
     button!.click();
 
     await vi.waitFor(() => expect(apiPost).toHaveBeenCalledOnce());
-    const themes = ['fork', 'pin', 'skewer', 'trappedPiece', 'kingsideAttack'];
-    const expected = [
-      { difficulty: 'normal', label: 'Normal' },
-      { difficulty: 'harder', label: 'Harder' },
-      { difficulty: 'hardest', label: 'Hardest' },
+    const themes = [
+      ['fork', 'Fork'],
+      ['pin', 'Pin'],
+      ['skewer', 'Skewer'],
+      ['trappedPiece', 'Trapped piece'],
+      ['kingsideAttack', 'Kingside attack'],
     ] as const;
     expect(apiPost).toHaveBeenCalledWith('/sets/bulk', {
-      sets: expected.map(({ difficulty, label }) => ({
-        name: `Lichess improvement areas (30 days) - ${label}`,
-        themes,
-        difficulty,
-        puzzleCount: 100,
+      sets: themes.map(([theme, label]) => ({
+        name: `Lichess improvement areas (30 days) - ${label} - Normal`,
+        themes: [theme],
+        difficulty: 'normal',
+        puzzleCount: 25,
         repetitions: 4,
       })),
     });
     await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/endpoint/woodpecker'));
+  });
+
+  it('uses the selected difficulty and puzzle count for each available improvement area', async () => {
+    vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats());
+    vi.mocked(apiPost).mockResolvedValueOnce([{ id: 'set1' } as WoodpeckerSet]);
+    await render();
+
+    await vi.waitFor(() => expect(document.querySelector('#improvement-difficulty')).toBeTruthy());
+    const difficulty = document.querySelector<HTMLSelectElement>('#improvement-difficulty')!;
+    difficulty.value = 'hardest';
+    difficulty.dispatchEvent(new Event('change'));
+    const count = document.querySelector<HTMLInputElement>('#improvement-puzzle-count')!;
+    count.value = '42';
+    count.dispatchEvent(new Event('input'));
+
+    [...document.querySelectorAll('button')]
+      .find(b => b.textContent?.includes('Create Woodpecker sets'))!
+      .click();
+
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalledOnce());
+    expect(apiPost).toHaveBeenCalledWith('/sets/bulk', {
+      sets: [
+        {
+          name: 'Lichess improvement areas (30 days) - Pin - Hardest',
+          themes: ['pin'],
+          difficulty: 'hardest',
+          puzzleCount: 42,
+          repetitions: 4,
+        },
+      ],
+    });
+  });
+
+  it('shows creation errors and prevents duplicate submissions while creating sets', async () => {
+    vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats());
+    let finishRequest!: (sets: WoodpeckerSet[]) => void;
+    vi.mocked(apiPost).mockReturnValueOnce(
+      new Promise<WoodpeckerSet[]>(resolve => {
+        finishRequest = resolve;
+      }),
+    );
+    const page = await render();
+    await vi.waitFor(() => expect(document.querySelector('#improvement-difficulty')).toBeTruthy());
+    const button = [...document.querySelectorAll('button')].find(b =>
+      b.textContent?.includes('Create Woodpecker sets'),
+    )!;
+    button.click();
+    button.click();
+    expect(apiPost).toHaveBeenCalledOnce();
+    expect(document.body.textContent).toContain('Creating Woodpecker sets...');
+    finishRequest([{ id: 'set1' } as WoodpeckerSet]);
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/endpoint/woodpecker'));
+
+    vi.mocked(navigate).mockReset();
+    page.creatingSet = false;
+    page.redraw();
+    vi.mocked(apiPost).mockRejectedValueOnce(new Error('Could not create sets'));
+    [...document.querySelectorAll('button')]
+      .find(b => b.textContent?.includes('Create Woodpecker sets'))!
+      .click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Could not create sets'));
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not create sets');
   });
 
   it('does not offer Woodpecker set creation without improvement areas', async () => {
