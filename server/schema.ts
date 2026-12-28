@@ -15,6 +15,7 @@ const epochMs = (name: string) => bigint(name, { mode: 'number' });
 export const users = pgTable('users', {
   id: text('id').primaryKey(),
   username: text('username').notNull(),
+  chessComUsername: text('chess_com_username'),
   accessToken: text('access_token'),
   refreshToken: text('refresh_token'),
   tokenExpiresAt: epochMs('token_expires_at'),

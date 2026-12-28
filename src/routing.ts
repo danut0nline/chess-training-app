@@ -158,6 +158,11 @@ export default function (app: App) {
         ),
     ),
   );
+  page('/settings', _ =>
+    withAuth(
+      () => void load(import('./page/settings'), ({ SettingsPage }) => new SettingsPage(app).redraw()),
+    ),
+  );
   page('/endpoint/stats', _ =>
     withAuth(() => void load(import('./page/stats'), ({ StatsPage }) => new StatsPage(app).redraw())),
   );

@@ -51,6 +51,11 @@ export const endpoints: Endpoint[] = [
     path: '/endpoint/stats',
   },
   {
+    name: 'Settings',
+    desc: 'Manage your profile and Chess.com connection',
+    path: '/settings',
+  },
+  {
     name: 'Help',
     desc: 'What each section does and how to use it',
     path: '/endpoint/help',
@@ -58,5 +63,5 @@ export const endpoints: Endpoint[] = [
 ];
 
 export const homeEndpoints = endpoints.filter(
-  endpoint => !['/endpoint/stats', '/endpoint/help'].includes(endpoint.path),
+  endpoint => !['/endpoint/stats', '/endpoint/help', '/settings'].includes(endpoint.path),
 );

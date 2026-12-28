@@ -6,6 +6,7 @@ export const SESSION_COOKIE = 'liu_session';
 export interface SessionUser {
   id: string;
   username: string;
+  chessComUsername: string | null;
 }
 
 export async function createSession(db: Db, userId: string, ttlMs: number): Promise<string> {
@@ -21,12 +22,18 @@ export async function createSession(db: Db, userId: string, ttlMs: number): Prom
 export async function readSession(db: Db, token: string | undefined): Promise<SessionUser | undefined> {
   if (!token) return undefined;
   const res = await db.execute({
-    sql: `SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id
+    sql: `SELECT u.id, u.username, u.chess_com_username FROM sessions s JOIN users u ON u.id = s.user_id
           WHERE s.id = ? AND s.expires_at > ?`,
     args: [sha256(token), Date.now()],
   });
   const row = res.rows[0];
-  return row ? { id: String(row.id), username: String(row.username) } : undefined;
+  return row
+    ? {
+        id: String(row.id),
+        username: String(row.username),
+        chessComUsername: row.chess_com_username == null ? null : String(row.chess_com_username),
+      }
+    : undefined;
 }
 
 export async function deleteSession(db: Db, token: string | undefined): Promise<void> {
