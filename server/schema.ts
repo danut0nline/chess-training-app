@@ -695,3 +695,26 @@ export const endgameProgress = pgTable(
   },
   t => [primaryKey({ columns: [t.userId, t.challengeId] })],
 );
+
+export const chesscomGames = pgTable(
+  'chesscom_games',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    gameUrl: text('game_url').notNull(),
+    pgn: text('pgn').notNull(),
+    endTime: epochMs('end_time').notNull(),
+    timeClass: text('time_class').notNull(),
+    rated: integer('rated').notNull().default(0),
+    whiteUsername: text('white_username').notNull(),
+    whiteResult: text('white_result').notNull(),
+    blackUsername: text('black_username').notNull(),
+    blackResult: text('black_result').notNull(),
+    importedAt: epochMs('imported_at').notNull(),
+    analyzedAt: epochMs('analyzed_at'),
+  },
+  t => [
+    uniqueIndex('chesscom_games_user_game_url').on(t.userId, t.gameUrl),
+    index('idx_chesscom_games_user_end_time').on(t.userId, t.endTime),
+  ],
+);

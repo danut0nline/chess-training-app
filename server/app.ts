@@ -16,6 +16,7 @@ import { ratingRoutes } from './rating.ts';
 import { endgameRoutes } from './endgame.ts';
 import { tacticsRoutes } from './tacticsMetrics.ts';
 import { lichessBatchRefreshRoutes } from './lichessBatchRefresh.ts';
+import { chesscomRoutes } from './chesscom.ts';
 import {
   currentBatchRefreshHints,
   encodeBatchRefreshHints,
@@ -117,6 +118,16 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
 
   app.use('/api/lichess-batch/*', rateLimit({ windowMs: 60_000, max: 60 }));
 
+  // Chess.com import: browser fetches chess.com, then posts normalized games.
+  app.use('/api/chesscom/*', rateLimit({ windowMs: 60_000, max: 30 }));
+  app.use(
+    '/api/chesscom/*',
+    bodyLimit({
+      maxSize: 1024 * 1024,
+      onError: c => c.json({ error: 'Request body too large' }, 413),
+    }),
+  );
+
   app.get('/api/health', c => c.json({ ok: true }));
   app.route('/api/auth', authRoutes({ db, config, fetch }));
   app.route('/api/lichess-batch', lichessBatchRefreshRoutes({ db, config, fetch }));
@@ -128,6 +139,7 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
   app.route('/api/attacked-pieces', attackedPiecesRoutes({ db, config, fetch }));
   app.route('/api/rating', ratingRoutes({ db }));
   app.route('/api/endgame', endgameRoutes({ db, fetch }));
+  app.route('/api/chesscom', chesscomRoutes({ db }));
   app.route('/api/stats', statsRoutes({ db, config, fetch }));
   app.route('/api/tactics', tacticsRoutes({ db }));
   app.route('/api/tactics-metrics', tacticsRoutes({ db }));

@@ -18,7 +18,7 @@ const DIRECTIVES = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: https://lichess1.org",
   'media-src https://lichess1.org',
-  "connect-src 'self'",
+  "connect-src 'self' https://api.chess.com",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",

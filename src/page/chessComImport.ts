@@ -1,0 +1,284 @@
+import { h } from 'snabbdom';
+import { App } from '../app';
+import layout from '../view/layout';
+import { breadcrumbs } from '../view/breadcrumbs';
+import { errorMessage } from '../util';
+import { apiFetch } from '../auth';
+import { href } from '../view/util';
+import type {
+  ChessComImportedGame,
+  ChessComImportResponse,
+  ChessComListResponse,
+} from '../../shared/chesscom';
+
+interface ChessComArchiveList {
+  archives?: string[];
+}
+
+interface ChessComArchiveGame {
+  url?: string;
+  pgn?: string;
+  end_time?: number;
+  time_class?: string;
+  rated?: boolean;
+  white?: { username?: string; result?: string };
+  black?: { username?: string; result?: string };
+}
+
+interface ChessComArchiveResponse {
+  games?: ChessComArchiveGame[];
+}
+
+const THIRTY_DAYS_SECONDS = 30 * 24 * 60 * 60;
+
+const monthKey = (date: Date): string =>
+  `${date.getUTCFullYear()}/${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+
+const recentArchiveUrls = (archives: string[]): string[] => {
+  const now = new Date();
+  const prev = new Date(now.getTime() - THIRTY_DAYS_SECONDS * 1000);
+  const wanted = new Set([monthKey(now), monthKey(prev)]);
+  return archives.filter(url => {
+    const m = url.match(/\/games\/(\d{4})\/(\d{2})$/);
+    if (!m) return false;
+    return wanted.has(`${m[1]}/${m[2]}`);
+  });
+};
+
+const formatDate = (ms: number): string => {
+  try {
+    return new Date(ms).toLocaleString();
+  } catch {
+    return String(ms);
+  }
+};
+
+const resultLabel = (white: string, black: string, whiteResult: string, blackResult: string): string =>
+  `${white} (${whiteResult}) vs ${black} (${blackResult})`;
+
+export class ChessComImportPage {
+  readonly app: App;
+  games: ChessComImportedGame[] = [];
+  loading = true;
+  syncing = false;
+  error?: string;
+  status?: string;
+
+  constructor(app: App) {
+    this.app = app;
+    void this.load();
+  }
+
+  redraw = () => this.app.redraw(this.render());
+
+  private get username(): string | null {
+    return this.app.auth.me?.chessComUsername ?? null;
+  }
+
+  load = async () => {
+    this.loading = true;
+    this.error = undefined;
+    this.redraw();
+    try {
+      const res = await apiFetch('/api/chesscom/games');
+      const body = (await res.json().catch(() => ({}))) as Partial<ChessComListResponse> & { error?: string };
+      if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
+      this.games = Array.isArray(body.games) ? body.games : [];
+    } catch (err) {
+      this.error = errorMessage(err);
+    } finally {
+      this.loading = false;
+      this.redraw();
+    }
+  };
+
+  sync = async () => {
+    const username = this.username;
+    if (!username || this.syncing) return;
+    this.syncing = true;
+    this.error = undefined;
+    this.status = 'Fetching Chess.com archives...';
+    this.redraw();
+    try {
+      const cutoff = Math.floor(Date.now() / 1000) - THIRTY_DAYS_SECONDS;
+      const archivesRes = await fetch(
+        `https://api.chess.com/pub/player/${encodeURIComponent(username)}/games/archives`,
+        { headers: { Accept: 'application/json' } },
+      );
+      if (archivesRes.status === 404) {
+        throw new Error(`Chess.com user "${username}" was not found.`);
+      }
+      if (archivesRes.status === 429) {
+        throw new Error('Chess.com rate limit reached. Please wait a moment and try again.');
+      }
+      if (!archivesRes.ok) {
+        throw new Error(`Chess.com archives request failed (${archivesRes.status})`);
+      }
+      const archivesBody = (await archivesRes.json()) as ChessComArchiveList;
+      const archives = Array.isArray(archivesBody.archives) ? archivesBody.archives : [];
+      const urls = recentArchiveUrls(archives);
+      const games: ChessComArchiveGame[] = [];
+      for (const url of urls) {
+        this.status = `Fetching ${url.split('/').slice(-2).join('/')}...`;
+        this.redraw();
+        const res = await fetch(url, { headers: { Accept: 'application/json' } });
+        if (res.status === 429) {
+          throw new Error('Chess.com rate limit reached. Please wait a moment and try again.');
+        }
+        if (res.status === 404) {
+          throw new Error('Chess.com archive was not found.');
+        }
+        if (!res.ok) throw new Error(`Chess.com games request failed (${res.status})`);
+        const body = (await res.json()) as ChessComArchiveResponse;
+        if (Array.isArray(body.games)) games.push(...body.games);
+      }
+
+      const rapid = games.filter(
+        g =>
+          g.time_class === 'rapid' &&
+          typeof g.end_time === 'number' &&
+          g.end_time >= cutoff &&
+          typeof g.url === 'string' &&
+          typeof g.pgn === 'string' &&
+          typeof g.white?.username === 'string' &&
+          typeof g.white?.result === 'string' &&
+          typeof g.black?.username === 'string' &&
+          typeof g.black?.result === 'string',
+      );
+
+      const payload = rapid.map(g => ({
+        gameUrl: g.url as string,
+        pgn: g.pgn as string,
+        endTime: g.end_time as number,
+        timeClass: 'rapid',
+        rated: g.rated === true,
+        whiteUsername: g.white!.username as string,
+        whiteResult: g.white!.result as string,
+        blackUsername: g.black!.username as string,
+        blackResult: g.black!.result as string,
+      }));
+
+      this.status = `Importing ${payload.length} rapid game${payload.length === 1 ? '' : 's'}...`;
+      this.redraw();
+
+      const importRes = await apiFetch('/api/chesscom/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ games: payload }),
+      });
+      const importBody = (await importRes.json().catch(() => ({}))) as Partial<ChessComImportResponse> & {
+        error?: string;
+      };
+      if (!importRes.ok) throw new Error(importBody.error || `Import failed (${importRes.status})`);
+
+      const imported = typeof importBody.imported === 'number' ? importBody.imported : 0;
+      const skipped = typeof importBody.skipped === 'number' ? importBody.skipped : 0;
+      this.status = payload.length
+        ? `Synced ${payload.length} rapid games: ${imported} imported, ${skipped} skipped.`
+        : 'No rapid games found in the last 30 days.';
+      await this.load();
+      this.status = payload.length
+        ? `Synced ${payload.length} rapid games: ${imported} imported, ${skipped} skipped.`
+        : 'No rapid games found in the last 30 days.';
+    } catch (err) {
+      this.error = errorMessage(err);
+      this.status = undefined;
+    } finally {
+      this.syncing = false;
+      this.redraw();
+    }
+  };
+
+  render = () =>
+    layout(
+      this.app,
+      h('div', [
+        breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Chess.com games' }]),
+        h('h1.mt-3', 'Chess.com games'),
+        h('p.lead', 'Sync and review your last 30 days of Chess.com rapid games.'),
+
+        !this.username
+          ? h('div.alert.alert-warning', [
+              'No Chess.com username saved. ',
+              h('a', { attrs: href('/settings') }, 'Add one in Settings'),
+              ' to sync games.',
+            ])
+          : h('p.text-body-secondary', ['Saved Chess.com username: ', h('strong', this.username)]),
+
+        this.error ? h('div.alert.alert-danger.py-2', this.error) : undefined,
+        this.status ? h('div.alert.alert-info.py-2', this.status) : undefined,
+
+        h('div.mb-3', [
+          h(
+            'button.btn.btn-primary',
+            {
+              attrs: {
+                type: 'button',
+                ...(!this.username || this.syncing ? { disabled: 'disabled' } : {}),
+              },
+              on: { click: () => void this.sync() },
+            },
+            this.syncing ? 'Syncing...' : 'Sync last 30 days rapid games',
+          ),
+          ' ',
+          h(
+            'button.btn.btn-outline-secondary.ms-2',
+            {
+              attrs: {
+                type: 'button',
+                ...(this.loading ? { disabled: 'disabled' } : {}),
+              },
+              on: { click: () => void this.load() },
+            },
+            this.loading ? 'Loading...' : 'Refresh list',
+          ),
+        ]),
+
+        this.loading
+          ? h('p.text-body-secondary', 'Loading imported games...')
+          : this.games.length === 0
+            ? h('div.alert.alert-secondary', 'No imported rapid games yet.')
+            : h('div.table-responsive', [
+                h('table.table.table-sm.align-middle', [
+                  h('thead', [
+                    h('tr', [
+                      h('th', 'Date'),
+                      h('th', 'Players'),
+                      h('th', 'Rated'),
+                      h('th', 'Analysis'),
+                      h('th', 'Game'),
+                    ]),
+                  ]),
+                  h(
+                    'tbody',
+                    this.games.map(g =>
+                      h('tr', { key: g.id }, [
+                        h('td', formatDate(g.endTime)),
+                        h('td', resultLabel(g.whiteUsername, g.blackUsername, g.whiteResult, g.blackResult)),
+                        h('td', g.rated ? 'Yes' : 'No'),
+                        h('td', [
+                          g.analyzedAt
+                            ? h('span.badge.text-bg-success', 'Analyzed')
+                            : h('span.badge.text-bg-secondary', 'Not analyzed'),
+                        ]),
+                        h('td', [
+                          h(
+                            'a',
+                            {
+                              attrs: {
+                                href: g.gameUrl,
+                                target: '_blank',
+                                rel: 'noopener noreferrer',
+                              },
+                            },
+                            'Open',
+                          ),
+                        ]),
+                      ]),
+                    ),
+                  ),
+                ]),
+              ]),
+      ]),
+    );
+}
