@@ -18,6 +18,7 @@ import { tacticsRoutes } from './tacticsMetrics.ts';
 import { lichessBatchRefreshRoutes } from './lichessBatchRefresh.ts';
 import { chesscomRoutes } from './chesscom.ts';
 import { mistakeRoutes } from './mistakes.ts';
+import { lichessGamesRoutes } from './lichessGames.ts';
 import {
   currentBatchRefreshHints,
   encodeBatchRefreshHints,
@@ -142,6 +143,8 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
   app.route('/api/endgame', endgameRoutes({ db, fetch }));
   app.route('/api/chesscom', chesscomRoutes({ db }));
   app.route('/api/mistakes', mistakeRoutes({ db }));
+  app.use('/api/lichess-games/*', rateLimit({ windowMs: 60_000, max: 10 }));
+  app.route('/api/lichess-games', lichessGamesRoutes({ db, config, fetch }));
   app.route('/api/stats', statsRoutes({ db, config, fetch }));
   app.route('/api/tactics', tacticsRoutes({ db }));
   app.route('/api/tactics-metrics', tacticsRoutes({ db }));
