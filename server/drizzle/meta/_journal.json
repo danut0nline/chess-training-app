@@ -64,6 +64,13 @@
       "when": 1798340178000,
       "tag": "0008_chesscom_games",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798340179000,
+      "tag": "0009_chesscom_analyses",
+      "breakpoints": true
     }
   ]
 }
