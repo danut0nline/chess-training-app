@@ -20,6 +20,7 @@ const plan: DailyPlan = {
   ratingMax: 1600,
   settings: {
     review: 50,
+    reviewMistakes: 5,
     rating: 5,
     calculation: 5,
     blind: 5,
@@ -37,6 +38,7 @@ const plan: DailyPlan = {
     solved: 1,
     failed: 0,
     review: { total: 2, completed: 1, solved: 1, failed: 0 },
+    reviewMistakes: { total: 0, completed: 0, solved: 0, failed: 0 },
     rating: { total: 5, completed: 0, solved: 0, failed: 0 },
     calculation: { total: 5, completed: 0, solved: 0, failed: 0 },
     blind: { total: 5, completed: 0, solved: 0, failed: 0 },

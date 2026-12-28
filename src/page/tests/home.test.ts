@@ -39,6 +39,7 @@ const planCounts = (completed: number, total: number): DailyPlanCounts => ({
   solved: completed,
   failed: 0,
   review: { total, completed, solved: completed, failed: 0 },
+  reviewMistakes: emptySection(),
   rating: emptySection(),
   calculation: emptySection(),
   blind: emptySection(),

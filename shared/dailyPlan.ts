@@ -4,7 +4,14 @@ import type { HangingExercise, HangingExerciseType } from './hanging';
 import type { PuzzleAttemptInput, PuzzleResult, PuzzleRunItem, SectionCount } from './puzzle';
 import type { EndgameObjective, EndgameSide, GeneratedMaterialFamily } from './endgame';
 
-export type DailyPlanKind = 'review' | 'rating' | 'calculation' | 'blind' | 'hanging' | 'endgame';
+export type DailyPlanKind =
+  | 'review'
+  | 'reviewMistake'
+  | 'rating'
+  | 'calculation'
+  | 'blind'
+  | 'hanging'
+  | 'endgame';
 export type DailyPlanResult = PuzzleResult;
 export type DailyPlanMode = 'normal' | 'completeCalculation';
 
@@ -12,6 +19,7 @@ export type DailyPlanSectionCount = SectionCount;
 
 export interface DailyPlanCounts extends SectionCount {
   review: DailyPlanSectionCount;
+  reviewMistakes: DailyPlanSectionCount;
   rating: DailyPlanSectionCount;
   calculation: DailyPlanSectionCount;
   blind: DailyPlanSectionCount;
@@ -21,6 +29,7 @@ export interface DailyPlanCounts extends SectionCount {
 
 export interface DailyPlanSettings {
   review: number;
+  reviewMistakes: number;
   rating: number;
   calculation: number;
   blind: number;
@@ -88,6 +97,7 @@ export interface DailyPlanAttemptInput extends PuzzleAttemptInput {
 export const DAILY_PLAN_RANDOM_COUNT = 5;
 export const DEFAULT_DAILY_PLAN_SETTINGS: DailyPlanSettings = {
   review: 50,
+  reviewMistakes: 5,
   rating: DAILY_PLAN_RANDOM_COUNT,
   calculation: DAILY_PLAN_RANDOM_COUNT,
   blind: DAILY_PLAN_RANDOM_COUNT,

@@ -35,6 +35,7 @@ export const validateSettingsUpdate = (body: unknown): DailyPlanSettingsUpdate |
   const raw = b.settings as Record<string, unknown>;
   const values = {
     review: toInt(raw.review, 0),
+    reviewMistakes: toInt(raw.reviewMistakes, 0) ?? DEFAULT_DAILY_PLAN_SETTINGS.reviewMistakes,
     rating: toInt(raw.rating, 0),
     calculation: toInt(raw.calculation, 0),
     blind: toInt(raw.blind, 0),

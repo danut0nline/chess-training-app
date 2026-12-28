@@ -14,7 +14,7 @@ export const getPlan = async (db: Db, userId: string, planDate: string) => {
 
 export const getSettings = async (db: Db, userId: string): Promise<DailyPlanSettings> => {
   const res = await db.execute({
-    sql: `SELECT review_count, rating_count, calculation_count, blind_count, hanging_count,
+    sql: `SELECT review_count, review_mistakes_count, rating_count, calculation_count, blind_count, hanging_count,
                  endgame_enabled, endgame_material_family, endgame_side, endgame_objective
           FROM daily_plan_settings WHERE user_id = ?`,
     args: [userId],
@@ -23,6 +23,10 @@ export const getSettings = async (db: Db, userId: string): Promise<DailyPlanSett
   if (!row) return { ...DEFAULT_DAILY_PLAN_SETTINGS };
   return {
     review: Number(row.review_count),
+    reviewMistakes:
+      row.review_mistakes_count == null
+        ? DEFAULT_DAILY_PLAN_SETTINGS.reviewMistakes
+        : Number(row.review_mistakes_count),
     rating: Number(row.rating_count),
     calculation: Number(row.calculation_count),
     blind: Number(row.blind_count),
@@ -39,11 +43,12 @@ export const getSettings = async (db: Db, userId: string): Promise<DailyPlanSett
 export const saveSettings = async (db: Db, userId: string, settings: DailyPlanSettings): Promise<void> => {
   await db.execute({
     sql: `INSERT INTO daily_plan_settings
-            (user_id, review_count, rating_count, calculation_count, blind_count, hanging_count,
+            (user_id, review_count, review_mistakes_count, rating_count, calculation_count, blind_count, hanging_count,
              endgame_enabled, endgame_material_family, endgame_side, endgame_objective)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(user_id) DO UPDATE SET
             review_count = excluded.review_count,
+            review_mistakes_count = excluded.review_mistakes_count,
             rating_count = excluded.rating_count,
             calculation_count = excluded.calculation_count,
             blind_count = excluded.blind_count,
@@ -55,6 +60,7 @@ export const saveSettings = async (db: Db, userId: string, settings: DailyPlanSe
     args: [
       userId,
       settings.review,
+      settings.reviewMistakes,
       settings.rating,
       settings.calculation,
       settings.blind,
