@@ -31,9 +31,10 @@ Run every issue through the `team-orchestration` skill: each issue is a card wit
 5. **Integrator loop** - process each issue as it returns, not per wave, following `team-orchestration`'s review sequence:
    - move the card to Review, then independently verify against the exact reviewed ref: typecheck, full test suite (check the real exit code), per-file format check, code review, diff review, and security review when applicable
    - resolve or disposition findings with an owner before merging; push, open a PR with evidence, squash-merge
-   - move the card to Merged, update the board, clean up the worktree and branch
+   - move the card to Merged and update the board
+   - after confirming the PR is merged, remove every local worktree used for that issue, then delete its local feature branch and its remote feature branch if it still exists; check for uncommitted work first and preserve anything that must be kept
 6. **Conflicts**: a failed merge means rebase onto main, combine both sides, re-verify, force-with-lease, retry. Delegate large rebases back to the owning agent.
-7. **Close out**: verify main, audit every branch and worktree created during the fan-out (each merged, closed with a recorded reason, or blocked with an owner), delete merged worktrees and branches, consolidate architecture notes into project memory, report. A finished branch left unmerged fails close-out.
+7. **Close out**: verify main, audit every branch and worktree created during the fan-out (each merged, closed with a recorded reason, or blocked with an owner), remove all worktrees used for merged issues, and delete their local and remaining remote feature branches. Preserve the primary checkout, unrelated resources, uncommitted work that must be kept, and all resources for unmerged/active work. Consolidate architecture notes into project memory and report. A finished branch left unmerged fails close-out.
 
 ## Guardrails
 
@@ -41,6 +42,7 @@ Run every issue through the `team-orchestration` skill: each issue is a card wit
 - Always `git status` before pushing - uncommitted fixes are silently lost.
 - Pull main before branching follow-ups.
 - Never reuse another issue's branch or worktree, and never let a completed branch end without a PR or a recorded close reason.
+- Do not clean up a branch or worktree until its PR is confirmed merged; never remove unrelated resources or work for an unmerged PR.
 - Treat a merge API "method not allowed" as conflict-or-still-computing: retry, then rebase.
 - On Windows/CRLF checkouts, check only changed files (`prettier --check <files> --end-of-line auto`) and read exit codes via `$LASTEXITCODE`, not pipelines.
 - Use UTF-8-safe tooling when rewriting source files.

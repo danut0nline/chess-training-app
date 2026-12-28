@@ -118,7 +118,8 @@ Give every reviewer a worktree at the exact reviewed ref, or a binary patch, rat
 4. **Run agents**: each agent produces evidence and handoff notes, not just code.
 5. **Review on one ref**: verify tests/build, then run code review and the applicable focused security review in parallel against the same frozen ref. Re-review only when the ref changes, and only the changed hunks plus their callers. Resolve or disposition findings, then complete risk and content/product checks.
 6. **Merge deliberately**: one integrator resolves conflicts and updates the control pane or status artifact.
-7. **Extract reusable skill**: if the card pattern repeats, promote it into `skills/`.
+7. **Clean up after merge**: once the PR is confirmed merged, remove every local worktree used for that PR, then delete its local feature branch and its remote feature branch if it still exists. Check worktrees for uncommitted changes first and preserve anything that must be kept. Never remove the primary checkout, unrelated branches/worktrees, or resources for unmerged work.
+8. **Extract reusable skill**: if the card pattern repeats, promote it into `skills/`.
 
 ## Control Pane Requirements
 

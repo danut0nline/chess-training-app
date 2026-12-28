@@ -867,6 +867,50 @@ describe('daily plan api', () => {
     expect(duplicate.status).toBe(409);
   });
 
+  it('allows giving up a daily hanging exercise, reveals the answer, and records a failed result once', async () => {
+    const { app, db, cookie } = await setup();
+    const plan = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    const item = plan.items.find(candidate => candidate.kind === 'hanging')!;
+    await db.execute({
+      sql: `UPDATE daily_plan_items SET completed_at = ?, result = 'solved'
+            WHERE user_id = 'alice' AND plan_date = ? AND kind != 'hanging'`,
+      args: [Date.now(), DATE],
+    });
+
+    const givenUp = await postJson<{
+      correct: boolean;
+      gaveUp?: boolean;
+      answer?: HangingAnswer;
+      plan: DailyPlanSummary;
+    }>(app, cookie, '/api/daily-plan/hanging-attempts', {
+      date: DATE,
+      exerciseId: item.puzzleId,
+      giveUp: true,
+    });
+    expect(givenUp.correct).toBe(false);
+    expect(givenUp.gaveUp).toBe(true);
+    expect(givenUp.answer).toEqual(answerFor(item.hangingType!));
+    expect(givenUp.plan.counts.hanging).toMatchObject({ total: 5, completed: 1, solved: 0, failed: 1 });
+
+    const rows = await db.execute({
+      sql: `SELECT completed_at, result FROM daily_plan_items
+            WHERE user_id = 'alice' AND plan_date = ? AND puzzle_id = ? AND kind = 'hanging'`,
+      args: [DATE, item.puzzleId],
+    });
+    expect(String(rows.rows[0].result)).toBe('failed');
+    expect(Number(rows.rows[0].completed_at)).toBeGreaterThan(0);
+
+    const duplicate = await app.request(
+      'http://localhost/api/daily-plan/hanging-attempts',
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: DATE, exerciseId: item.puzzleId, giveUp: true }),
+      }),
+    );
+    expect(duplicate.status).toBe(409);
+  });
+
   it('records one attempt per item, queues failures, syncs to Lichess and completes the plan', async () => {
     const { app, db, state, cookie } = await setup();
     const now = Date.now();

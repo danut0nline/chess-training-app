@@ -23,7 +23,8 @@ export interface DailyPlanSettingsUpdate {
 export interface DailyHangingAttemptInput {
   date: string;
   exerciseId: string;
-  answer: HangingAnswer;
+  giveUp?: boolean;
+  answer?: HangingAnswer;
 }
 
 export const validateSettingsUpdate = (body: unknown): DailyPlanSettingsUpdate | { error: string } => {
@@ -99,6 +100,7 @@ export const validateHangingAttempt = (body: unknown): DailyHangingAttemptInput 
   const b = body as Record<string, unknown>;
   if (typeof b.date !== 'string' || !isValidPlanDate(b.date)) return { error: 'date must be YYYY-MM-DD' };
   if (typeof b.exerciseId !== 'string' || !b.exerciseId) return { error: 'exerciseId is required' };
+  if (b.giveUp === true) return { date: b.date, exerciseId: b.exerciseId, giveUp: true };
   if (typeof b.answer !== 'object' || b.answer === null) return { error: 'answer is required' };
   const answer = b.answer as Record<string, unknown>;
   if (answer.kind === 'moves') {

@@ -685,6 +685,30 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.redraw();
   };
 
+  giveUpPuzzle = async () => {
+    if (this.phase !== 'playing' || this.attemptSent || this.pendingAttempt || this.paused) return;
+    const session = this.session;
+    this.stopSolutionPlayback();
+    this.moveDeadlineAt = undefined;
+    this.pausedMoveRemainingMs = undefined;
+    this.stopTimer();
+    this.updateTimerText();
+    this.phase = 'solution';
+    const line = session?.solutionLine() ?? [];
+    this.solutionLine = line;
+    if (this.isBlind()) this.blindRevealed = true;
+    this.feedback = {
+      kind: 'danger',
+      text: 'You gave up - puzzle failed. It has been added to your review queue.',
+    };
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    if (session) this.playSolution(session.solutionStartFen(), line);
+    this.redraw();
+    const pending = this.postAttempt('failed');
+    this.pendingAttempt = pending;
+    await pending;
+  };
+
   giveUpBlindPuzzle = async () => {
     if (!this.isBlind() || this.phase !== 'playing' || this.attemptSent || this.pendingAttempt) return;
     this.phase = 'choice';
