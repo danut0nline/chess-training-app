@@ -110,13 +110,33 @@ const toGameDetail = (row: Record<string, unknown>): ChessComGameDetail => ({
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value);
 
+const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0;
+
 const isSideSummary = (value: unknown): value is SideSummary => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const r = value as Record<string, unknown>;
-  return [r.best, r.good, r.inaccuracy, r.mistake, r.blunder].every(
-    n => typeof n === 'number' && Number.isInteger(n) && n >= 0,
+  return (
+    [r.best, r.good, r.inaccuracy, r.mistake, r.blunder].every(isCount) &&
+    (r.brilliant === undefined || isCount(r.brilliant)) &&
+    (r.sharp === undefined || isCount(r.sharp))
   );
 };
+
+const normalizeSideSummary = (value: SideSummary): SideSummary => ({
+  brilliant: value.brilliant ?? 0,
+  sharp: value.sharp ?? 0,
+  best: value.best,
+  good: value.good,
+  inaccuracy: value.inaccuracy,
+  mistake: value.mistake,
+  blunder: value.blunder,
+});
+
+const normalizeSummary = (value: GameAnalysisSummary): GameAnalysisSummary => ({
+  ...value,
+  white: normalizeSideSummary(value.white),
+  black: normalizeSideSummary(value.black),
+});
 
 const isSummary = (value: unknown): value is GameAnalysisSummary => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -134,6 +154,8 @@ const isMoveAnalysis = (value: unknown): value is MoveAnalysis => {
   const r = value as Record<string, unknown>;
   const classification = r.classification;
   if (
+    classification !== 'brilliant' &&
+    classification !== 'sharp' &&
     classification !== 'best' &&
     classification !== 'good' &&
     classification !== 'inaccuracy' &&
@@ -165,7 +187,12 @@ const parseSaveBody = (body: unknown): SaveChessComAnalysisRequest | null => {
   if (!Array.isArray(r.moves) || r.moves.length > MAX_ANALYSIS_MOVES) return null;
   if (!r.moves.every(isMoveAnalysis)) return null;
   if (!isSummary(r.summary)) return null;
-  return { engine, depth, moves: r.moves as MoveAnalysis[], summary: r.summary };
+  return {
+    engine,
+    depth,
+    moves: r.moves as MoveAnalysis[],
+    summary: normalizeSummary(r.summary),
+  };
 };
 
 const toAnalysis = (row: Record<string, unknown>, gameId: string): ChessComGameAnalysis | null => {
@@ -178,7 +205,7 @@ const toAnalysis = (row: Record<string, unknown>, gameId: string): ChessComGameA
       engine: String(row.engine),
       depth: Number(row.depth),
       analyzedAt: Number(row.analyzed_at),
-      summary: parsed.summary,
+      summary: normalizeSummary(parsed.summary),
       moves: parsed.moves as MoveAnalysis[],
     };
   } catch {

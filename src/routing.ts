@@ -158,7 +158,7 @@ export default function (app: App) {
         ),
     ),
   );
-  page('/endpoint/chesscom', _ =>
+  page('/endpoint/games', _ =>
     withAuth(
       () =>
         void load(import('./page/chessComImport'), ({ ChessComImportPage }) =>
@@ -166,7 +166,7 @@ export default function (app: App) {
         ),
     ),
   );
-  page('/endpoint/chesscom/games/:id', ctx =>
+  page('/endpoint/games/:id', ctx =>
     withAuth(
       () =>
         void load(import('./page/chessComGame'), ({ ChessComGamePage }) =>
@@ -174,6 +174,8 @@ export default function (app: App) {
         ),
     ),
   );
+  page('/endpoint/chesscom', _ => page.redirect('/endpoint/games'));
+  page('/endpoint/chesscom/games/:id', ctx => page.redirect(`/endpoint/games/${ctx.params.id}`));
   page('/settings', _ =>
     withAuth(
       () => void load(import('./page/settings'), ({ SettingsPage }) => new SettingsPage(app).redraw()),

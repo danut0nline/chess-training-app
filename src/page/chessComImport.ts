@@ -1,10 +1,14 @@
 import { h } from 'snabbdom';
+import { Chess } from 'chess.js';
 import { App } from '../app';
 import layout from '../view/layout';
 import { breadcrumbs } from '../view/breadcrumbs';
 import { errorMessage } from '../util';
 import { apiFetch } from '../auth';
 import { href } from '../view/util';
+import { StockfishEngine, DEFAULT_ANALYSIS_DEPTH, STOCKFISH_NAME } from '../chesscom/engine';
+import { analyzePgnMoves } from '../../shared/chesscomAnalysis';
+import type { ChessComAnalysisResponse, EngineEval } from '../../shared/chesscomAnalysis';
 import type {
   ChessComImportedGame,
   ChessComImportResponse,
@@ -20,6 +24,7 @@ interface ChessComArchiveGame {
   pgn?: string;
   end_time?: number;
   time_class?: string;
+  rules?: string;
   rated?: boolean;
   white?: { username?: string; result?: string };
   black?: { username?: string; result?: string };
@@ -63,13 +68,23 @@ export class ChessComImportPage {
   syncing = false;
   error?: string;
   status?: string;
+  bgStatus?: string;
+  bgRunning = false;
+  private bgStopAfterCurrent = false;
+  private bgFailedIds = new Set<string>();
+  private bgSkipped = 0;
+  private destroyed = false;
+  private engine?: StockfishEngine;
 
   constructor(app: App) {
     this.app = app;
     void this.load();
   }
 
-  redraw = () => this.app.redraw(this.render());
+  redraw = () => {
+    if (this.destroyed) return;
+    this.app.redraw(this.render());
+  };
 
   private get username(): string | null {
     return this.app.auth.me?.chessComUsername ?? null;
@@ -90,6 +105,7 @@ export class ChessComImportPage {
       this.loading = false;
       this.redraw();
     }
+    if (!this.destroyed && !this.syncing) void this.runBackgroundQueue();
   };
 
   sync = async () => {
@@ -133,9 +149,10 @@ export class ChessComImportPage {
         if (Array.isArray(body.games)) games.push(...body.games);
       }
 
-      const rapid = games.filter(
+      const eligible = games.filter(
         g =>
-          g.time_class === 'rapid' &&
+          (g.time_class === 'rapid' || g.time_class === 'daily') &&
+          (g.rules ?? 'chess') === 'chess' &&
           typeof g.end_time === 'number' &&
           g.end_time >= cutoff &&
           typeof g.url === 'string' &&
@@ -146,11 +163,11 @@ export class ChessComImportPage {
           typeof g.black?.result === 'string',
       );
 
-      const payload = rapid.map(g => ({
+      const payload = eligible.map(g => ({
         gameUrl: g.url as string,
         pgn: g.pgn as string,
         endTime: g.end_time as number,
-        timeClass: 'rapid',
+        timeClass: g.time_class as string,
         rated: g.rated === true,
         whiteUsername: g.white!.username as string,
         whiteResult: g.white!.result as string,
@@ -158,7 +175,7 @@ export class ChessComImportPage {
         blackResult: g.black!.result as string,
       }));
 
-      this.status = `Importing ${payload.length} rapid game${payload.length === 1 ? '' : 's'}...`;
+      this.status = `Importing ${payload.length} game${payload.length === 1 ? '' : 's'}...`;
       this.redraw();
 
       const importRes = await apiFetch('/api/chesscom/import', {
@@ -174,12 +191,13 @@ export class ChessComImportPage {
       const imported = typeof importBody.imported === 'number' ? importBody.imported : 0;
       const skipped = typeof importBody.skipped === 'number' ? importBody.skipped : 0;
       this.status = payload.length
-        ? `Synced ${payload.length} rapid games: ${imported} imported, ${skipped} skipped.`
-        : 'No rapid games found in the last 30 days.';
+        ? `Synced ${payload.length} games: ${imported} imported, ${skipped} skipped.`
+        : 'No rapid or daily games found in the last 30 days.';
       await this.load();
       this.status = payload.length
-        ? `Synced ${payload.length} rapid games: ${imported} imported, ${skipped} skipped.`
-        : 'No rapid games found in the last 30 days.';
+        ? `Synced ${payload.length} games: ${imported} imported, ${skipped} skipped.`
+        : 'No rapid or daily games found in the last 30 days.';
+      void this.runBackgroundQueue();
     } catch (err) {
       this.error = errorMessage(err);
       this.status = undefined;
@@ -189,98 +207,206 @@ export class ChessComImportPage {
     }
   };
 
+  private analyzeGame = async (game: ChessComImportedGame): Promise<boolean> => {
+    this.bgStatus = `Analyzing ${game.whiteUsername} vs ${game.blackUsername}...`;
+    this.redraw();
+    const engine =
+      this.engine ?? new StockfishEngine(`${import.meta.env.BASE_URL}stockfish/stockfish-19-lite-single.js`);
+    this.engine = engine;
+    try {
+      const chess = new Chess();
+      chess.loadPgn(game.pgn);
+      const history = chess.history({ verbose: true });
+      // Games can start from a custom position (SetUp/FEN headers).
+      const startFen = chess.header().FEN;
+      const replay = startFen ? new Chess(startFen) : new Chess();
+      const positions: string[] = [replay.fen()];
+      for (const m of history) {
+        replay.move({ from: m.from, to: m.to, promotion: m.promotion });
+        positions.push(replay.fen());
+      }
+      const evals: EngineEval[] = [];
+      const total = positions.length;
+      for (let i = 0; i < total; i++) {
+        this.bgStatus = `Analyzing ${game.whiteUsername} vs ${game.blackUsername} (${i + 1}/${total})...`;
+        this.redraw();
+        const ev = await engine.evaluate(positions[i]!, DEFAULT_ANALYSIS_DEPTH);
+        evals.push(ev);
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
+      }
+      const { moves, summary } = analyzePgnMoves(game.pgn, evals, DEFAULT_ANALYSIS_DEPTH);
+      const payload = {
+        engine: STOCKFISH_NAME,
+        depth: DEFAULT_ANALYSIS_DEPTH,
+        moves,
+        summary,
+      };
+      const saveRes = await apiFetch(`/api/chesscom/games/${encodeURIComponent(game.id)}/analysis`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const saveBody = (await saveRes.json().catch(() => ({}))) as ChessComAnalysisResponse & {
+        error?: string;
+      };
+      if (!saveRes.ok || !saveBody.analysis) {
+        throw new Error(saveBody.error || `Failed to save analysis (${saveRes.status})`);
+      }
+      const analyzedAt = saveBody.analysis.analyzedAt;
+      this.games = this.games.map(g => (g.id === game.id ? { ...g, analyzedAt } : g));
+      return true;
+    } finally {
+      // no-op
+    }
+  };
+
+  runBackgroundQueue = async () => {
+    if (this.bgRunning || this.destroyed || this.syncing) return;
+    const pending = () => this.games.find(g => !g.analyzedAt && g.pgn && !this.bgFailedIds.has(g.id));
+    if (!pending()) return;
+    this.bgRunning = true;
+    this.bgStopAfterCurrent = false;
+    this.error = undefined;
+    this.redraw();
+    try {
+      while (!this.destroyed && !this.bgStopAfterCurrent) {
+        const next = pending();
+        if (!next) break;
+        try {
+          await this.analyzeGame(next);
+        } catch {
+          // Skip games that cannot be analyzed and continue with the next one.
+          this.bgFailedIds.add(next.id);
+          this.bgSkipped++;
+        }
+      }
+    } finally {
+      this.engine?.destroy();
+      this.engine = undefined;
+      this.bgRunning = false;
+      if (!this.destroyed) {
+        const remaining = this.games.filter(g => !g.analyzedAt && !this.bgFailedIds.has(g.id)).length;
+        const skipped = this.bgSkipped ? ` Skipped ${this.bgSkipped} game(s) with errors.` : '';
+        this.bgStatus = this.bgStopAfterCurrent
+          ? 'Background analysis paused.'
+          : remaining === 0
+            ? `Background analysis complete.${skipped}`
+            : skipped
+              ? `Background analysis paused.${skipped}`
+              : undefined;
+        this.redraw();
+      }
+    }
+  };
+
   render = () =>
     layout(
       this.app,
-      h('div', [
-        breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Chess.com games' }]),
-        h('h1.mt-3', 'Chess.com games'),
-        h('p.lead', 'Sync and review your last 30 days of Chess.com rapid games.'),
-
-        !this.username
-          ? h('div.alert.alert-warning', [
-              'No Chess.com username saved. ',
-              h('a', { attrs: href('/settings') }, 'Add one in Settings'),
-              ' to sync games.',
-            ])
-          : h('p.text-body-secondary', ['Saved Chess.com username: ', h('strong', this.username)]),
-
-        this.error ? h('div.alert.alert-danger.py-2', this.error) : undefined,
-        this.status ? h('div.alert.alert-info.py-2', this.status) : undefined,
-
-        h('div.mb-3', [
-          h(
-            'button.btn.btn-primary',
-            {
-              attrs: {
-                type: 'button',
-                ...(!this.username || this.syncing ? { disabled: 'disabled' } : {}),
-              },
-              on: { click: () => void this.sync() },
+      h(
+        'div',
+        {
+          hook: {
+            destroy: () => {
+              this.destroyed = true;
+              this.bgStopAfterCurrent = true;
+              // Finish current analysis, then stop before next (no engine destroy here).
             },
-            this.syncing ? 'Syncing...' : 'Sync last 30 days rapid games',
-          ),
-          ' ',
-          h(
-            'button.btn.btn-outline-secondary.ms-2',
-            {
-              attrs: {
-                type: 'button',
-                ...(this.loading ? { disabled: 'disabled' } : {}),
-              },
-              on: { click: () => void this.load() },
-            },
-            this.loading ? 'Loading...' : 'Refresh list',
-          ),
-        ]),
+          },
+        },
+        [
+          breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Games' }]),
+          h('h1.mt-3', 'Games'),
+          h('p.lead', 'Sync and review your last 30 days of Chess.com rapid and daily games.'),
 
-        this.loading
-          ? h('p.text-body-secondary', 'Loading imported games...')
-          : this.games.length === 0
-            ? h('div.alert.alert-secondary', 'No imported rapid games yet.')
-            : h('div.table-responsive', [
-                h('table.table.table-sm.align-middle', [
-                  h('thead', [
-                    h('tr', [
-                      h('th', 'Date'),
-                      h('th', 'Players'),
-                      h('th', 'Rated'),
-                      h('th', 'Analysis'),
-                      h('th', 'Game'),
-                    ]),
-                  ]),
-                  h(
-                    'tbody',
-                    this.games.map(g =>
-                      h('tr', { key: g.id }, [
-                        h('td', formatDate(g.endTime)),
-                        h('td', resultLabel(g.whiteUsername, g.blackUsername, g.whiteResult, g.blackResult)),
-                        h('td', g.rated ? 'Yes' : 'No'),
-                        h('td', [
-                          g.analyzedAt
-                            ? h('span.badge.text-bg-success', 'Analyzed')
-                            : h('span.badge.text-bg-secondary', 'Not analyzed'),
-                        ]),
-                        h('td', [
-                          h('a', { attrs: href(`/endpoint/chesscom/games/${g.id}`) }, 'Review'),
-                          ' ',
-                          h(
-                            'a.text-body-secondary.small',
-                            {
-                              attrs: {
-                                href: g.gameUrl,
-                                target: '_blank',
-                                rel: 'noopener noreferrer',
-                              },
-                            },
-                            'Chess.com',
-                          ),
-                        ]),
+          !this.username
+            ? h('div.alert.alert-warning', [
+                'No Chess.com username saved. ',
+                h('a', { attrs: href('/settings') }, 'Add one in Settings'),
+                ' to sync games.',
+              ])
+            : h('p.text-body-secondary', ['Saved Chess.com username: ', h('strong', this.username)]),
+
+          this.error ? h('div.alert.alert-danger.py-2', this.error) : undefined,
+          this.status ? h('div.alert.alert-info.py-2', this.status) : undefined,
+          this.bgStatus ? h('div.alert.alert-secondary.py-2', this.bgStatus) : undefined,
+
+          h('div.mb-3', [
+            h(
+              'button.btn.btn-primary',
+              {
+                attrs: {
+                  type: 'button',
+                  ...(!this.username || this.syncing ? { disabled: 'disabled' } : {}),
+                },
+                on: { click: () => void this.sync() },
+              },
+              this.syncing ? 'Syncing...' : 'Sync last 30 days games',
+            ),
+            ' ',
+            h(
+              'button.btn.btn-outline-secondary.ms-2',
+              {
+                attrs: {
+                  type: 'button',
+                  ...(this.loading ? { disabled: 'disabled' } : {}),
+                },
+                on: { click: () => void this.load() },
+              },
+              this.loading ? 'Loading...' : 'Refresh list',
+            ),
+          ]),
+
+          this.loading
+            ? h('p.text-body-secondary', 'Loading imported games...')
+            : this.games.length === 0
+              ? h('div.alert.alert-secondary', 'No imported games yet.')
+              : h('div.table-responsive', [
+                  h('table.table.table-sm.align-middle', [
+                    h('thead', [
+                      h('tr', [
+                        h('th', 'Date'),
+                        h('th', 'Players'),
+                        h('th', 'Rated'),
+                        h('th', 'Analysis'),
+                        h('th', 'Game'),
                       ]),
+                    ]),
+                    h(
+                      'tbody',
+                      this.games.map(g =>
+                        h('tr', { key: g.id }, [
+                          h('td', formatDate(g.endTime)),
+                          h(
+                            'td',
+                            resultLabel(g.whiteUsername, g.blackUsername, g.whiteResult, g.blackResult),
+                          ),
+                          h('td', g.rated ? 'Yes' : 'No'),
+                          h('td', [
+                            g.analyzedAt
+                              ? h('span.badge.text-bg-success', 'Analyzed')
+                              : h('span.badge.text-bg-secondary', 'Not analyzed'),
+                          ]),
+                          h('td', [
+                            h('a', { attrs: href(`/endpoint/games/${g.id}`) }, 'Review'),
+                            ' ',
+                            h(
+                              'a.text-body-secondary.small',
+                              {
+                                attrs: {
+                                  href: g.gameUrl,
+                                  target: '_blank',
+                                  rel: 'noopener noreferrer',
+                                },
+                              },
+                              'Chess.com',
+                            ),
+                          ]),
+                        ]),
+                      ),
                     ),
-                  ),
+                  ]),
                 ]),
-              ]),
-      ]),
+        ],
+      ),
     );
 }

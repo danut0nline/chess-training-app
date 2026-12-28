@@ -123,6 +123,57 @@ describe('chesscom analysis logic', () => {
     expect(summary.accuracyWhite).toBeGreaterThan(0);
     expect(summary.accuracyBlack).toBeLessThan(summary.accuracyWhite);
   });
+
+  it('analyzes games that start from a preconfigured position (SetUp/FEN)', () => {
+    const pgn = [
+      '[Event "Thematic"]',
+      '[SetUp "1"]',
+      '[FEN "rnbqkb1r/pppp1ppp/8/4p3/2B1n3/2N5/PPPP1PPP/R1BQK1NR w KQkq - 0 4"]',
+      '[Result "1-0"]',
+      '',
+      '4. Qh5 Nd6 1-0',
+      '',
+    ].join('\n');
+    const evals: EngineEval[] = [
+      { cp: 30, mate: null, bestUci: 'd1h5' },
+      { cp: 20, mate: null, bestUci: 'e4d6' },
+      { cp: 25, mate: null, bestUci: 'g1f3' },
+    ];
+
+    const { moves } = analyzePgnMoves(pgn, evals, 12);
+    expect(moves).toHaveLength(2);
+    expect(moves[0]!.san).toBe('Qh5');
+    expect(moves[0]!.uci).toBe('d1h5');
+    expect(moves[0]!.fenBefore).toBe('rnbqkb1r/pppp1ppp/8/4p3/2B1n3/2N5/PPPP1PPP/R1BQK1NR w KQkq - 0 4');
+    expect(moves[1]!.san).toBe('Nd6');
+  });
+
+  it('marks a winning sacrifice as brilliant and a forcing best move as sharp', () => {
+    const pgn = '[Event "Tactics"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 3. Nxe5 Nxe5 *\n';
+    const evals: EngineEval[] = [
+      { cp: 20, mate: null, bestUci: 'e2e4' }, // 1. e4
+      { cp: -20, mate: null, bestUci: 'e7e5' }, // 1... e5
+      { cp: 20, mate: null, bestUci: 'g1f3' }, // 2. Nf3
+      { cp: -20, mate: null, bestUci: 'b8c6' }, // 2... Nc6
+      { cp: 500, mate: null, bestUci: 'f3e5' }, // before 3. Nxe5
+      { cp: -200, mate: null, bestUci: 'c6e5' }, // after 3. Nxe5 (white +2.0, knight en prise)
+      { cp: 250, mate: null, bestUci: 'd2d4' }, // after 3... Nxe5
+    ];
+
+    const { moves, summary } = analyzePgnMoves(pgn, evals, 12);
+    const sacrifice = moves[4]!; // 3. Nxe5
+    expect(sacrifice.san).toBe('Nxe5');
+    expect(sacrifice.classification).toBe('brilliant');
+    expect(sacrifice.keyMoment).toBe(true);
+
+    const recapture = moves[5]!; // 3... Nxe5 (capture of a piece by the best move)
+    expect(recapture.san).toBe('Nxe5');
+    expect(recapture.classification).toBe('sharp');
+    expect(recapture.keyMoment).toBe(false);
+
+    expect(summary.white.brilliant).toBe(1);
+    expect(summary.black.sharp).toBe(1);
+  });
 });
 
 describe('chesscom analysis persistence', () => {
@@ -159,8 +210,8 @@ describe('chesscom analysis persistence', () => {
       summary: {
         accuracyWhite: 98.5,
         accuracyBlack: 40.1,
-        white: { best: 4, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
-        black: { best: 1, good: 1, inaccuracy: 0, mistake: 0, blunder: 1 },
+        white: { brilliant: 0, sharp: 0, best: 4, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
+        black: { brilliant: 0, sharp: 0, best: 1, good: 1, inaccuracy: 0, mistake: 0, blunder: 1 },
       },
       moves: [
         {

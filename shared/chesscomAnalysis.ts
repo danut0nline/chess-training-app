@@ -1,6 +1,13 @@
 import { Chess } from 'chess.js';
 
-export type MoveClassification = 'best' | 'good' | 'inaccuracy' | 'mistake' | 'blunder';
+export type MoveClassification =
+  | 'brilliant'
+  | 'sharp'
+  | 'best'
+  | 'good'
+  | 'inaccuracy'
+  | 'mistake'
+  | 'blunder';
 
 export interface EngineEval {
   /** Centipawns from side-to-move perspective. */
@@ -32,6 +39,8 @@ export interface MoveAnalysis {
 }
 
 export interface SideSummary {
+  brilliant: number;
+  sharp: number;
   best: number;
   good: number;
   inaccuracy: number;
@@ -113,9 +122,22 @@ export const classifyWinLoss = (winLoss: number): MoveClassification => {
 };
 
 export const isKeyMoment = (classification: MoveClassification, winLoss: number): boolean =>
-  classification === 'blunder' || classification === 'mistake' || winLoss >= 15;
+  classification === 'brilliant' ||
+  classification === 'blunder' ||
+  classification === 'mistake' ||
+  winLoss >= 15;
 
-const emptySide = (): SideSummary => ({ best: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 });
+const emptySide = (): SideSummary => ({
+  brilliant: 0,
+  sharp: 0,
+  best: 0,
+  good: 0,
+  inaccuracy: 0,
+  mistake: 0,
+  blunder: 0,
+});
+
+const PIECE_VALUES: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 99 };
 
 const clamp = (v: number, min: number, max: number): number => Math.max(min, Math.min(max, v));
 
@@ -139,12 +161,18 @@ export const analyzePgnMoves = (
   const chess = new Chess();
   chess.loadPgn(pgn);
   const history = chess.history({ verbose: true });
-  const replay = new Chess();
+  // Games can start from a custom position (SetUp/FEN headers).
+  const startFen = chess.header().FEN;
+  const replay = startFen ? new Chess(startFen) : new Chess();
   const fensBefore: string[] = [];
   const fensAfter: string[] = [];
   const sans: string[] = [];
   const ucis: string[] = [];
   const movers: Array<'w' | 'b'> = [];
+  const givesCheck: boolean[] = [];
+  const capturedValues: number[] = [];
+  const movedValues: number[] = [];
+  const capturableAfter: boolean[] = [];
 
   for (const move of history) {
     fensBefore.push(replay.fen());
@@ -154,6 +182,14 @@ export const analyzePgnMoves = (
     sans.push(played.san);
     ucis.push(played.from + played.to + (played.promotion ?? ''));
     fensAfter.push(replay.fen());
+
+    // Features used for brilliant/sharp detection (Lichess-style heuristics).
+    givesCheck.push(replay.isCheck());
+    capturedValues.push(played.captured ? (PIECE_VALUES[played.captured] ?? 0) : 0);
+    movedValues.push(PIECE_VALUES[played.promotion ?? played.piece] ?? 0);
+    capturableAfter.push(
+      replay.moves({ verbose: true }).some(reply => reply.to === played.to && Boolean(reply.captured)),
+    );
   }
 
   const needed = history.length + 1;
@@ -176,15 +212,31 @@ export const analyzePgnMoves = (
 
     // If played move is engine best move, treat as zero loss.
     const playedUci = ucis[i]!;
+    const playedIsBest = isSameUci(before.bestUci, playedUci);
     let winLoss = 0;
-    if (!isSameUci(before.bestUci, playedUci)) {
+    if (!playedIsBest) {
       const bestWin = winPercentWhite(bestWhite.cp, bestWhite.mate);
       const actualWin = winPercentWhite(actualWhite.cp, actualWhite.mate);
       winLoss = mover === 'w' ? bestWin - actualWin : actualWin - bestWin;
       winLoss = Math.max(0, Math.round(winLoss * 10) / 10);
     }
 
-    const classification = isSameUci(before.bestUci, playedUci) ? 'best' : classifyWinLoss(winLoss);
+    let classification: MoveClassification;
+    if (playedIsBest) {
+      const moverWinning =
+        mover === 'w'
+          ? (actualWhite.mate !== null && actualWhite.mate > 0) ||
+            (actualWhite.cp !== null && actualWhite.cp >= 150)
+          : (actualWhite.mate !== null && actualWhite.mate < 0) ||
+            (actualWhite.cp !== null && actualWhite.cp <= -150);
+      const isSacrifice = capturableAfter[i] === true && (movedValues[i] ?? 0) >= 3;
+      const isForcing = givesCheck[i] === true || (capturedValues[i] ?? 0) >= 3 || ucis[i]!.length > 4;
+      if (isSacrifice && moverWinning) classification = 'brilliant';
+      else if (isForcing) classification = 'sharp';
+      else classification = 'best';
+    } else {
+      classification = classifyWinLoss(winLoss);
+    }
     const key = isKeyMoment(classification, winLoss);
 
     const bucket = mover === 'w' ? white : black;
