@@ -768,6 +768,12 @@ describe('Lichess puzzle rating cache', () => {
     expect(stored.rows).toHaveLength(1);
 
     state.accountRating = 1600;
+    // Keep the invalidation inside the debounce window even on slow CI runners.
+    await db.execute({
+      sql: `UPDATE lichess_cache_leases SET invalidated_at = ?
+            WHERE user_id = ? AND resource = 'rating'`,
+      args: [Date.now(), 'alice'],
+    });
     const third = await app.request('http://localhost/api/auth/puzzle-rating', authed(cookie));
     expect(await jsonOf<{ rating?: number }>(third)).toEqual({ rating: 1512 });
     // The submission debounce blocks an immediate background fetch.
