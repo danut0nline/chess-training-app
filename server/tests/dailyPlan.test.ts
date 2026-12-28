@@ -818,6 +818,86 @@ describe('daily plan api', () => {
     });
   });
 
+  it('includes due review-mistake puzzles in daily plan and schedules repetition on attempt', async () => {
+    const { app, db, cookie } = await setup();
+    const now = Date.now();
+    await addPuzzle(db, 'mistake-p1', 1500, 'fork');
+    await db.execute({
+      sql: `INSERT INTO game_mistake_puzzles
+              (id, user_id, source, source_game_id, game_url, ply, classification, played_san, played_uci, best_uci, fen_before, puzzle_id, created_at)
+            VALUES (?, 'alice', 'chesscom', 'game-1', 'https://chess.com/game/live/1', 12, 'blunder', 'Qh5', 'd1h5', 'a1a2', 'rk6/8/8/8/8/8/8/6K1 w - - 0 1', 'mistake-p1', ?)`,
+      args: ['gmp-1', now],
+    });
+    await addReviewCard(db, 'alice', 'mistake-p1', now - 1000, now);
+    await addReviewCard(db, 'alice', 'p1', now - 1000, now);
+
+    const invalid = await app.request(
+      'http://localhost/api/daily-plan/settings',
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: DATE,
+          settings: { review: 1, reviewMistakes: 51, rating: 0, calculation: 0, blind: 0, hanging: 0 },
+        }),
+      }),
+    );
+    expect(invalid.status).toBe(422);
+
+    const saved = await postJson<{ plan: DailyPlan; appliedToCurrentPlan: boolean }>(
+      app,
+      cookie,
+      '/api/daily-plan/settings',
+      {
+        date: DATE,
+        settings: {
+          review: 1,
+          reviewMistakes: 1,
+          rating: 0,
+          calculation: 0,
+          blind: 0,
+          hanging: 0,
+          endgameEnabled: false,
+        },
+      },
+    );
+    expect(saved.plan.settings.reviewMistakes).toBe(1);
+    expect(saved.plan.counts.reviewMistakes).toMatchObject({ total: 1, completed: 0 });
+    expect(saved.plan.counts.review).toMatchObject({ total: 1, completed: 0 });
+    expect(saved.plan.items.map(item => ({ kind: item.kind, puzzleId: item.puzzleId }))).toEqual([
+      { kind: 'reviewMistake', puzzleId: 'mistake-p1' },
+      { kind: 'review', puzzleId: 'p1' },
+    ]);
+
+    const next = await getJson<DailyPlanNext>(app, cookie, `/api/daily-plan/next?date=${DATE}`);
+    expect(next.puzzle).toMatchObject({ id: 'mistake-p1', kind: 'reviewMistake' });
+
+    const summary = await postJson<DailyPlanSummary>(app, cookie, '/api/daily-plan/attempts', {
+      date: DATE,
+      puzzleId: 'mistake-p1',
+      durationMs: 1000,
+      result: 'solved',
+      movesPlayed: 1,
+      moves: USER_MOVES,
+    });
+    expect(summary.counts.reviewMistakes).toMatchObject({ total: 1, completed: 1, solved: 1 });
+
+    const card = await db.execute(
+      `SELECT * FROM review_cards WHERE user_id = 'alice' AND puzzle_id = 'mistake-p1'`,
+    );
+    expect(Number(card.rows[0].due_at)).toBeGreaterThan(now + DAY_MS - 5000);
+    expect(Number(card.rows[0].reps)).toBe(2);
+
+    const refreshed = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    expect(refreshed.counts.reviewMistakes.completed).toBe(1);
+    expect(refreshed.items[0]).toMatchObject({
+      puzzleId: 'mistake-p1',
+      kind: 'reviewMistake',
+      completed: true,
+      result: 'solved',
+    });
+  });
+
   it('validates daily hanging answers, records completion once, and keeps answers server-side', async () => {
     const { app, db, cookie } = await setup();
     const plan = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
