@@ -1170,6 +1170,7 @@ describe('Lichess stats dashboard', () => {
     const next = await nextPuzzle(app, cookie, run.id);
     const attempt = await postAttempt(app, cookie, run.id, next.puzzle!, 'solved');
     expect(attempt.status).toBe(200);
+    await waitForPendingSubmissionFlushes(db, 'alice');
     expect(state.activityCalls).toHaveLength(1);
 
     const cached = await jsonOf<LichessPuzzleActivity[]>(
