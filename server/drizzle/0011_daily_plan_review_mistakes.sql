@@ -1,0 +1,1 @@
+ALTER TABLE "daily_plan_settings" ADD COLUMN IF NOT EXISTS "review_mistakes_count" integer DEFAULT 5 NOT NULL;

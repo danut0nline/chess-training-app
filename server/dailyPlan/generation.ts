@@ -285,8 +285,10 @@ const randomizeHangingPositions = async (db: Db, userId: string, planDate: strin
           WHERE user_id = ? AND plan_date = ? ORDER BY position`,
     args: [userId, planDate],
   });
-  const reviews = res.rows.filter(row => row.kind === 'review');
-  const regular = res.rows.filter(row => row.kind !== 'review' && row.kind !== 'hanging');
+  const reviews = res.rows.filter(row => row.kind === 'review' || row.kind === 'reviewMistake');
+  const regular = res.rows.filter(
+    row => row.kind !== 'review' && row.kind !== 'reviewMistake' && row.kind !== 'hanging',
+  );
   const hanging = shuffle(res.rows.filter(row => row.kind === 'hanging'));
   if (!hanging.length) return;
 
@@ -671,10 +673,20 @@ const runEnsurePlan = async (
   const querySyzygy = createSyzygyClient(fetchImpl);
   const existing = await getPlan(db, userId, planDate);
   if (!existing) {
+    const dueMistakes = await db.execute({
+      sql: `SELECT c.puzzle_id
+            FROM review_cards c
+            JOIN puzzles p ON p.id = c.puzzle_id
+            JOIN game_mistake_puzzles gmp ON gmp.user_id = c.user_id AND gmp.puzzle_id = c.puzzle_id
+            WHERE c.user_id = ? AND c.due_at <= ?
+            ORDER BY c.due_at, c.puzzle_id LIMIT ?`,
+      args: [userId, now, settings.reviewMistakes],
+    });
     const due = await db.execute({
       sql: `SELECT c.puzzle_id
             FROM review_cards c JOIN puzzles p ON p.id = c.puzzle_id
             WHERE c.user_id = ? AND c.due_at <= ?
+              AND NOT EXISTS (SELECT 1 FROM game_mistake_puzzles gmp WHERE gmp.user_id = c.user_id AND gmp.puzzle_id = c.puzzle_id)
             ORDER BY c.due_at, c.puzzle_id LIMIT ?`,
       args: [userId, now, settings.review],
     });
@@ -685,17 +697,23 @@ const runEnsurePlan = async (
       args: [userId, planDate, now, now],
     });
     if (inserted.rowsAffected > 0) {
+      const mistakeIds = dueMistakes.rows.map(row => String(row.puzzle_id));
       const dueIds = due.rows.map(row => String(row.puzzle_id));
-      if (dueIds.length)
-        await db.batch(
-          dueIds.map((puzzleId, position) => ({
-            sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
-                  VALUES (?, ?, ?, 'review', ?)
-                  ON CONFLICT DO NOTHING`,
-            args: [userId, planDate, position, puzzleId],
-          })),
-          'write',
-        );
+      const statements = [
+        ...mistakeIds.map((puzzleId, position) => ({
+          sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
+                VALUES (?, ?, ?, 'reviewMistake', ?)
+                ON CONFLICT DO NOTHING`,
+          args: [userId, planDate, position, puzzleId],
+        })),
+        ...dueIds.map((puzzleId, index) => ({
+          sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
+                VALUES (?, ?, ?, 'review', ?)
+                ON CONFLICT DO NOTHING`,
+          args: [userId, planDate, mistakeIds.length + index, puzzleId],
+        })),
+      ];
+      if (statements.length) await db.batch(statements, 'write');
     }
   }
 

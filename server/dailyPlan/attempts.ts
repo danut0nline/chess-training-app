@@ -75,7 +75,7 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
   if (!skillType) return c.json({ error: 'Unsupported daily plan item type' }, 500);
   const now = Date.now();
   let statements: SqlStatement[];
-  if (kind === 'review') {
+  if (kind === 'review' || kind === 'reviewMistake') {
     const cardRes = await db.execute({
       sql: 'SELECT * FROM review_cards WHERE user_id = ? AND puzzle_id = ?',
       args: [userId, parsed.puzzleId],
