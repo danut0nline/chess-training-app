@@ -6,7 +6,7 @@
     <!-- Mirrored from shared/csp.ts (CSP_META); server/tests/csp.test.ts enforces it. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://lichess1.org; media-src https://lichess1.org; connect-src 'self' https://api.chess.com; object-src 'none'; base-uri 'none'; form-action 'self'"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://lichess1.org; media-src https://lichess1.org; connect-src 'self' https://api.chess.com; object-src 'none'; base-uri 'none'; form-action 'self'"
     />
 
     <link rel="icon" type="image/png" sizes="512x512" href="/favicon.png" />
