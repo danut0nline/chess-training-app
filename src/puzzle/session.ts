@@ -32,11 +32,14 @@ const isCaptureMove = (game: Chess, from: string, to: string): boolean => {
 
 // A Lichess puzzle's move list starts with the opponent's setup move, then
 // alternates user move / opponent reply, and ends with the user's move.
+// A single-move list means "player moves first" (no setup move), used for
+// game-mistake puzzles where the position is already the player's turn.
 export class PuzzleSession {
   readonly game: Chess;
   private readonly moves: string[];
   private readonly initialFen: string;
   private readonly solutionStartPly: number;
+  private readonly playerFirst: boolean;
   private next = 0;
   private legalMovesCache?: { moveIndex: number; moves: Move[] };
   private solutionCache?: {
@@ -52,7 +55,8 @@ export class PuzzleSession {
     this.game = new Chess(fen);
     this.initialFen = fen;
     this.moves = moves.split(' ').filter(Boolean);
-    this.applyOpponentMove();
+    this.playerFirst = this.moves.length === 1;
+    if (!this.playerFirst) this.applyOpponentMove();
     this.solutionStartPly = this.next;
   }
 
@@ -128,12 +132,12 @@ export class PuzzleSession {
     return piece?.type === 'p' && (to[1] === '1' || to[1] === '8');
   };
 
-  // The UCI moves the user has played so far (odd-indexed solution moves up to
-  // the current position). Sent to the server so the result can be verified
-  // against the puzzle solution (SEC-16).
+  // The UCI moves the user has played so far. Sent to the server so the result
+  // can be verified against the puzzle solution (SEC-16).
   playedUserMoves = (): string[] => {
     const played: string[] = [];
-    for (let i = 1; i < this.next; i += 2) played.push(this.moves[i]);
+    const start = this.playerFirst ? 0 : 1;
+    for (let i = start; i < this.next; i += 2) played.push(this.moves[i]);
     return played;
   };
 
@@ -154,7 +158,8 @@ export class PuzzleSession {
     this.moves.forEach((uci, i) => {
       try {
         const move = game.move(parseUci(uci));
-        if (i % 2 === 1) sanByIndex[i] = move.san;
+        const isUserMove = this.playerFirst ? i % 2 === 0 : i % 2 === 1;
+        if (isUserMove) sanByIndex[i] = move.san;
         plies.push({
           color: move.color,
           from: move.from,

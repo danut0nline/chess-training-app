@@ -6,8 +6,10 @@
 // A Lichess puzzle's move list starts with the opponent's setup move, then
 // alternates user move / opponent reply and ends with the user's move. The
 // user's moves are therefore the odd-indexed entries.
+// A single-move list means "player moves first" (game-mistake puzzle).
 export const userMovesOfSolution = (solutionMoves: string): string[] => {
   const all = solutionMoves.split(' ').filter(Boolean);
+  if (all.length === 1) return [all[0]];
   const moves: string[] = [];
   for (let i = 1; i < all.length; i += 2) moves.push(all[i]);
   return moves;
