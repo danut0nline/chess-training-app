@@ -104,4 +104,16 @@ describe('PuzzleSession', () => {
     // Two plies: the replay is cached across all four calls above.
     expect(moves).toHaveBeenCalledTimes(2);
   });
+
+  it('returns every solution ply with SAN, position, color, and FEN-based move number', () => {
+    const session = new PuzzleSession('4k3/8/8/8/8/8/8/4K2R b - - 0 4', 'e8d8 h1h8 d8c7 h8h7');
+
+    expect(session.solutionStartFen()).toContain('3k4');
+    expect(session.solutionLine()).toEqual([
+      expect.objectContaining({ color: 'w', san: 'Rh8+', moveNumber: 5, from: 'h1', to: 'h8' }),
+      expect.objectContaining({ color: 'b', san: 'Kc7', moveNumber: 5, from: 'd8', to: 'c7' }),
+      expect.objectContaining({ color: 'w', san: 'Rh7+', moveNumber: 6, from: 'h8', to: 'h7' }),
+    ]);
+    expect(session.solutionLine().every(ply => ply.fen.length > 0)).toBe(true);
+  });
 });
