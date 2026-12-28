@@ -16,21 +16,29 @@ import { waitForPendingSubmissionFlushes } from '../submissions.ts';
 
 vi.mock('../hangingExercises.ts', () => {
   let generated = 0;
+  const oneMoveByFen: Record<string, { san: string; uci1: string; uci2: string }> = {
+    'r7/4k3/1n6/P7/Q7/8/8/4K3 w - - 0 1': { san: 'a6', uci1: 'a5a6', uci2: 'a8b8' },
+    '4k3/8/8/8/8/8/8/RN2K3 w - - 0 1': { san: 'Ra2', uci1: 'a1a2', uci2: 'e8f8' },
+    '8/8/8/8/8/8/8/K6k w - - 0 1': { san: 'Kb2', uci1: 'a1b2', uci2: 'h1g1' },
+  };
+  const legalOneMove = (fen: string) => oneMoveByFen[fen] ?? { san: 'Kb2', uci1: 'a1b2', uci2: 'h1g1' };
   return {
     generateExercise: vi.fn(async (..._args: unknown[]) => {
       const type = _args[4] as HangingExerciseType;
+      const fen = `8/8/8/8/8/8/8/K6k w - - 0 ${++generated}`;
+      const one = legalOneMove(fen);
       return {
         type,
-        fen: `8/8/8/8/8/8/8/K6k w - - 0 ${++generated}`,
+        fen,
         payload:
           type === 'oneMoveBlunder'
-            ? { kind: 'oneMoveBlunder', san: 'Kb2' }
+            ? { kind: 'oneMoveBlunder', san: one.san }
             : type === 'variationBlunder'
               ? { kind: 'variationBlunder', lineSan: ['1. Kb2'], winningColor: 'white' }
               : { kind: 'loosePieces', color: 'white' },
         answer:
           type === 'oneMoveBlunder'
-            ? { kind: 'moves', moves: ['a1b2', 'h1g1'] }
+            ? { kind: 'moves', moves: [one.uci1, one.uci2] }
             : {
                 kind: 'squares',
                 squares: type === 'variationBlunder' ? ['a1', 'a2'] : ['a1'],
@@ -55,18 +63,20 @@ vi.mock('../hangingExercises.ts', () => {
     generateExerciseFromPuzzles: vi.fn((puzzles: any, type: any) => {
       const src = puzzles[0];
       if (!src) return undefined;
+      const fen = 'r7/4k3/1n6/P7/Q7/8/8/4K3 w - - 0 1';
+      const one = legalOneMove(fen);
       return {
         type,
-        fen: src.fen,
+        fen,
         payload:
           type === 'oneMoveBlunder'
-            ? { kind: 'oneMoveBlunder', san: 'Kb2' }
+            ? { kind: 'oneMoveBlunder', san: one.san }
             : type === 'variationBlunder'
               ? { kind: 'variationBlunder', lineSan: ['1. Kb2'], winningColor: 'white' }
               : { kind: 'loosePieces', color: 'white' },
         answer:
           type === 'oneMoveBlunder'
-            ? { kind: 'moves', moves: ['a1b2', 'h1g1'] }
+            ? { kind: 'moves', moves: [one.uci1, one.uci2] }
             : {
                 kind: 'squares',
                 squares: type === 'variationBlunder' ? ['a1', 'a2'] : ['a1'],
@@ -889,7 +899,7 @@ describe('daily plan api', () => {
         await postJson<{ correct: boolean }>(app, cookie, '/api/daily-plan/hanging-attempts', {
           date: DATE,
           exerciseId: ratingNext.puzzle.id,
-          answer: answerFor(ratingNext.puzzle.hanging!.type),
+          answer: answerFor(ratingNext.puzzle.hanging!.type, ratingNext.puzzle.hanging!.fen),
         });
       } else {
         await postJson<DailyPlanSummary>(app, cookie, '/api/daily-plan/attempts', {
@@ -965,7 +975,7 @@ describe('daily plan api', () => {
         await postJson<{ correct: boolean }>(app, cookie, '/api/daily-plan/hanging-attempts', {
           date: DATE,
           exerciseId: next.puzzle!.id,
-          answer: answerFor(next.puzzle!.hanging!.type),
+          answer: answerFor(next.puzzle!.hanging!.type, next.puzzle!.hanging!.fen),
         });
       } else {
         await postJson<DailyPlanSummary>(app, cookie, '/api/daily-plan/attempts', {
@@ -1099,7 +1109,16 @@ describe('daily plan api', () => {
   });
 });
 
-const answerFor = (type: HangingExerciseType): HangingAnswer =>
-  type === 'oneMoveBlunder'
-    ? { kind: 'moves', moves: ['a1b2', 'h1g1'] }
-    : { kind: 'squares', squares: type === 'variationBlunder' ? ['a1', 'a2'] : ['a1'] };
+const answerFor = (type: HangingExerciseType, fen?: string): HangingAnswer => {
+  if (type === 'oneMoveBlunder') {
+    const g = new Chess(fen ?? 'r7/4k3/1n6/P7/Q7/8/8/4K3 w - - 0 1');
+    const m = g.moves({ verbose: true })[0];
+    g.move(m.san);
+    const r = g.moves({ verbose: true })[0];
+    return {
+      kind: 'moves',
+      moves: [m.from + m.to + (m.promotion ?? ''), r.from + r.to + (r.promotion ?? '')],
+    };
+  }
+  return { kind: 'squares', squares: type === 'variationBlunder' ? ['a1', 'a2'] : ['a1'] };
+};
