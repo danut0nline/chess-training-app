@@ -35,12 +35,16 @@ describe('Training Room', () => {
         '/endpoint/woodpecker',
         '/endpoint/review',
         '/endpoint/review-mistakes',
+        '/endpoint/visualization',
         '/endpoint/hanging',
         '/endpoint/attacked-pieces',
         '/endpoint/endgame',
       ].map(url),
     );
     expect(links.every(link => !!link.querySelector('strong') && !!link.querySelector('span'))).toBe(true);
+    expect(
+      links.find(link => link.getAttribute('href') === url('/endpoint/visualization'))?.textContent,
+    ).toContain('Visualization practice');
     links[0].focus();
     expect(document.activeElement).toBe(links[0]);
   });

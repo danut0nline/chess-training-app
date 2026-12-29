@@ -133,10 +133,10 @@ export class Help {
           ),
         ]),
 
-        section('Blind tactics', '/endpoint/blind', [
+        section('Blind tactics and visualization practice', '/endpoint/blind', [
           h(
             'p',
-            'Solve regular rated puzzles using their full Lichess game history. The board stays frozen while moves played since that position and your puzzle moves appear in the move list.',
+            'Visualization practice uses the same exercises and recorded attempts as Blind tactics. Solve regular rated puzzles using their full Lichess game history. The board stays frozen while moves played since that position and your puzzle moves appear in the move list.',
           ),
           h('ul', [
             h('li', [

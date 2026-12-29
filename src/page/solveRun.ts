@@ -20,14 +20,32 @@ const kindLabel = (kind: SolveKind): string =>
 export class SolveRunPage extends PuzzleRunCore {
   readonly sessionId: string;
   readonly blindMode: boolean;
+  readonly visualization: boolean;
   next?: SolveNext;
 
-  constructor(app: App, sessionId: string, blindMode = false) {
+  constructor(app: App, sessionId: string, blindMode = false, visualization = false) {
     super(app);
     this.sessionId = sessionId;
     this.blindMode = blindMode;
+    this.visualization = visualization;
     this.load();
     this.loadSubmissions();
+  }
+
+  get activityPath() {
+    return this.visualization
+      ? '/endpoint/visualization'
+      : this.blindMode
+        ? '/endpoint/blind'
+        : '/endpoint/solve';
+  }
+
+  get activityTitle() {
+    return this.visualization
+      ? 'Visualization practice'
+      : this.blindMode
+        ? 'Blind tactics'
+        : 'Puzzle solving';
   }
 
   protected isBlind(): boolean {
@@ -136,14 +154,14 @@ export class SolveRunPage extends PuzzleRunCore {
         breadcrumbs([
           { label: 'Home', path: '/' },
           {
-            label: this.blindMode ? 'Blind tactics' : 'Puzzle solving',
-            path: this.blindMode ? '/endpoint/blind' : '/endpoint/solve',
+            label: this.activityTitle,
+            path: this.activityPath,
           },
           {
             label: this.next?.done
               ? 'Session summary'
               : this.next?.puzzle
-                ? `${this.blindMode ? 'Blind puzzle' : 'Puzzle'} ${this.next.puzzle.index}`
+                ? `${this.visualization ? 'Visualization puzzle' : this.blindMode ? 'Blind puzzle' : 'Puzzle'} ${this.next.puzzle.index}`
                 : 'Runner',
           },
         ]),
@@ -159,7 +177,7 @@ export class SolveRunPage extends PuzzleRunCore {
 
   protected renderHeader = () => {
     const session = this.next?.session;
-    const title = this.blindMode ? 'Blind tactics' : 'Puzzle solving';
+    const title = this.activityTitle;
     if (!session) return h('h2.h5.mb-2', title);
     const counts = session.counts;
     return h('div', [
@@ -179,7 +197,9 @@ export class SolveRunPage extends PuzzleRunCore {
 
   protected puzzleTitle(): string {
     const puzzle = this.next?.puzzle;
-    return puzzle ? `${this.blindMode ? 'Blind puzzle' : 'Puzzle'} ${puzzle.index}` : 'Loading...';
+    return puzzle
+      ? `${this.visualization ? 'Visualization puzzle' : this.blindMode ? 'Blind puzzle' : 'Puzzle'} ${puzzle.index}`
+      : 'Loading...';
   }
 
   protected puzzleBadge(): VNode | undefined {
@@ -286,8 +306,12 @@ export class SolveRunPage extends PuzzleRunCore {
       this.renderSubmissions(),
       h(
         'a.btn.btn-outline-secondary',
-        { attrs: href(this.blindMode ? '/endpoint/blind' : '/endpoint/solve') },
-        this.blindMode ? 'Back to blind tactics' : 'Back to puzzle solving',
+        { attrs: href(this.activityPath) },
+        this.visualization
+          ? 'Back to visualization practice'
+          : this.blindMode
+            ? 'Back to blind tactics'
+            : 'Back to puzzle solving',
       ),
     ]);
   };

@@ -26,6 +26,11 @@ export const endpoints: Endpoint[] = [
     path: '/endpoint/blind',
   },
   {
+    name: 'Visualization practice',
+    desc: 'Visualize hidden moves and solve puzzles on a frozen board',
+    path: '/endpoint/visualization',
+  },
+  {
     name: 'Woodpecker training',
     desc: 'Repeat puzzles in cycles and track theme weaknesses',
     path: '/endpoint/woodpecker',
@@ -86,5 +91,8 @@ export const trainingGroups = [
   { title: 'Your plan', paths: ['/endpoint/daily-plan'] },
   { title: 'Puzzles', paths: ['/endpoint/solve', '/endpoint/blind', '/endpoint/woodpecker'] },
   { title: 'Review', paths: ['/endpoint/review', '/endpoint/review-mistakes'] },
-  { title: 'Exercises', paths: ['/endpoint/hanging', '/endpoint/attacked-pieces', '/endpoint/endgame'] },
+  {
+    title: 'Exercises',
+    paths: ['/endpoint/visualization', '/endpoint/hanging', '/endpoint/attacked-pieces', '/endpoint/endgame'],
+  },
 ];
