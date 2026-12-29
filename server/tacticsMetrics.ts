@@ -369,125 +369,222 @@ export const summarizeTacticsMetrics = aggregateTacticsMetrics;
 export const tacticsMetrics = aggregateTacticsMetrics;
 
 export async function getTacticsMetrics(db: Db, userId: string): Promise<TacticsMetrics> {
-  // Best-effort aggregation from existing attempt tables. The base tables do not
-  // yet store every optional timing field, so metrics degrade gracefully.
-  const attempts: Record<string, unknown>[] = [];
-
-  const dailyRes = await db.execute({
-    sql: `SELECT id, kind, duration_ms, result, moves_played, failed_at_move,
-             COALESCE(first_move_ms, first_move_time_ms, time_to_first_move_ms) AS first_move_ms,
-             COALESCE(pre_first_move_ms, pre_first_move_time_ms, calculation_ms, calculation_time_ms) AS pre_first_move_ms,
-             COALESCE(hidden_ply, hidden_ply_count, hidden_plies) AS hidden_ply,
-             COALESCE(time_limit_violated, timed_out) AS time_limit_violated,
-             solution_length
-          FROM daily_plan_attempts WHERE user_id = ?`,
-    args: [userId],
+  const { rows } = await db.execute({
+    sql: `WITH attempt_rows AS (
+            SELECT CASE lower(kind)
+                     WHEN 'blind' THEN 'blind'
+                     WHEN 'calculation' THEN 'calculation'
+                     WHEN 'rating' THEN 'normal'
+                     WHEN 'review' THEN 'normal'
+                   END AS type,
+                   result, duration_ms,
+                   COALESCE(first_move_ms, first_move_time_ms, time_to_first_move_ms) AS first_move_ms,
+                   COALESCE(pre_first_move_ms, pre_first_move_time_ms, calculation_ms, calculation_time_ms) AS pre_first_move_ms,
+                   COALESCE(hidden_ply, hidden_ply_count, hidden_plies) AS hidden_ply,
+                   COALESCE(time_limit_violated, timed_out) AS time_limit_violated,
+                   solution_length
+            FROM daily_plan_attempts
+            WHERE user_id = ? AND lower(kind) IN ('blind', 'calculation', 'rating', 'review')
+            UNION ALL
+            SELECT CASE WHEN lower(i.kind) = 'calculation' THEN 'calculation' ELSE 'normal' END,
+                   a.result, a.duration_ms,
+                   COALESCE(a.first_move_ms, a.first_move_time_ms, a.time_to_first_move_ms),
+                   COALESCE(a.pre_first_move_ms, a.pre_first_move_time_ms, a.calculation_ms, a.calculation_time_ms),
+                   COALESCE(a.hidden_ply, a.hidden_ply_count, a.hidden_plies),
+                   COALESCE(a.time_limit_violated, a.timed_out), a.solution_length
+            FROM solve_attempts a
+            JOIN solve_session_items i ON i.session_id = a.session_id AND i.puzzle_id = a.puzzle_id
+            WHERE a.user_id = ?
+            UNION ALL
+            SELECT CASE WHEN position('calc' IN lower(s.mode)) > 0 THEN 'calculation' ELSE 'normal' END,
+                   a.result, a.duration_ms,
+                   COALESCE(a.first_move_ms, a.first_move_time_ms, a.time_to_first_move_ms),
+                   COALESCE(a.pre_first_move_ms, a.pre_first_move_time_ms, a.calculation_ms, a.calculation_time_ms),
+                   COALESCE(a.hidden_ply, a.hidden_ply_count, a.hidden_plies),
+                   COALESCE(a.time_limit_violated, a.timed_out), a.solution_length
+            FROM attempts a
+            JOIN runs r ON r.id = a.run_id
+            JOIN sets s ON s.id = r.set_id
+            WHERE r.user_id = ?
+            UNION ALL
+            SELECT 'normal', result, duration_ms,
+                   COALESCE(first_move_ms, first_move_time_ms, time_to_first_move_ms),
+                   COALESCE(pre_first_move_ms, pre_first_move_time_ms, calculation_ms, calculation_time_ms),
+                   COALESCE(hidden_ply, hidden_ply_count, hidden_plies),
+                   COALESCE(time_limit_violated, timed_out), solution_length
+            FROM review_attempts
+            WHERE user_id = ?
+          ), classified AS (
+            SELECT *,
+                   lower(result) IN ('solved', 'success')
+                     OR (btrim(result) ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$'
+                         AND btrim(result)::double precision >= 0.5) AS solved,
+                   lower(result) LIKE '%give%' OR lower(result) LIKE '%abandon%' AS gave_up,
+                   COALESCE(time_limit_violated <> 0, lower(result) LIKE '%timeout%') AS violated
+            FROM attempt_rows
+          )
+          SELECT
+            count(*) FILTER (WHERE type = 'normal') AS normal_attempts,
+            count(*) FILTER (WHERE type = 'normal' AND solved) AS normal_solved,
+            count(*) FILTER (WHERE type = 'normal' AND gave_up) AS normal_give_ups,
+            percentile_cont(0.5) WITHIN GROUP (ORDER BY first_move_ms::double precision)
+              FILTER (WHERE type = 'normal' AND first_move_ms > 0 AND first_move_ms <= 3600000) AS normal_first_move_median,
+            count(*) FILTER (WHERE type = 'normal' AND first_move_ms > 0 AND first_move_ms <= 3600000) AS normal_first_move_sample_size,
+            percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms::double precision)
+              FILTER (WHERE type = 'normal' AND duration_ms > 0 AND duration_ms <= 3600000) AS normal_total_median,
+            count(*) FILTER (WHERE type = 'normal' AND duration_ms > 0 AND duration_ms <= 3600000) AS normal_total_sample_size,
+            count(*) FILTER (WHERE type = 'calculation') AS calculation_attempts,
+            count(*) FILTER (WHERE type = 'calculation' AND solved) AS calculation_solved,
+            count(*) FILTER (WHERE type = 'calculation' AND solved AND NOT violated) AS calculation_clean_solved,
+            count(*) FILTER (WHERE type = 'calculation' AND violated) AS calculation_violations,
+            percentile_cont(0.5) WITHIN GROUP (ORDER BY pre_first_move_ms::double precision)
+              FILTER (WHERE type = 'calculation' AND pre_first_move_ms > 0 AND pre_first_move_ms <= 3600000) AS calculation_pre_first_median,
+            count(*) FILTER (WHERE type = 'calculation' AND pre_first_move_ms > 0 AND pre_first_move_ms <= 3600000) AS calculation_pre_first_sample_size,
+            percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms::double precision)
+              FILTER (WHERE type = 'calculation' AND duration_ms > 0 AND duration_ms <= 3600000) AS calculation_total_median,
+            count(*) FILTER (WHERE type = 'calculation' AND duration_ms > 0 AND duration_ms <= 3600000) AS calculation_total_sample_size,
+            count(*) FILTER (WHERE type = 'blind') AS blind_attempts,
+            count(*) FILTER (WHERE type = 'blind' AND solved) AS blind_solved,
+            count(*) FILTER (WHERE type = 'blind' AND lower(result) LIKE '%wrong%') AS blind_wrong_moves,
+            count(*) FILTER (WHERE type = 'blind' AND gave_up) AS blind_give_ups,
+            percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms::double precision)
+              FILTER (WHERE type = 'blind' AND duration_ms > 0 AND duration_ms <= 3600000) AS blind_total_median,
+            count(*) FILTER (WHERE type = 'blind' AND duration_ms > 0 AND duration_ms <= 3600000) AS blind_total_sample_size,
+            COALESCE((
+              SELECT json_agg(json_build_object(
+                       'solutionLength', solution_length,
+                       'attempts', attempts,
+                       'solved', solved,
+                       'solveRate', solved::double precision / NULLIF(attempts, 0)
+                     ) ORDER BY solution_length)
+              FROM (
+                SELECT round(solution_length::numeric)::integer AS solution_length,
+                       count(*) AS attempts, count(*) FILTER (WHERE solved) AS solved
+                FROM classified
+                WHERE type = 'calculation' AND solution_length IS NOT NULL
+                  AND round(solution_length::numeric) > 0
+                GROUP BY round(solution_length::numeric)::integer
+              ) lengths
+            ), '[]'::json) AS calculation_lengths,
+            COALESCE((
+              SELECT json_agg(json_build_object(
+                       'hiddenPly', hidden_ply,
+                       'attempts', attempts,
+                       'solved', solved,
+                       'solveRate', solved::double precision / NULLIF(attempts, 0),
+                       'medianTimeMs', median_time_ms,
+                       'timeSampleSize', time_sample_size
+                     ) ORDER BY hidden_ply)
+              FROM (
+                SELECT GREATEST(0, round(hidden_ply::numeric)::integer) AS hidden_ply,
+                       count(*) AS attempts, count(*) FILTER (WHERE solved) AS solved,
+                       percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms::double precision)
+                         FILTER (WHERE duration_ms > 0 AND duration_ms <= 3600000) AS median_time_ms,
+                       count(*) FILTER (WHERE duration_ms > 0 AND duration_ms <= 3600000) AS time_sample_size
+                FROM classified
+                WHERE type = 'blind' AND hidden_ply IS NOT NULL
+                GROUP BY GREATEST(0, round(hidden_ply::numeric)::integer)
+              ) levels
+            ), '[]'::json) AS blind_levels
+          FROM classified`,
+    args: [userId, userId, userId, userId],
   });
-  for (const row of dailyRes.rows) {
-    const kind = String(row.kind ?? '').toLowerCase();
-    const type =
-      kind === 'blind'
-        ? 'blind'
-        : kind === 'calculation'
-          ? 'calculation'
-          : kind === 'rating' || kind === 'review'
-            ? 'normal'
-            : null;
-    if (!type) continue;
-    attempts.push({
-      id: row.id,
-      type,
-      result: row.result,
-      durationMs: row.duration_ms,
-      movesPlayed: row.moves_played,
-      failedAtMove: row.failed_at_move,
-      firstMoveMs: row.first_move_ms,
-      preFirstMoveMs: row.pre_first_move_ms,
-      hiddenPly: row.hidden_ply,
-      timeLimitViolated: row.time_limit_violated,
-      solutionLength: row.solution_length,
-    });
-  }
+  const row = rows[0] ?? {};
+  const number = (value: unknown): number => {
+    const parsed = toNumber(value);
+    return parsed === null ? 0 : parsed;
+  };
+  const medianValue = (value: unknown): number | null => {
+    const parsed = toNumber(value);
+    return parsed === null ? null : Math.round(parsed);
+  };
 
-  const solveRes = await db.execute({
-    sql: `SELECT a.id, a.duration_ms, a.result, a.moves_played, a.failed_at_move,
-                 i.kind,
-             COALESCE(a.first_move_ms, a.first_move_time_ms, a.time_to_first_move_ms) AS first_move_ms,
-             COALESCE(a.pre_first_move_ms, a.pre_first_move_time_ms, a.calculation_ms, a.calculation_time_ms) AS pre_first_move_ms,
-             COALESCE(a.hidden_ply, a.hidden_ply_count, a.hidden_plies) AS hidden_ply,
-             COALESCE(a.time_limit_violated, a.timed_out) AS time_limit_violated,
-             a.solution_length
-          FROM solve_attempts a
-          JOIN solve_session_items i ON i.session_id = a.session_id AND i.puzzle_id = a.puzzle_id
-          WHERE a.user_id = ?`,
-    args: [userId],
-  });
-  for (const row of solveRes.rows) {
-    const kind = String(row.kind ?? '').toLowerCase();
-    const type = kind === 'calculation' ? 'calculation' : 'normal';
-    attempts.push({
-      id: row.id,
-      type,
-      result: row.result,
-      durationMs: row.duration_ms,
-      movesPlayed: row.moves_played,
-      failedAtMove: row.failed_at_move,
-      firstMoveMs: row.first_move_ms,
-      preFirstMoveMs: row.pre_first_move_ms,
-      hiddenPly: row.hidden_ply,
-      timeLimitViolated: row.time_limit_violated,
-      solutionLength: row.solution_length,
-    });
-  }
+  const normal = emptyNormalTacticsMetrics();
+  normal.attempts = number(row.normal_attempts);
+  normal.solved = number(row.normal_solved);
+  normal.failed = normal.attempts - normal.solved;
+  normal.firstTrySampleSize = normal.attempts;
+  normal.firstTrySolveRate = normal.attempts ? normal.solved / normal.attempts : null;
+  normal.solutionRate = normal.firstTrySolveRate;
+  normal.timeToFirstMove.medianMs = medianValue(row.normal_first_move_median);
+  normal.timeToFirstMove.sampleSize = number(row.normal_first_move_sample_size);
+  normal.timeToFirstMoveMedianMs = normal.timeToFirstMove.medianMs;
+  normal.timeToFirstMoveSampleSize = normal.timeToFirstMove.sampleSize;
+  normal.totalSolveTime.medianMs = medianValue(row.normal_total_median);
+  normal.totalSolveTime.sampleSize = number(row.normal_total_sample_size);
+  normal.totalSolveTimeMedianMs = normal.totalSolveTime.medianMs;
+  normal.totalSolveTimeSampleSize = normal.totalSolveTime.sampleSize;
+  normal.giveUpRate = normal.attempts ? number(row.normal_give_ups) / normal.attempts : null;
+  normal.solutionGiveUpRate = normal.giveUpRate;
 
-  const woodpeckerRes = await db.execute({
-    sql: `SELECT a.id, a.duration_ms, a.result, s.mode,
-             COALESCE(a.first_move_ms, a.first_move_time_ms, a.time_to_first_move_ms) AS first_move_ms,
-             COALESCE(a.pre_first_move_ms, a.pre_first_move_time_ms, a.calculation_ms, a.calculation_time_ms) AS pre_first_move_ms,
-             COALESCE(a.hidden_ply, a.hidden_ply_count, a.hidden_plies) AS hidden_ply,
-             COALESCE(a.time_limit_violated, a.timed_out) AS time_limit_violated,
-             a.solution_length
-          FROM attempts a
-          JOIN runs r ON r.id = a.run_id
-          JOIN sets s ON s.id = r.set_id
-          WHERE r.user_id = ?`,
-    args: [userId],
-  });
-  for (const row of woodpeckerRes.rows) {
-    const mode = String(row.mode ?? '').toLowerCase();
-    const type = mode.includes('calc') ? 'calculation' : 'normal';
-    attempts.push({
-      id: row.id,
-      type,
-      result: row.result,
-      durationMs: row.duration_ms,
-      firstMoveMs: row.first_move_ms,
-      preFirstMoveMs: row.pre_first_move_ms,
-      hiddenPly: row.hidden_ply,
-      timeLimitViolated: row.time_limit_violated,
-      solutionLength: row.solution_length,
-    });
-  }
+  const full = emptyFullCalculationMetrics();
+  full.attempts = number(row.calculation_attempts);
+  full.solved = number(row.calculation_solved);
+  full.failed = full.attempts - full.solved;
+  full.cleanFullLineSolveRate = full.attempts ? number(row.calculation_clean_solved) / full.attempts : null;
+  full.fullLineSolveRate = full.cleanFullLineSolveRate;
+  full.postFirstMoveTimeLimitViolations = number(row.calculation_violations);
+  full.timeLimitViolations = full.postFirstMoveTimeLimitViolations;
+  full.postMoveTimeLimitViolationRate = full.attempts
+    ? full.postFirstMoveTimeLimitViolations / full.attempts
+    : null;
+  full.preFirstMoveCalculationTime.medianMs = medianValue(row.calculation_pre_first_median);
+  full.preFirstMoveCalculationTime.sampleSize = number(row.calculation_pre_first_sample_size);
+  full.preFirstMoveMedianMs = full.preFirstMoveCalculationTime.medianMs;
+  full.preFirstMoveSampleSize = full.preFirstMoveCalculationTime.sampleSize;
+  full.totalSolveTime.medianMs = medianValue(row.calculation_total_median);
+  full.totalSolveTime.sampleSize = number(row.calculation_total_sample_size);
+  full.totalSolveTimeMedianMs = full.totalSolveTime.medianMs;
+  full.accuracyBySolutionLength = asArray(row.calculation_lengths).map((entry: any) => ({
+    solutionLength: number(entry.solutionLength),
+    attempts: number(entry.attempts),
+    solved: number(entry.solved),
+    solveRate: toNumber(entry.solveRate),
+  }));
+  full.solutionLengths = full.accuracyBySolutionLength;
 
-  const reviewRes = await db.execute({
-    sql: `SELECT id, duration_ms, result,
-             COALESCE(first_move_ms, first_move_time_ms, time_to_first_move_ms) AS first_move_ms
-          FROM review_attempts WHERE user_id = ?`,
-    args: [userId],
-  });
-  for (const row of reviewRes.rows) {
-    attempts.push({
-      id: row.id,
-      type: 'normal',
-      result: row.result,
-      durationMs: row.duration_ms,
-      firstMoveMs: row.first_move_ms,
-    });
-  }
+  const blind = emptyBlindTacticsMetrics();
+  blind.attempts = number(row.blind_attempts);
+  blind.solved = number(row.blind_solved);
+  blind.failed = blind.attempts - blind.solved;
+  blind.solveRate = blind.attempts ? blind.solved / blind.attempts : null;
+  blind.wrongMoves = number(row.blind_wrong_moves);
+  blind.giveUps = number(row.blind_give_ups);
+  blind.reveals = 0;
+  blind.wrongMoveRate = blind.attempts ? blind.wrongMoves / blind.attempts : null;
+  blind.giveUpRate = blind.attempts ? blind.giveUps / blind.attempts : null;
+  blind.revealRate = blind.attempts ? 0 : null;
+  blind.medianTimeMs = medianValue(row.blind_total_median);
+  blind.medianTimeSampleSize = number(row.blind_total_sample_size);
+  blind.byHiddenPly = asArray(row.blind_levels).map((entry: any) => ({
+    hiddenPly: number(entry.hiddenPly),
+    attempts: number(entry.attempts),
+    solved: number(entry.solved),
+    solveRate: toNumber(entry.solveRate),
+    medianTimeMs: medianValue(entry.medianTimeMs),
+    timeSampleSize: number(entry.timeSampleSize),
+  }));
+  blind.hiddenPlyMetrics = blind.byHiddenPly;
+  blind.resultsByHiddenPly = blind.byHiddenPly;
+  const reliableLevels = blind.byHiddenPly.filter(
+    entry => entry.attempts >= BLIND_RELIABLE_MIN_SAMPLE && entry.solved > 0,
+  );
+  const reliableHighest = reliableLevels.length
+    ? Math.max(...reliableLevels.map(entry => entry.hiddenPly))
+    : null;
+  blind.reliableHighestHiddenPly = reliableHighest;
+  blind.reliableHighestHiddenPlyLevel = reliableHighest;
+  blind.highestReliableHiddenPly = reliableHighest;
 
-  return aggregateTacticsMetrics(attempts);
+  return {
+    normal,
+    fullCalculation: full,
+    blind,
+    normalTactics: normal,
+    fullCalc: full,
+    blindTactics: blind,
+  };
 }
-
 export const getTacticsPerformanceMetrics = getTacticsMetrics;
 export const computeTacticsMetricsDb = getTacticsMetrics;
 export const tacticsMetricsFromDb = getTacticsMetrics;
