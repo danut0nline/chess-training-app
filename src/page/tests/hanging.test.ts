@@ -220,6 +220,7 @@ describe("Don't hang your pieces", () => {
         nextExercise: variationExercise,
       });
       const runPage = await renderRun({ run: makeRun(), exercise: oneMoveExercise });
+      expect(runPage.board?.state.draggable.enabled).toBe(true);
       expect(document.body.textContent).toContain('White to move');
       expect(document.body.textContent).toContain('What does the move');
       expect(document.body.textContent).toContain('e4');
@@ -302,6 +303,8 @@ describe("Don't hang your pieces", () => {
     it('variationBlunder: marks two squares, keeps them on a wrong guess and toggles off', async () => {
       vi.mocked(apiPost).mockResolvedValueOnce({ correct: false, run: makeRun(), wrongAttempts: 1 });
       const runPage = await renderRun({ run: makeRun(), exercise: variationExercise });
+      expect(runPage.board?.state.draggable.enabled).toBe(false);
+      expect(runPage.board?.state.selectable.enabled).toBe(true);
       expect(document.body.textContent).toContain('These moves were played');
       expect(document.body.textContent).toContain('wins material for White');
 
@@ -329,6 +332,8 @@ describe("Don't hang your pieces", () => {
         nextExercise: oneMoveExercise,
       });
       const runPage = await renderRun({ run: makeRun(), exercise: looseExercise });
+      expect(runPage.board?.state.draggable.enabled).toBe(false);
+      expect(runPage.board?.state.selectable.enabled).toBe(true);
       expect(runPage.looseSquares()).toEqual(['a2']);
       expect(document.body.textContent).toContain('marked');
 

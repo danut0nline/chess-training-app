@@ -366,13 +366,15 @@ describe('DailyPlanRunPage', () => {
       done: true,
       plan: finishedSummary,
     });
+    expect(page.board?.state.draggable.enabled).toBe(false);
+    expect(page.board?.state.selectable.enabled).toBe(true);
     expect(document.body.textContent).not.toContain('Hint');
     expect(document.body.textContent).not.toContain('Draw arrow');
     expect(document.body.textContent).not.toContain('Circle square');
     expect(document.body.textContent).not.toContain('Flip board');
     const answer: HangingAnswer = { kind: 'squares', squares: ['d4'] };
 
-    await page.submitHangingAnswer(answer);
+    page.onHangingSelect('d4' as Key);
 
     expect(apiPost).toHaveBeenCalledWith(
       '/hanging-attempts',

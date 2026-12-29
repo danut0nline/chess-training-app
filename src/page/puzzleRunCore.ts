@@ -268,6 +268,12 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     !this.annotationMode &&
     (this.phase === 'playing' ? !this.attemptSent : this.phase === 'practice' && !this.practiceSolved);
 
+  private freezeBoard = () =>
+    this.board?.set({
+      movable: { color: undefined, dests: new Map() },
+      draggable: { enabled: false },
+    });
+
   setAutoNext = (event: Event) => {
     this.autoNextEnabled = (event.target as HTMLInputElement).checked;
     savePuzzleAutoNext(this.autoNextEnabled);
@@ -570,7 +576,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.pendingPromotion = undefined;
     this.phase = 'choice';
     this.feedback = { kind: 'danger', text: this.timeoutFeedbackText() };
-    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.freezeBoard();
     playBoardSound('wrong');
     this.updateTimerText();
     this.redraw();
@@ -617,7 +623,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     }
     this.pendingPromotion = undefined;
     this.updateTimerText();
-    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.freezeBoard();
     this.redraw();
   };
 
@@ -749,7 +755,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
           : undefined),
       animation: { enabled: true, duration: 200 },
       highlight: { lastMove: true, check: true },
-      draggable: { enabled: true, showGhost: true },
+      draggable: { enabled: !this.isBlind() && canMove, showGhost: true },
       selectable: { enabled: true },
       events: { select: this.onBoardSelect },
       drawable: {
@@ -854,7 +860,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
           this.syncBoard();
         }
         this.feedback = { kind: 'success', text: this.practiceSolvedText() };
-        this.board?.set({ movable: { color: undefined, dests: new Map() } });
+        this.freezeBoard();
         playBoardSound('success');
       }
     } else if (result === 'solved') this.finishSolved();
@@ -909,6 +915,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     if (this.phase === 'practice') {
       if (this.isBlind()) {
         this.phase = 'choice';
+        this.freezeBoard();
         this.feedback = {
           kind: 'info',
           text: 'Not the solution move - retry or show the solution.',
@@ -920,6 +927,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.moveDeadlineAt = undefined;
     this.pausedMoveRemainingMs = undefined;
     this.phase = 'choice';
+    this.freezeBoard();
     this.feedback = { kind: 'danger', text: this.wrongMoveText() };
     this.redraw();
     const pending = this.postAttempt('failed');
@@ -937,7 +945,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.moveDeadlineAt = undefined;
     this.pausedMoveRemainingMs = undefined;
     this.feedback = { kind: 'success', text: `Solved in ${formatDuration(solvedMs)}.` };
-    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.freezeBoard();
     playBoardSound('success');
     this.stopTimer();
     this.updateTimerText();
@@ -947,12 +955,14 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     if (!this.isActive) return;
     if (!recorded) {
       this.phase = 'choice';
+      this.freezeBoard();
       this.redraw();
       return;
     }
     if (this.autoNextEnabled) await this.nextPuzzle();
     else {
       this.phase = 'solution';
+      this.freezeBoard();
       this.redraw();
     }
   };
@@ -962,7 +972,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     if (this.attemptSent || this.attemptInFlight || !puzzle || !this.session) return false;
     this.attemptSent = true;
     this.attemptInFlight = true;
-    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.freezeBoard();
     this.redraw();
     this.stopTimer();
     this.updateTimerText();
@@ -1022,7 +1032,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.solutionLine = line;
     if (this.isBlind()) this.blindRevealed = true;
     this.feedback = { kind: 'info', text: 'Solution shown.' };
-    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.freezeBoard();
     if (session) this.playSolution(session.solutionStartFen(), line);
     this.redraw();
   };
@@ -1033,7 +1043,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.clearBoardTransition(false);
     this.clearInteractionState();
     this.loading = true;
-    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.freezeBoard();
     this.redraw();
     // Ensure a failed attempt is recorded before fetching the next puzzle.
     if (this.pendingAttempt) await this.pendingAttempt;
@@ -1176,7 +1186,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
       kind: 'danger',
       text: 'You gave up - puzzle failed. It has been added to your review queue.',
     };
-    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.freezeBoard();
     if (session) this.playSolution(session.solutionStartFen(), line);
     this.redraw();
   };
@@ -1188,7 +1198,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
       kind: 'danger',
       text: 'You gave up - puzzle failed. It has been added to your review queue.',
     };
-    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.freezeBoard();
     this.redraw();
     const pending = this.postAttempt('failed');
     this.pendingAttempt = pending;
