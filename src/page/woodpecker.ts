@@ -3,7 +3,7 @@ import page from 'page';
 import { App } from '../app';
 import { apiUrl } from '../auth';
 import layout from '../view/layout';
-import { breadcrumbs } from '../view/breadcrumbs';
+import { trainingBreadcrumbs as breadcrumbs } from '../view/breadcrumbs';
 import * as form from '../view/form';
 import { href } from '../view/util';
 import { errorMessage } from '../util';

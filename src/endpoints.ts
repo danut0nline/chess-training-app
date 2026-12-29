@@ -6,6 +6,11 @@ interface Endpoint {
 
 export const endpoints: Endpoint[] = [
   {
+    name: 'Training Room',
+    desc: 'Explore your training modes',
+    path: '/endpoint/training-room',
+  },
+  {
     name: 'Daily plan',
     desc: 'Review due puzzles plus ten random puzzles in your rating range',
     path: '/endpoint/daily-plan',
@@ -73,5 +78,13 @@ export const endpoints: Endpoint[] = [
 ];
 
 export const homeEndpoints = endpoints.filter(
-  endpoint => !['/endpoint/stats', '/endpoint/help', '/settings'].includes(endpoint.path),
+  endpoint =>
+    !['/endpoint/training-room', '/endpoint/stats', '/endpoint/help', '/settings'].includes(endpoint.path),
 );
+
+export const trainingGroups = [
+  { title: 'Your plan', paths: ['/endpoint/daily-plan'] },
+  { title: 'Puzzles', paths: ['/endpoint/solve', '/endpoint/blind', '/endpoint/woodpecker'] },
+  { title: 'Review', paths: ['/endpoint/review', '/endpoint/review-mistakes'] },
+  { title: 'Exercises', paths: ['/endpoint/hanging', '/endpoint/attacked-pieces', '/endpoint/endgame'] },
+];

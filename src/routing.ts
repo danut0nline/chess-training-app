@@ -54,6 +54,11 @@ export default function (app: App) {
     await app.auth.logout();
     location.href = BASE_PATH;
   });
+  page('/endpoint/training-room', _ =>
+    withAuth(
+      () => void load(import('./page/trainingRoom'), ({ TrainingRoom }) => new TrainingRoom(app).redraw()),
+    ),
+  );
   page('/endpoint/daily-plan', _ =>
     withAuth(
       () => void load(import('./page/dailyPlan'), ({ DailyPlanPage }) => new DailyPlanPage(app).redraw()),

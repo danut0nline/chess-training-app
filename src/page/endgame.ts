@@ -6,7 +6,7 @@ import type { App } from '../app';
 import type { EndgameProgressResponse } from '../../shared/endgame';
 import { EndgameGenerationError, fetchEndgameProgress, generateEndgameChallenge } from '../endgame/api';
 import layout from '../view/layout';
-import { breadcrumbs } from '../view/breadcrumbs';
+import { trainingBreadcrumbs as breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
 import { formatDuration } from '../woodpecker/util';
 

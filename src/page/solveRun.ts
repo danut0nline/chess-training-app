@@ -1,7 +1,7 @@
 import { h, type VNode } from 'snabbdom';
 import { App } from '../app';
 import layout from '../view/layout';
-import { breadcrumbs } from '../view/breadcrumbs';
+import { trainingBreadcrumbs as breadcrumbs } from '../view/breadcrumbs';
 import { href } from '../view/util';
 import { statCard } from '../view/components';
 import { errorMessage } from '../util';

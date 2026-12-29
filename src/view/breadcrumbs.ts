@@ -6,10 +6,10 @@ export interface BreadcrumbItem {
   path?: string;
 }
 
-export const breadcrumbs = (items: BreadcrumbItem[]): VNode =>
+export const breadcrumbs = (items: BreadcrumbItem[], training = false): VNode =>
   h(
     'nav.mt-4',
-    { attrs: { 'aria-label': 'breadcrumb' } },
+    { attrs: { 'aria-label': 'breadcrumb' }, class: { 'training-breadcrumb': training } },
     h(
       'ol.breadcrumb.mb-0',
       items.map((item, index) => {
@@ -24,4 +24,10 @@ export const breadcrumbs = (items: BreadcrumbItem[]): VNode =>
         );
       }),
     ),
+  );
+
+export const trainingBreadcrumbs = (items: BreadcrumbItem[]): VNode =>
+  breadcrumbs(
+    [items[0]!, { label: 'Training Room', path: '/endpoint/training-room' }, ...items.slice(1)],
+    true,
   );
