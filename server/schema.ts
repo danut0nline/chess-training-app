@@ -501,7 +501,10 @@ export const hangingRuns = pgTable(
     startedAt: epochMs('started_at').notNull(),
     finishedAt: epochMs('finished_at'),
   },
-  t => [index('idx_hanging_runs_user').on(t.userId, t.status, t.score)],
+  t => [
+    index('idx_hanging_runs_user').on(t.userId, t.status, t.score),
+    index('idx_hanging_runs_user_started_at').on(t.userId, t.startedAt.desc()),
+  ],
 );
 
 export const hangingExercises = pgTable(
@@ -555,7 +558,10 @@ export const attackedRuns = pgTable(
     startedAt: epochMs('started_at').notNull(),
     finishedAt: epochMs('finished_at'),
   },
-  t => [index('idx_attacked_runs_user').on(t.userId, t.status, t.score)],
+  t => [
+    index('idx_attacked_runs_user').on(t.userId, t.status, t.score),
+    index('idx_attacked_runs_user_started_at').on(t.userId, t.startedAt.desc()),
+  ],
 );
 
 export const attackedExercises = pgTable(

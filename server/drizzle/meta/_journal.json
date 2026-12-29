@@ -85,6 +85,13 @@
       "when": 1798340181000,
       "tag": "0011_daily_plan_review_mistakes",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798340182000,
+      "tag": "0012_recent_run_indexes",
+      "breakpoints": true
     }
   ]
 }
