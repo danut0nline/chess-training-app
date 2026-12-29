@@ -15,11 +15,17 @@ interface Chrome {
 const chromeCache = new WeakMap<App, Chrome>();
 
 // The navbar shows the account's ratings, so it is rebuilt only when one of
-// the rendered values changes. Otherwise every redraw reuses the same vnodes
-// and snabbdom skips diffing the chrome entirely.
+// the rendered values or location changes. Otherwise every redraw reuses the
+// same vnodes and snabbdom skips diffing the chrome entirely.
+const currentPath = (): string => {
+  const hash = location.hash;
+  const path = hash.startsWith('#!') ? hash.slice(2) : '/';
+  return path.split('?')[0] || '/';
+};
+
 const chromeSignature = (app: App): string => {
   const me = app.auth.me;
-  return me ? `${me.username}|${me.puzzleRating ?? ''}|${me.localRating ?? ''}` : 'anonymous';
+  return `${currentPath()}|${me ? `${me.username}|${me.puzzleRating ?? ''}|${me.localRating ?? ''}` : 'anonymous'}`;
 };
 
 const chromeFor = (app: App): Chrome => {
@@ -65,56 +71,108 @@ const renderNavBar = (app: App) =>
           h('span.d-none.d-sm-inline', 'Puzzles with Woodpecker sets'),
         ],
       ),
-      endpointNav(),
+      endpointNav(currentPath()),
       h('ul.navbar-nav.flex-row.align-items-center.ms-auto', [
         app.auth.me ? userNav(app.auth.me) : anonNav(),
       ]),
     ]),
   ]);
 
-const endpointNav = () =>
-  h('ul.navbar-nav.endpoint-nav.flex-row.align-items-center', [
-    h('li.nav-item.dropdown', [
+const trainingPaths = [
+  '/endpoint/daily-plan',
+  '/endpoint/solve',
+  '/endpoint/blind',
+  '/endpoint/woodpecker',
+  '/endpoint/review',
+  '/endpoint/review-mistakes',
+  '/endpoint/hanging',
+  '/endpoint/attacked-pieces',
+  '/endpoint/endgame',
+];
+
+const isCurrent = (path: string, current: string) => {
+  if (path === '/endpoint/stats' && current === '/endpoint/rating') return true;
+  if (
+    path === '/endpoint/games' &&
+    (current === '/endpoint/chesscom' || current.startsWith('/endpoint/chesscom/'))
+  )
+    return true;
+  return current === path || (path !== '/' && current.startsWith(`${path}/`));
+};
+
+const endpointNav = (current: string) => {
+  const currentLabel =
+    current === '/' ? 'Home' : endpoints.find(endpoint => isCurrent(endpoint.path, current))?.name;
+  const link = (path: string, label: string, title?: string) =>
+    h(
+      'li',
       h(
-        'a#trainingDropdown.nav-link.dropdown-toggle',
+        'a.workspace-link',
         {
           attrs: {
-            href: '#',
-            role: 'button',
-            'data-bs-toggle': 'dropdown',
-            'aria-expanded': false,
+            ...href(path),
+            ...(title ? { title } : {}),
+            ...(isCurrent(path, current) ? { 'aria-current': 'page' } : {}),
           },
         },
-        'Training',
+        label,
       ),
-      h('ul.dropdown-menu', { attrs: { 'aria-labelledby': 'trainingDropdown' } }, [
-        navItem('/endpoint/daily-plan', 'Daily'),
-        h('li', h('h6.dropdown-header', 'Calculation')),
-        navItem('/endpoint/solve', 'Puzzle solving'),
-        navItem('/endpoint/blind', 'Blind tactics'),
-        navItem('/endpoint/review', 'Puzzle review'),
-        navItem('/endpoint/hanging', "Don't hang your pieces"),
-        navItem('/endpoint/attacked-pieces', 'Attacked pieces'),
-        navItem('/endpoint/endgame', 'Endgame training'),
+    );
+  const section = (label: string, links: VNode[]) =>
+    h('section.workspace-group', [h('h2.workspace-heading', label), h('ul', links)]);
+  const endpoint = (path: string) => {
+    const item = endpoints.find(entry => entry.path === path)!;
+    return link(item.path, item.name, item.desc);
+  };
+
+  return h(
+    'details.workspace-menu',
+    {
+      attrs: { 'data-current-path': current },
+      hook: {
+        update: (previous, next) => {
+          if (previous.data?.attrs?.['data-current-path'] !== next.data?.attrs?.['data-current-path'])
+            (next.elm as HTMLDetailsElement).open = false;
+        },
+      },
+      on: {
+        keydown: (event: KeyboardEvent) => {
+          if (event.key !== 'Escape') return;
+          const menu = event.currentTarget as HTMLDetailsElement;
+          if (!menu.open) return;
+          event.preventDefault();
+          menu.open = false;
+          menu.querySelector('summary')?.focus();
+        },
+        click: (event: MouseEvent) => {
+          if ((event.target as Element).closest('a'))
+            (event.currentTarget as HTMLDetailsElement).open = false;
+        },
+      },
+    },
+    [
+      h(
+        'summary.nav-link.workspace-toggle',
+        {
+          attrs: {
+            'aria-label': currentLabel
+              ? `Workspace navigation, current: ${currentLabel}`
+              : 'Workspace navigation',
+          },
+        },
+        [h('span', 'Menu'), currentLabel ? h('span.workspace-current', ` · ${currentLabel}`) : undefined],
+      ),
+      h('nav.workspace-drawer', { attrs: { 'aria-label': 'Workspace' } }, [
+        h('ul.workspace-home', [link('/', 'Home')]),
+        section('Training Room', trainingPaths.map(endpoint)),
+        section('Games', [endpoint('/endpoint/games')]),
+        section('Progress', [endpoint('/endpoint/stats')]),
+        section('Settings', [endpoint('/settings')]),
+        section('Help', [endpoint('/endpoint/help')]),
       ]),
-    ]),
-    ...endpoints
-      .filter(
-        e =>
-          ![
-            '/endpoint/daily-plan',
-            '/endpoint/solve',
-            '/endpoint/blind',
-            '/endpoint/review',
-            '/endpoint/hanging',
-            '/endpoint/attacked-pieces',
-            '/endpoint/endgame',
-            '/endpoint/stats',
-            '/endpoint/help',
-          ].includes(e.path),
-      )
-      .map(e => h('li.nav-item', h('a.nav-link', { attrs: { ...href(e.path), title: e.desc } }, e.name))),
-  ]);
+    ],
+  );
+};
 
 const userNav = (me: Me) =>
   h('li.nav-item.dropdown', [
