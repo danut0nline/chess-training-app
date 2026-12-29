@@ -249,7 +249,7 @@ export class Home {
         this.renderWoodpeckerSets(),
         h('section.home-panel.home-explore-panel', [
           h('div.home-section-heading', [
-            h('h2', 'More ways to train'),
+            h('h2', 'Training room'),
             h('span', 'Pick a session that fits your focus'),
           ]),
           h('div.home-training-grid', [

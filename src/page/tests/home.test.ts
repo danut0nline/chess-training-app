@@ -182,7 +182,7 @@ describe('Home dashboard', () => {
     expect(document.body.textContent).toContain('Welcome back, danutonline');
     expect(document.body.textContent).toContain('1,560');
     expect(document.body.textContent).toContain('1,842');
-    expect(document.body.textContent).toContain('More ways to train');
+    expect(document.body.textContent).toContain('Training room');
     expect(document.querySelector('.home-mini-radar .radar-area')).toBeTruthy();
     expect(document.querySelector('.home-mini-radar .theme-radar-chart')?.getAttribute('viewBox')).toBe(
       '0 0 420 300',
