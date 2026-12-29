@@ -51,6 +51,7 @@ type PendingPromotion = { from: Key; to: Key };
 
 export class Trainer360 {
   readonly app: App;
+  private active = true;
   position?: ChessComTrainerPosition;
   loading = true;
   busy = false;
@@ -71,9 +72,16 @@ export class Trainer360 {
     void this.loadNext();
   }
 
-  redraw = () => this.app.redraw(this.render());
+  redraw = () => {
+    if (this.active) this.app.redraw(this.render());
+  };
+
+  destroy = () => {
+    this.active = false;
+  };
 
   private loadNext = async () => {
+    if (!this.active) return;
     this.loading = true;
     this.busy = false;
     this.position = undefined;
@@ -89,12 +97,15 @@ export class Trainer360 {
       const body = (await res.json().catch(() => ({}))) as ChessComTrainerPositionResponse & {
         error?: string;
       };
+      if (!this.active) return;
       if (!res.ok) throw new Error(body.error || `Could not load a position (${res.status})`);
       this.position = body.position ?? undefined;
       this.chess = this.position ? new Chess(this.position.fen) : undefined;
     } catch (err) {
+      if (!this.active) return;
       this.error = errorMessage(err);
     } finally {
+      if (!this.active) return;
       this.loading = false;
       this.redraw();
       this.syncBoard();
@@ -142,7 +153,7 @@ export class Trainer360 {
 
   private onBoardMove = (from: Key, to: Key) => {
     const chess = this.chess;
-    if (!chess || this.busy || this.solved || this.revealed) return;
+    if (!this.active || !chess || this.busy || this.solved || this.revealed) return;
     const matches = chess.moves({ verbose: true }).filter(move => move.from === from && move.to === to);
     if (matches.some(move => move.promotion)) {
       this.pendingPromotion = { from, to };
@@ -156,7 +167,7 @@ export class Trainer360 {
 
   private submitMove = async (uci: string) => {
     const position = this.position;
-    if (!position || this.busy || this.solved || this.revealed) return;
+    if (!this.active || !position || this.busy || this.solved || this.revealed) return;
     this.pendingPromotion = undefined;
     this.busy = true;
     this.feedback = undefined;
@@ -171,6 +182,7 @@ export class Trainer360 {
       const body = (await res.json().catch(() => ({}))) as ChessComTrainerAnswerResponse & {
         error?: string;
       };
+      if (!this.active) return;
       if (!res.ok) throw new Error(body.error || `Could not check the move (${res.status})`);
       if (body.correct) {
         this.solved = true;
@@ -179,8 +191,10 @@ export class Trainer360 {
         this.feedback = { kind: 'danger', text: 'Not quite. Try another move or reveal the answer.' };
       }
     } catch (err) {
+      if (!this.active) return;
       this.feedback = { kind: 'danger', text: errorMessage(err) };
     } finally {
+      if (!this.active) return;
       this.busy = false;
       this.syncBoard();
       this.redraw();
@@ -190,7 +204,7 @@ export class Trainer360 {
   private choosePromotion = (piece: string) => {
     const pending = this.pendingPromotion;
     const chess = this.chess;
-    if (!pending || !chess || !['q', 'r', 'b', 'n'].includes(piece)) return;
+    if (!this.active || !pending || !chess || !['q', 'r', 'b', 'n'].includes(piece)) return;
     const move = chess
       .moves({ verbose: true })
       .find(
@@ -202,7 +216,7 @@ export class Trainer360 {
 
   private reveal = async () => {
     const position = this.position;
-    if (!position || this.busy || this.revealed) return;
+    if (!this.active || !position || this.busy || this.revealed) return;
     this.busy = true;
     this.pendingPromotion = undefined;
     this.syncBoard();
@@ -216,13 +230,16 @@ export class Trainer360 {
       const body = (await res.json().catch(() => ({}))) as ChessComTrainerRevealResponse & {
         error?: string;
       };
+      if (!this.active) return;
       if (!res.ok || !body.uci || !body.san)
         throw new Error(body.error || `Could not reveal the answer (${res.status})`);
       this.revealed = body;
       this.feedback = { kind: 'info', text: `Best move: ${body.san} (${body.uci}).` };
     } catch (err) {
+      if (!this.active) return;
       this.feedback = { kind: 'danger', text: errorMessage(err) };
     } finally {
+      if (!this.active) return;
       this.busy = false;
       this.syncBoard();
       this.redraw();
@@ -262,7 +279,7 @@ export class Trainer360 {
   render = () =>
     layout(
       this.app,
-      h('main.trainer-360', [
+      h('main.trainer-360', { hook: { destroy: this.destroy } }, [
         trainingBreadcrumbs([{ label: 'Home', path: '/' }, { label: '360 Trainer' }]),
         h('header.training-room-header', [
           h('h1', '360 Trainer'),

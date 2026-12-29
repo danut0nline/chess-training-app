@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { attributesModule, classModule, eventListenersModule, init } from 'snabbdom';
+import { attributesModule, classModule, eventListenersModule, h, init } from 'snabbdom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { App } from '../../app';
 import { url } from '../../view/util';
@@ -32,16 +32,23 @@ describe('360 Trainer', () => {
   const mount = () => {
     document.body.innerHTML = '<div id="app"></div>';
     let vnode = undefined as ReturnType<ReturnType<typeof init>> | undefined;
+    const redraw = vi.fn((next: ReturnType<ReturnType<typeof init>>) => {
+      if (vnode) vnode = patch(vnode, next);
+    });
     const app = {
       auth: { me: { username: 'User' } },
-      redraw: (next: ReturnType<ReturnType<typeof init>>) => {
-        if (vnode) vnode = patch(vnode, next);
-      },
+      redraw,
     } as unknown as App;
     const patch = init([attributesModule, eventListenersModule, classModule]);
     const page = new Trainer360(app);
     vnode = patch(document.getElementById('app')!, page.render());
-    return page;
+    return {
+      page,
+      redraw,
+      unmount: () => {
+        vnode = patch(vnode!, h('main.new-route', 'new route'));
+      },
+    };
   };
 
   it('shows a best-move prompt and existing training activities', async () => {
@@ -75,7 +82,7 @@ describe('360 Trainer', () => {
       if (path === '/api/chesscom/trainer/answer') return Promise.resolve(Response.json({ correct: true }));
       return Promise.resolve(Response.json({ san: 'e4', uci: 'e2e4' }));
     });
-    const page = mount();
+    const { page } = mount();
     await vi.waitFor(() => expect(board.create).toHaveBeenCalled());
 
     const config = board.create.mock.calls[0]?.[0] as {
@@ -112,4 +119,59 @@ describe('360 Trainer', () => {
       expect(document.body.textContent).toContain('No eligible analyzed positions found'),
     );
   });
+
+  it('does not redraw a newer route when loading finishes after the trainer is destroyed', async () => {
+    let resolveRequest!: (response: Response) => void;
+    api.fetch.mockReturnValue(
+      new Promise<Response>(resolve => {
+        resolveRequest = resolve;
+      }),
+    );
+    const mounted = mount();
+    mounted.unmount();
+    mounted.redraw.mockClear();
+
+    resolveRequest(Response.json({ position }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(mounted.redraw).not.toHaveBeenCalled();
+    expect(document.querySelector('main.new-route')?.textContent).toBe('new route');
+  });
+
+  it.each(['answer', 'reveal'] as const)(
+    'does not redraw a newer route when the %s request finishes after destroy',
+    async action => {
+      let resolveRequest!: (response: Response) => void;
+      api.fetch.mockImplementation((path: string) => {
+        if (path === '/api/chesscom/trainer/random') return Promise.resolve(Response.json({ position }));
+        return new Promise<Response>(resolve => {
+          resolveRequest = resolve;
+        });
+      });
+      const mounted = mount();
+      await vi.waitFor(() => expect(board.create).toHaveBeenCalled());
+
+      if (action === 'answer') {
+        const config = board.create.mock.calls[0]?.[0] as {
+          movable: { events: { after: (from: string, to: string) => void } };
+        };
+        config.movable.events.after('e2', 'e4');
+      } else {
+        [...document.querySelectorAll('button')]
+          .find(button => button.textContent === 'Reveal answer')
+          ?.click();
+      }
+
+      await vi.waitFor(() => expect(resolveRequest).toBeTypeOf('function'));
+      mounted.unmount();
+      mounted.redraw.mockClear();
+      resolveRequest(
+        action === 'answer' ? Response.json({ correct: true }) : Response.json({ san: 'e4', uci: 'e2e4' }),
+      );
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(mounted.redraw).not.toHaveBeenCalled();
+      expect(document.querySelector('main.new-route')?.textContent).toBe('new route');
+    },
+  );
 });
