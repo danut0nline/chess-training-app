@@ -150,7 +150,7 @@ export class Home {
         title: 'Today’s plan is ready',
         description: `${total} ${total === 1 ? 'task' : 'tasks'} waiting for you.`,
         action: 'Start today’s plan',
-        path: '/endpoint/daily-plan',
+        path: '/endpoint/daily-plan/run',
       };
     }
     const remaining = total - completed;
@@ -158,7 +158,7 @@ export class Home {
       title: `${completed} of ${total} done`,
       description: `${remaining} ${remaining === 1 ? 'task' : 'tasks'} left in today’s plan.`,
       action: 'Continue today’s plan',
-      path: '/endpoint/daily-plan',
+      path: '/endpoint/daily-plan/run',
     };
   };
 

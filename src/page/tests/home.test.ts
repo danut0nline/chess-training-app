@@ -196,7 +196,7 @@ describe('Home dashboard', () => {
       '/endpoint/stats',
     );
     expect(document.querySelector<HTMLAnchorElement>('.home-primary-action')?.getAttribute('href')).toBe(
-      '/endpoint/daily-plan',
+      '/endpoint/daily-plan/run',
     );
     expect(document.querySelector('.home-plan-panel h2')?.textContent).toBe('12 of 25 done');
     expect(document.querySelector('.home-plan-panel')?.textContent).toContain(
@@ -250,7 +250,7 @@ describe('Home dashboard', () => {
     );
     const links = [...document.querySelectorAll<HTMLAnchorElement>('.home-dashboard a')];
     expect(links.slice(0, 5).map(link => link.getAttribute('href'))).toEqual([
-      '/endpoint/daily-plan',
+      '/endpoint/daily-plan/run',
       '/endpoint/stats',
       '/endpoint/review',
       '/endpoint/solve',
@@ -329,6 +329,9 @@ describe('Home dashboard', () => {
     expect(document.querySelector<HTMLAnchorElement>('.home-primary-action')?.textContent).toContain(
       'Start today’s plan',
     );
+    expect(document.querySelector<HTMLAnchorElement>('.home-primary-action')?.getAttribute('href')).toBe(
+      '/endpoint/daily-plan/run',
+    );
   });
 
   it('prompts to start when the plan has no tasks yet', async () => {
@@ -340,6 +343,9 @@ describe('Home dashboard', () => {
     );
     expect(document.querySelector<HTMLAnchorElement>('.home-primary-action')?.textContent).toContain(
       'Start today’s plan',
+    );
+    expect(document.querySelector<HTMLAnchorElement>('.home-primary-action')?.getAttribute('href')).toBe(
+      '/endpoint/daily-plan',
     );
   });
 
@@ -355,6 +361,9 @@ describe('Home dashboard', () => {
     );
     expect(document.querySelector<HTMLAnchorElement>('.home-primary-action')?.textContent).toContain(
       'View today’s plan',
+    );
+    expect(document.querySelector<HTMLAnchorElement>('.home-primary-action')?.getAttribute('href')).toBe(
+      '/endpoint/daily-plan',
     );
   });
 
