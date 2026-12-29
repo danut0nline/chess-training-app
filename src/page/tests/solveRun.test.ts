@@ -162,6 +162,16 @@ describe('SolveRunPage', () => {
     expect(document.body.textContent).toContain('Solved');
   });
 
+  it('disables dragging after solving when auto-next is off', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce(summary);
+
+    const page = await render(nextNormal);
+    page.onMove('e1' as Key, 'e8' as Key);
+
+    await vi.waitFor(() => expect(page.phase).toBe('solution'));
+    expect(page.board?.state.draggable.enabled).toBe(false);
+  });
+
   it('plays blind moves by square selection and reveals the final position when solved', async () => {
     let resolveAttempt!: (value: SolveSessionSummary) => void;
     vi.mocked(apiPost).mockReturnValueOnce(
@@ -343,6 +353,7 @@ describe('SolveRunPage', () => {
       [...document.querySelectorAll('button')].filter(button => button.textContent === 'Finish session'),
     ).toHaveLength(1);
     page.showSolution();
+    expect(page.board?.state.draggable.enabled).toBe(false);
     expect(
       [...document.querySelectorAll('button')].filter(button => button.textContent === 'Finish session'),
     ).toHaveLength(1);
