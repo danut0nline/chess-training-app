@@ -3,6 +3,7 @@
 
 export type HangingExerciseType = 'oneMoveBlunder' | 'variationBlunder' | 'loosePieces';
 export type HangingMode = 'timed' | 'untimed';
+export type HangingActivity = 'blunder-prevention';
 export type HangingStatus = 'active' | 'finished';
 export type HangingColor = 'white' | 'black';
 
@@ -92,6 +93,7 @@ export interface HangingTypeStats {
 export interface HangingRun {
   id: string;
   mode: HangingMode;
+  activity?: HangingActivity;
   status: HangingStatus;
   score: number;
   /** Number of exercises solved. */

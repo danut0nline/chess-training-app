@@ -38,6 +38,7 @@ describe('Training Room', () => {
         '/endpoint/review-mistakes',
         '/endpoint/visualization',
         '/endpoint/hanging',
+        '/endpoint/blunder-prevention',
         '/endpoint/attacked-pieces',
         '/endpoint/endgame',
       ].map(url),

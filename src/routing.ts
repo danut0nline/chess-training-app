@@ -148,11 +148,24 @@ export default function (app: App) {
   page('/endpoint/hanging', _ =>
     withAuth(() => void load(import('./page/hanging'), ({ HangingPage }) => new HangingPage(app).redraw())),
   );
+  page('/endpoint/blunder-prevention', _ =>
+    withAuth(
+      () => void load(import('./page/hanging'), ({ HangingPage }) => new HangingPage(app, true).redraw()),
+    ),
+  );
   page('/endpoint/hanging/run/:id', ctx =>
     withAuth(
       () =>
         void load(import('./page/hangingRun'), ({ HangingRunPage }) =>
           new HangingRunPage(app, ctx.params.id).redraw(),
+        ),
+    ),
+  );
+  page('/endpoint/blunder-prevention/run/:id', ctx =>
+    withAuth(
+      () =>
+        void load(import('./page/hangingRun'), ({ HangingRunPage }) =>
+          new HangingRunPage(app, ctx.params.id, true).redraw(),
         ),
     ),
   );

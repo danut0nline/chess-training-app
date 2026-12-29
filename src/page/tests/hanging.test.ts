@@ -50,6 +50,12 @@ const oneMoveExercise: HangingExercise = {
   wrongAttempts: 0,
 };
 
+const nextOneMoveExercise: HangingExercise = {
+  ...oneMoveExercise,
+  id: 'e2',
+  position: 2,
+};
+
 const variationExercise: HangingExercise = {
   id: 'v1',
   position: 2,
@@ -148,6 +154,43 @@ describe("Don't hang your pieces", () => {
       expect(vi.mocked(page)).toHaveBeenCalledWith('/endpoint/hanging/run/r9');
     });
 
+    it('resumes dedicated runs through the dedicated route from hanging history', async () => {
+      vi.mocked(apiGet).mockResolvedValue({
+        best: [],
+        recent: [makeRun({ id: 'bp1', activity: 'blunder-prevention' })],
+      });
+      new HangingPage(app());
+      await vi.waitFor(() => expect(document.querySelector('a[href$="/bp1"]')).toBeTruthy());
+
+      const resume = document.querySelector<HTMLAnchorElement>('a[href$="/bp1"]')!;
+      expect(resume.getAttribute('href')).toBe('/endpoint/blunder-prevention/run/bp1');
+      expect(resume.textContent).toBe('Resume');
+    });
+
+    it('offers blunder prevention as a focused, tracked activity', async () => {
+      vi.mocked(apiPost).mockResolvedValue({
+        run: makeRun({ id: 'r10', mode: 'untimed' }),
+        exercise: oneMoveExercise,
+      });
+      new HangingPage(app(), true).redraw();
+
+      expect(document.body.textContent).toContain('Blunder prevention');
+      expect(document.body.textContent).toContain('Lichess puzzle position');
+      expect(document.body.textContent).toContain('existing hanging-exercise progress');
+      expect(document.body.textContent).not.toContain('Personal bests');
+      [...document.querySelectorAll<HTMLButtonElement>('button')]
+        .find(button => button.textContent === 'Start blunder practice')!
+        .click();
+
+      await vi.waitFor(() =>
+        expect(apiPost).toHaveBeenCalledWith('/runs', {
+          mode: 'untimed',
+          activity: 'blunder-prevention',
+        }),
+      );
+      expect(vi.mocked(page)).toHaveBeenCalledWith('/endpoint/blunder-prevention/run/r10');
+    });
+
     it('shows an error alert when loading fails', async () => {
       vi.mocked(apiGet).mockRejectedValueOnce(new Error('boom'));
       new HangingPage(app());
@@ -159,13 +202,13 @@ describe("Don't hang your pieces", () => {
   describe('run page', () => {
     const renderRun = async (
       state: HangingRunState,
-      options: { best?: HangingBestEntry[]; ready?: () => void } = {},
+      options: { best?: HangingBestEntry[]; ready?: () => void; blunderPrevention?: boolean } = {},
     ): Promise<HangingRunPage> => {
       vi.mocked(apiGet).mockImplementation(async (path: string) => {
         if (path === '/runs') return { best: options.best ?? [], recent: [] } as never;
         return state as never;
       });
-      const runPage = new HangingRunPage(app(), 'r1');
+      const runPage = new HangingRunPage(app(), 'r1', options.blunderPrevention);
       await vi.waitFor(options.ready ?? (() => expect(document.querySelector('.cg-wrap')).toBeTruthy()));
       return runPage;
     };
@@ -198,6 +241,62 @@ describe("Don't hang your pieces", () => {
       await vi.waitFor(() => expect(document.body.textContent).toContain('Solution:'));
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
       await vi.waitFor(() => expect(document.body.textContent).toContain('These moves were played'));
+    });
+
+    it('blunder prevention: explains candidate feedback and saves one tracked exercise per run', async () => {
+      vi.mocked(apiPost)
+        .mockResolvedValueOnce({
+          correct: false,
+          run: makeRun(),
+          wrongAttempts: 1,
+        })
+        .mockResolvedValueOnce({
+          correct: true,
+          run: makeRun({ activity: 'blunder-prevention', score: 1, solved: 1 }),
+          nextExercise: nextOneMoveExercise,
+        })
+        .mockResolvedValueOnce(
+          makeRun({ activity: 'blunder-prevention', status: 'finished', score: 1, solved: 1 }),
+        );
+      const runPage = await renderRun({
+        run: makeRun({ activity: 'blunder-prevention' }),
+        exercise: oneMoveExercise,
+      });
+
+      expect(document.body.textContent).toContain('Blunder prevention');
+      runPage.onBoardMove('d2' as Key, 'd4' as Key);
+      expect(document.body.textContent).toContain('That candidate is not the blunder under review');
+
+      runPage.onBoardMove('e2' as Key, 'e4' as Key);
+      expect(document.body.textContent).toContain(
+        'Now test the opponent’s best reply to see whether the candidate hangs material.',
+      );
+      runPage.onBoardMove('e7' as Key, 'e5' as Key);
+      await vi.waitFor(() =>
+        expect(document.body.textContent).toContain('This reply does not win the hanging material'),
+      );
+
+      runPage.onBoardMove('e7' as Key, 'e5' as Key);
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Solution:'));
+      expect(document.body.textContent).toContain('Correct: this reply wins the hanging material.');
+      expect(vi.mocked(apiPost)).toHaveBeenLastCalledWith('/runs/r1/answers', {
+        exerciseId: 'e1',
+        answer: { kind: 'moves', moves: ['e2e4', 'e7e5'] },
+      });
+      expect(document.body.textContent).toContain('Next (Enter)');
+
+      [...document.querySelectorAll<HTMLButtonElement>('button')]
+        .find(button => button.textContent === 'Next (Enter)')!
+        .click();
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Position 2'));
+      expect(document.body.textContent).toContain('Test the candidate move');
+
+      [...document.querySelectorAll<HTMLButtonElement>('button')]
+        .find(button => button.textContent === 'Finish run')!
+        .click();
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Blunder prevention complete'));
+      expect(document.body.textContent).toContain('Exercise result');
+      expect(document.body.textContent).toContain('Try another blunder');
     });
 
     it('variationBlunder: marks two squares, keeps them on a wrong guess and toggles off', async () => {

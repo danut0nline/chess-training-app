@@ -12,6 +12,7 @@ import { encodePuzzlePayload, parsePuzzlePayload, upsertPlayedPuzzle } from './l
 import { ratingEventKey, ratingEventStatements, skillTypeForHangingType } from './rating.ts';
 import { HANG_PATTERN, HANG_POINTS, HANG_TIME_LIMIT_MS, HANG_WRONG_LIMIT } from '../shared/hanging.ts';
 import type {
+  HangingActivity,
   HangingAnswer,
   HangingBestEntry,
   HangingExercise,
@@ -28,6 +29,8 @@ import type {
 } from '../shared/hanging.ts';
 
 const EXERCISE_TYPES: HangingExerciseType[] = ['oneMoveBlunder', 'variationBlunder', 'loosePieces'];
+// Store the activity in the existing text mode column; old timed/untimed rows keep the default pattern.
+const BLUNDER_PREVENTION_MODE: HangingActivity = 'blunder-prevention';
 const UCI_MOVE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 const SQUARE = /^[a-h][1-8]$/;
 
@@ -166,6 +169,7 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
     return {
       id: String(row.id),
       mode: String(row.mode) === 'timed' ? 'timed' : 'untimed',
+      ...(String(row.mode) === BLUNDER_PREVENTION_MODE ? { activity: BLUNDER_PREVENTION_MODE } : {}),
       status: String(row.status) === 'finished' ? 'finished' : 'active',
       score: Number(row.score),
       solved: byType.reduce((sum, stat) => sum + stat.solved, 0),
@@ -189,7 +193,10 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
       args: [runId, userId],
     });
     const position = Number(countRes.rows[0]?.n ?? 0) + 1;
-    const type = HANG_PATTERN[(position - 1) % HANG_PATTERN.length];
+    const type =
+      String(run.mode) === BLUNDER_PREVENTION_MODE
+        ? 'oneMoveBlunder'
+        : HANG_PATTERN[(position - 1) % HANG_PATTERN.length];
     let desiredPlies: number | undefined;
     if (type === 'variationBlunder') {
       const solvedRes = await db.execute({
@@ -249,19 +256,22 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
   app.post('/runs', async c => {
     const json = await readJsonBody(c);
     if ('response' in json) return json.response;
-    const mode = parseMode(
-      typeof json.body === 'object' && json.body !== null
-        ? (json.body as Record<string, unknown>).mode
-        : undefined,
-    );
+    const body =
+      typeof json.body === 'object' && json.body !== null ? (json.body as Record<string, unknown>) : {};
+    const mode = parseMode(body.mode);
     if (!mode) return c.json({ error: "mode must be 'timed' or 'untimed'" }, 422);
+    if (body.activity !== undefined && body.activity !== BLUNDER_PREVENTION_MODE)
+      return c.json({ error: 'Unsupported hanging activity' }, 422);
+    if (body.activity === BLUNDER_PREVENTION_MODE && mode !== 'untimed')
+      return c.json({ error: 'Blunder prevention runs must be untimed' }, 422);
+    const storedMode = body.activity === BLUNDER_PREVENTION_MODE ? BLUNDER_PREVENTION_MODE : mode;
 
     const userId = c.get('user').id;
     const id = randomUUID();
     await db.execute({
       sql: `INSERT INTO hanging_runs (id, user_id, mode, status, score, started_at)
             VALUES (?, ?, ?, 'active', 0, ?)`,
-      args: [id, userId, mode, Date.now()],
+      args: [id, userId, storedMode, Date.now()],
     });
     const run = await reloadRun(userId, id);
     const exercise = await serveNext(userId, run);
@@ -331,6 +341,7 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
     const input = body as Record<string, unknown>;
     const exerciseId = typeof input.exerciseId === 'string' ? input.exerciseId : '';
     if (!exerciseId) return c.json({ error: 'exerciseId is required' }, 422);
+    const blunderPrevention = String(runRow.mode) === BLUNDER_PREVENTION_MODE;
 
     const exerciseRes = await db.execute({
       sql: 'SELECT * FROM hanging_exercises WHERE id = ? AND run_id = ?',
@@ -338,6 +349,8 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
     });
     const exercise = exerciseRes.rows[0];
     if (!exercise) return c.json({ error: 'Not found' }, 404);
+    if (blunderPrevention && String(exercise.type) !== 'oneMoveBlunder')
+      return c.json({ error: 'Blunder prevention requires a one-move exercise' }, 409);
     if (exercise.solved_at != null || exercise.gave_up_at != null)
       return c.json({ error: 'Exercise already finished' }, 409);
     const skillType = skillTypeForHangingType(String(exercise.type));
