@@ -72,11 +72,18 @@ docker compose exec app pnpm build
 - `pnpm test` — run Vitest once (`vitest run`; frontend tests in `jsdom`, server tests declare `// @vitest-environment node`)
 - `pnpm build` — `tsc && vite build`
 
-The Compose `app` service already runs the development watcher; do not start a second `pnpm dev` process. Run data and alternate serving scripts inside `app`:
+The Compose `app` service already runs the development watcher; do not start a second `pnpm dev` process. Run data scripts inside `app`:
 
-- `docker compose exec app pnpm start` — serve the built UI and API together from `dist/`
 - `docker compose exec app pnpm migrate` — apply Drizzle migrations to `DATABASE_URL` (local Postgres / Neon)
 - `docker compose exec app pnpm import-puzzles` — import the Lichess puzzle dump (supports `--file`, `--limit`, `--db`)
+
+To run the production server instead of the development watcher, build it, stop the watcher to free port 8080, and run a one-off app container with its port published:
+
+```sh
+docker compose exec app pnpm build
+docker compose stop app
+docker compose run --rm --service-ports app pnpm start
+```
 
 Focused test runs (always from the repository root, inside `app`):
 
