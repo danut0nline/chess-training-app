@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const date = new Date(2024, 0, 2, 3, 4);
 const options: Intl.DateTimeFormatOptions = {
@@ -31,5 +31,28 @@ describe('timeFormat', () => {
     document.documentElement.lang = 'not a locale';
     const { timeFormat } = await import('../util');
     expect(timeFormat(date)).toBe(new Intl.DateTimeFormat('en', options).format(date));
+  });
+});
+
+describe('base path links', () => {
+  let originalPath: string;
+
+  beforeEach(() => {
+    originalPath = location.pathname;
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    history.replaceState(null, '', originalPath);
+    vi.resetModules();
+  });
+
+  it('keeps links same-origin when the request path begins with double slashes', async () => {
+    history.replaceState(null, '', `${location.origin}//attacker.example`);
+    const { BASE_PATH } = await import('../../util');
+    const { url } = await import('../util');
+
+    expect(BASE_PATH).toBe('/attacker.example');
+    expect(new URL(url('/endpoint/training-room'), location.origin).origin).toBe(location.origin);
   });
 });

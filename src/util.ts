@@ -1,4 +1,9 @@
-export const BASE_PATH = location.pathname.replace(/\/$/, '');
+const normalizeBasePath = (pathname: string): string => {
+  const path = pathname.replace(/^\/+|\/+$/g, '');
+  return path ? `/${path}` : '';
+};
+
+export const BASE_PATH = normalizeBasePath(location.pathname);
 
 export const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
