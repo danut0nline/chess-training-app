@@ -40,7 +40,9 @@ describe('board sounds', () => {
     localStorage.clear();
     vi.stubGlobal(
       'Audio',
-      vi.fn((src: string) => createFakeAudio(src)),
+      vi.fn(function (src: string) {
+        return createFakeAudio(src);
+      }),
     );
     // Start each test from the muted state so module-level players are released.
     setSoundEnabled(false);
