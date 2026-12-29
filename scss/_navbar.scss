@@ -8,27 +8,11 @@
     font-size: 1.15rem;
   }
 
-  .endpoint-nav {
-    min-width: 0;
-
-    flex-wrap: nowrap;
-  }
-
   .dropdown-menu {
     max-width: calc(100vw - 2rem);
   }
 
   @media (max-width: 767.98px) {
-    .endpoint-nav {
-      overflow-x: auto;
-      scrollbar-width: none;
-      -webkit-overflow-scrolling: touch;
-
-      &::-webkit-scrollbar {
-        display: none;
-      }
-    }
-
     .nav-link {
       white-space: nowrap;
     }
@@ -46,6 +30,7 @@
   --nav-emphasis: #f0f0f0;
   --nav-accent: #a3cf62;
 
+  z-index: 20;
   border-bottom: 1px solid #403d39;
   background: var(--nav-bg);
 
@@ -82,8 +67,83 @@
 
   .nav-link:hover,
   .nav-link:focus-visible,
-  .nav-item.show > .nav-link {
+  .nav-item.show > .nav-link,
+  .workspace-menu[open] > .nav-link {
     background: var(--nav-hover-bg);
+  }
+
+  .workspace-toggle {
+    max-width: 40vw;
+    overflow: hidden;
+    cursor: pointer;
+    list-style: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+
+    &::before {
+      margin-right: 0.4rem;
+      content: '☰';
+    }
+  }
+
+  .workspace-drawer {
+    position: absolute;
+    top: 100%;
+    left: 0.5rem;
+    width: min(21rem, calc(100vw - 1rem));
+    max-height: calc(100vh - 4rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.75rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: 0 0 0.5rem 0.5rem;
+    background: var(--bs-body-bg);
+    color: var(--bs-body-color);
+    box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 30%);
+
+    ul {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+  }
+
+  .workspace-group {
+    margin-top: 0.75rem;
+  }
+
+  .workspace-heading {
+    margin: 0 0 0.2rem;
+    padding: 0 0.65rem;
+    color: var(--bs-secondary-color);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .workspace-link {
+    display: block;
+    padding: 0.4rem 0.65rem;
+    border-radius: 0.25rem;
+    color: var(--bs-body-color);
+    text-decoration: none;
+
+    &:hover,
+    &:focus-visible {
+      background: var(--bs-tertiary-bg);
+      color: var(--bs-body-color);
+    }
+
+    &[aria-current='page'] {
+      border-left: 0.2rem solid #81b64c;
+      background: var(--bs-tertiary-bg);
+      font-weight: 700;
+    }
   }
 
   .dropdown-menu {

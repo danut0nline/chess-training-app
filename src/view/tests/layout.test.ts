@@ -3,7 +3,7 @@ import { attributesModule, classModule, eventListenersModule, h, init, type VNod
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { App } from '../../app';
 import type { Me } from '../../auth';
-import { endpoints, homeEndpoints } from '../../endpoints';
+import { endpoints } from '../../endpoints';
 import { breadcrumbs } from '../breadcrumbs';
 import layout from '../layout';
 import { url } from '../util';
@@ -24,6 +24,7 @@ describe('layout navigation', () => {
   };
 
   beforeEach(() => {
+    history.replaceState(null, '', location.pathname);
     document.body.innerHTML = '<div id="app"></div>';
     patch = init([attributesModule, eventListenersModule, classModule]);
     vnode = patch(document.getElementById('app')!, h('div'));
@@ -31,41 +32,26 @@ describe('layout navigation', () => {
 
   afterEach(() => {
     redraw(h('div'));
+    history.replaceState(null, '', location.pathname);
   });
 
-  it('groups daily and calculation links in the training dropdown', () => {
+  it('groups all existing destinations in the workspace drawer', () => {
     redraw(layout(app(), h('div#content', 'content')));
 
     const header = document.querySelector('header.navbar')!;
-    expect(header.querySelector('.collapse')).toBeNull();
-    const menu = header.querySelector('.ms-auto');
-    expect(menu).toBeTruthy();
-    expect(menu!.textContent).toContain('User');
-    const training = header.querySelector('.endpoint-nav .dropdown-menu')!;
-    expect(training.textContent).toContain('Daily');
-    expect(training.textContent).toContain('Calculation');
-    for (const path of [
-      '/endpoint/daily-plan',
-      '/endpoint/solve',
-      '/endpoint/blind',
-      '/endpoint/review',
-      '/endpoint/hanging',
-      '/endpoint/endgame',
-    ]) {
-      expect(
-        [...training.querySelectorAll('a')].some(anchor => anchor.getAttribute('href') === url(path)),
-      ).toBe(true);
-    }
-    expect(
-      [...header.querySelectorAll('.endpoint-nav a')].some(
-        a => a.getAttribute('href') === url('/endpoint/help'),
-      ),
-    ).toBe(false);
-    expect(
-      [...header.querySelectorAll('.endpoint-nav a')].some(
-        a => a.getAttribute('href') === url('/endpoint/stats'),
-      ),
-    ).toBe(false);
+    const drawer = header.querySelector('nav[aria-label="Workspace"]')!;
+    expect([...drawer.querySelectorAll('h2')].map(heading => heading.textContent)).toEqual([
+      'Training Room',
+      'Games',
+      'Progress',
+      'Settings',
+      'Help',
+    ]);
+    expect(drawer.querySelector('a')?.getAttribute('href')).toBe(url('/'));
+    for (const endpoint of endpoints)
+      expect([...drawer.querySelectorAll('a')].some(a => a.getAttribute('href') === url(endpoint.path))).toBe(
+        true,
+      );
     expect([...document.querySelectorAll('footer a')].some(a => a.textContent === 'Help')).toBe(true);
     expect(
       [...document.querySelectorAll('footer a')].some(
@@ -75,21 +61,56 @@ describe('layout navigation', () => {
     expect(document.querySelector('footer')?.textContent).not.toContain('Configuration');
     expect(document.querySelector('footer ul')?.classList.contains('d-flex')).toBe(true);
     expect(document.querySelector('footer ul')?.classList.contains('flex-wrap')).toBe(true);
-    expect(endpoints.some(endpoint => endpoint.path === '/endpoint/help')).toBe(true);
-    expect(endpoints.some(endpoint => endpoint.path === '/endpoint/endgame')).toBe(true);
-    expect(homeEndpoints.some(endpoint => endpoint.path === '/endpoint/endgame')).toBe(true);
-    expect(
-      homeEndpoints.some(endpoint => ['/endpoint/rating', '/endpoint/stats'].includes(endpoint.path)),
-    ).toBe(false);
-    expect(
-      endpoints.filter(endpoint => ['/endpoint/rating', '/endpoint/stats'].includes(endpoint.path)),
-    ).toEqual([
-      {
-        name: 'Ratings & stats',
-        desc: 'Your app rating and Lichess puzzle dashboard performance',
-        path: '/endpoint/stats',
-      },
-    ]);
+  });
+
+  it.each([
+    ['/', '/'],
+    ['/endpoint/solve/runs/123?mode=full', '/endpoint/solve'],
+    ['/endpoint/review-mistakes', '/endpoint/review-mistakes'],
+    ['/endpoint/woodpecker/sets/123', '/endpoint/woodpecker'],
+    ['/endpoint/chesscom/games/123', '/endpoint/games'],
+    ['/endpoint/rating', '/endpoint/stats'],
+    ['/settings', '/settings'],
+  ])('marks %s as current using %s', (path, expected) => {
+    history.replaceState(null, '', `#!${path}`);
+    redraw(layout(app(), h('div#content')));
+    const current = document.querySelectorAll('nav[aria-label="Workspace"] [aria-current="page"]');
+    expect(current).toHaveLength(1);
+    expect(current[0].getAttribute('href')).toBe(url(expected));
+    expect(document.querySelector('summary.workspace-toggle')?.textContent).toContain(current[0].textContent);
+  });
+
+  it('updates the current destination on navigation without recreating the content', () => {
+    const application = app();
+    redraw(layout(application, h('div#content', 'board')));
+    const content = document.querySelector('#content');
+    const menu = document.querySelector('details.workspace-menu') as HTMLDetailsElement;
+    menu.open = true;
+    redraw(layout(application, h('div#content', 'board')));
+    expect(menu.open).toBe(true);
+    history.replaceState(null, '', '#!/endpoint/solve/runs/123');
+    redraw(layout(application, h('div#content', 'board')));
+    expect(menu.open).toBe(false);
+    expect(document.querySelector('#content')).toBe(content);
+    expect(document.querySelector('nav[aria-label="Workspace"] [aria-current]')?.getAttribute('href')).toBe(
+      url('/endpoint/solve'),
+    );
+  });
+
+  it('opens the native drawer and closes it with Escape, returning focus', () => {
+    redraw(layout(app(), h('div#content')));
+    const menu = document.querySelector('details.workspace-menu') as HTMLDetailsElement;
+    const summary = menu.querySelector('summary')!;
+    summary.click();
+    expect(menu.open).toBe(true);
+    const link = menu.querySelector('a')!;
+    link.focus();
+    link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(menu.open).toBe(false);
+    expect(document.activeElement).toBe(summary);
+    summary.click();
+    link.click();
+    expect(menu.open).toBe(false);
   });
 
   it('keeps the chrome while patching only the page content', () => {
@@ -118,7 +139,7 @@ describe('layout navigation', () => {
       '/logo_woodpecker_lichess_white.png',
     );
     expect(header.querySelector('.lichess-brand')).toBeNull();
-    expect(header.querySelector('.endpoint-nav')).toBeTruthy();
+    expect(header.querySelector('details.workspace-menu > summary')).toBeTruthy();
     expect(header.querySelector('.nav-user-icon')).toBeTruthy();
     const dropdown = header.querySelector('#navbarDropdown + .dropdown-menu');
     expect(dropdown?.classList.contains('dropdown-menu-end')).toBe(true);
@@ -138,6 +159,14 @@ describe('layout navigation', () => {
     expect(menu.querySelector('a.dropdown-item[href*="endpoint/stats"]')?.textContent).toBe(
       'Ratings & stats',
     );
+  });
+
+  it('preserves login and logout links', () => {
+    redraw(layout(app(), h('div#content')));
+    expect(document.querySelector(`a[href="${url('/logout')}"]`)?.textContent).toBe('Log out');
+    const anonymous = { auth: { me: undefined } } as unknown as App;
+    redraw(layout(anonymous, h('div#content')));
+    expect(document.querySelector(`a[href="${url('/login')}"]`)?.textContent).toBe('Login with Lichess');
   });
 
   it('renders breadcrumb links and marks the current page', () => {
