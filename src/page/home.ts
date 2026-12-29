@@ -251,6 +251,7 @@ export class Home {
           h('div.home-section-heading', [
             h('h2', 'Training room'),
             h('span', 'Pick a session that fits your focus'),
+            h('a.home-text-link', { attrs: href('/endpoint/training-room') }, 'Open Training Room →'),
           ]),
           h('div.home-training-grid', [
             this.trainingLink(
