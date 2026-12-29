@@ -36,22 +36,22 @@ Host Git commands, editing files, and Docker Compose commands are allowed. Run a
 From the repository root, start the development environment:
 
 ```sh
-docker compose up --build -d
+rtk docker compose up --build -d
 ```
 
-Compose publishes PostgreSQL on `127.0.0.1:5432` by default. If that host port is occupied, set `POSTGRES_PORT` to a free port in your shell before starting (for example, `$env:POSTGRES_PORT = '15432'` in PowerShell or `export POSTGRES_PORT=15432` in POSIX shells). The app still connects to the Compose database on `postgres:5432`.
+Compose publishes PostgreSQL on `127.0.0.1:5432` by default. If that host port is occupied, set `POSTGRES_PORT` to a free port in your shell before starting (for example, `$env:POSTGRES_PORT = '15432'` in PowerShell or `export POSTGRES_PORT=15432` in POSIX shells), then prefix the Docker command with `rtk`. The app still connects to the Compose database on `postgres:5432`.
 
 Run commands in the running app container from the repository root, for example:
 
 ```sh
-docker compose exec app pnpm test src/page/tests/woodpeckerRun.test.ts
-docker compose exec app pnpm test -t "promotion"
+rtk docker compose exec app pnpm test src/page/tests/woodpeckerRun.test.ts
+rtk docker compose exec app pnpm test -t "promotion"
 ```
 
 Stop the containers when finished. This preserves the `woodpecker_pgdata` database volume; do not use `down -v`:
 
 ```sh
-docker compose down
+rtk docker compose down
 ```
 
 ## Commands
@@ -61,34 +61,34 @@ The commands below run in the `app` service for local development. CI is intenti
 Run all checks from the repository root:
 
 ```sh
-docker compose exec app pnpm tsc
-docker compose exec app pnpm check-format
-docker compose exec app pnpm test
-docker compose exec app pnpm build
+rtk docker compose exec app pnpm tsc
+rtk docker compose exec app pnpm check-format
+rtk docker compose exec app pnpm test
+rtk docker compose exec app pnpm build
 ```
 
 - `pnpm tsc` — typecheck the frontend (`tsc --noEmit`) **and** the server (`tsc --noEmit -p tsconfig.server.json`)
-- `pnpm check-format` — `prettier --check .` across the **entire repo** (only `/pnpm-lock.yaml` is ignored, so Markdown, HTML, SCSS, JSON, and TS are all checked; fix with `pnpm format`)
+- `pnpm check-format` — `prettier --check .` across the **entire repo** (only `/pnpm-lock.yaml` is ignored, so Markdown, HTML, SCSS, JSON, and TS are all checked; fix with `rtk docker compose exec app pnpm format`)
 - `pnpm test` — run Vitest once (`vitest run`; frontend tests in `jsdom`, server tests declare `// @vitest-environment node`)
 - `pnpm build` — `tsc && vite build`
 
 The Compose `app` service already runs the development watcher; do not start a second `pnpm dev` process. Run data scripts inside `app`:
 
-- `docker compose exec app pnpm migrate` — apply Drizzle migrations to `DATABASE_URL` (local Postgres / Neon)
-- `docker compose exec app pnpm import-puzzles` — import the Lichess puzzle dump (supports `--file`, `--limit`, `--db`)
+- `rtk docker compose exec app pnpm migrate` — apply Drizzle migrations to `DATABASE_URL` (local Postgres / Neon)
+- `rtk docker compose exec app pnpm import-puzzles` — import the Lichess puzzle dump (supports `--file`, `--limit`, `--db`)
 
 To run the production server instead of the development watcher, build it, stop the watcher to free port 8080, and run a one-off app container with its port published:
 
 ```sh
-docker compose exec app pnpm build
-docker compose stop app
-docker compose run --rm --service-ports app pnpm start
+rtk docker compose exec app pnpm build
+rtk docker compose stop app
+rtk docker compose run --rm --service-ports app pnpm start
 ```
 
 Focused test runs (always from the repository root, inside `app`):
 
-- Single file: `docker compose exec app pnpm test src/page/tests/woodpeckerRun.test.ts`
-- Single test by name: `docker compose exec app pnpm test -t "promotion"`
+- Single file: `rtk docker compose exec app pnpm test src/page/tests/woodpeckerRun.test.ts`
+- Single test by name: `rtk docker compose exec app pnpm test -t "promotion"`
 
 ## Architecture & Conventions
 
