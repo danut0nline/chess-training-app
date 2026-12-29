@@ -6,7 +6,7 @@ import type { Config } from '@lichess-org/chessground/config';
 import type { Key } from '@lichess-org/chessground/types';
 import { App } from '../app';
 import layout from '../view/layout';
-import { breadcrumbs } from '../view/breadcrumbs';
+import { trainingBreadcrumbs as breadcrumbs } from '../view/breadcrumbs';
 import { turnIndicator } from '../view/turnIndicator';
 import { href } from '../view/util';
 import { statCard } from '../view/components';

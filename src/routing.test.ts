@@ -22,6 +22,57 @@ describe('endgame route registration', () => {
     vi.mocked(page).mockClear();
   });
 
+  describe('Training Room route', () => {
+    beforeEach(() => {
+      routeCalls.length = 0;
+    });
+
+    it('redirects guests to login and renders for authenticated users', async () => {
+      const app = {
+        auth: { me: undefined as { username: string } | undefined },
+        redraw: vi.fn(),
+        notFound: vi.fn(),
+        tooManyRequests: vi.fn(),
+      };
+      routing(app as unknown as App);
+      const route = routeCalls.find(call => call[0] === '/endpoint/training-room');
+      expect(route).toBeTruthy();
+      const navigate = route![1] as (_: object) => void;
+      navigate({});
+      expect(routeCalls.some(call => call[0] === '/login')).toBe(true);
+      app.auth.me = { username: 'User' };
+      navigate({});
+      await vi.waitFor(() => expect(app.redraw).toHaveBeenCalledTimes(2));
+      expect(app.notFound).not.toHaveBeenCalled();
+    });
+
+    it('registers each hub destination and protects it for guests', () => {
+      routing({
+        auth: { me: undefined },
+        redraw: vi.fn(),
+        notFound: vi.fn(),
+        tooManyRequests: vi.fn(),
+      } as unknown as App);
+      for (const path of [
+        '/endpoint/daily-plan',
+        '/endpoint/solve',
+        '/endpoint/blind',
+        '/endpoint/woodpecker',
+        '/endpoint/review',
+        '/endpoint/review-mistakes',
+        '/endpoint/hanging',
+        '/endpoint/attacked-pieces',
+        '/endpoint/endgame',
+      ]) {
+        const route = routeCalls.find(call => call[0] === path);
+        expect(route, path).toBeTruthy();
+        const previousLogins = routeCalls.filter(call => call[0] === '/login').length;
+        (route![1] as (_: object) => void)({});
+        expect(routeCalls.filter(call => call[0] === '/login')).toHaveLength(previousLogins + 1);
+      }
+    });
+  });
+
   it('normalizes percent-encoded FENs after hashbang route decoding', () => {
     const canonicalId = 'eg1:KPvK:win:white:8%2F1k6%2F8%2F4P3%2F8%2F6K1%2F8%2F8%20w%20-%20-%200%201';
     const rawFenId = 'eg1:KPvK:win:white:8/1k6/8/4P3/8/6K1/8/8 w - - 0 1';

@@ -2,7 +2,7 @@ import { h, type VNode } from 'snabbdom';
 import type { Me } from '../auth';
 import { App } from '../app';
 import { type MaybeVNodes } from '../interfaces';
-import { endpoints } from '../endpoints';
+import { endpoints, trainingGroups } from '../endpoints';
 import { href } from './util';
 
 interface Chrome {
@@ -78,18 +78,6 @@ const renderNavBar = (app: App) =>
     ]),
   ]);
 
-const trainingPaths = [
-  '/endpoint/daily-plan',
-  '/endpoint/solve',
-  '/endpoint/blind',
-  '/endpoint/woodpecker',
-  '/endpoint/review',
-  '/endpoint/review-mistakes',
-  '/endpoint/hanging',
-  '/endpoint/attacked-pieces',
-  '/endpoint/endgame',
-];
-
 const isCurrent = (path: string, current: string) => {
   if (path === '/endpoint/stats' && current === '/endpoint/rating') return true;
   if (
@@ -164,7 +152,10 @@ const endpointNav = (current: string) => {
       ),
       h('nav.workspace-drawer', { attrs: { 'aria-label': 'Workspace' } }, [
         h('ul.workspace-home', [link('/', 'Home')]),
-        section('Training Room', trainingPaths.map(endpoint)),
+        section('Training Room', [
+          endpoint('/endpoint/training-room'),
+          ...trainingGroups.flatMap(group => group.paths.map(endpoint)),
+        ]),
         section('Games', [endpoint('/endpoint/games')]),
         section('Progress', [endpoint('/endpoint/stats')]),
         section('Settings', [endpoint('/settings')]),

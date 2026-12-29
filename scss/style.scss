@@ -138,6 +138,59 @@ body {
   box-shadow: 0 0 0 0.2rem var(--bs-focus-ring-color);
 }
 
+.training-breadcrumb {
+  border-bottom: 1px solid var(--bs-border-color);
+  padding-bottom: 0.75rem;
+}
+
+.training-breadcrumb + h1 {
+  color: var(--bs-emphasis-color);
+  font-weight: 700;
+}
+
+.training-room-header {
+  margin: 1.5rem 0 2rem;
+
+  h1 {
+    color: var(--bs-emphasis-color);
+    font-weight: 700;
+  }
+}
+
+.training-room-section {
+  margin-bottom: 2rem;
+}
+
+.training-room-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+}
+
+.training-room-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1.25rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.3rem;
+  background: var(--bs-secondary-bg);
+  color: var(--bs-body-color);
+  text-decoration: none;
+
+  strong {
+    color: var(--bs-link-color);
+    font-size: 1.1rem;
+  }
+
+  &:hover,
+  &:focus-visible {
+    border-color: var(--bs-primary);
+    outline: 2px solid var(--bs-focus-ring-color);
+    outline-offset: 2px;
+  }
+}
+
 .app-home {
   --home-ink: #333;
   --home-muted: #777;

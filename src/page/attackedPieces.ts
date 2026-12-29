@@ -2,7 +2,7 @@ import { h, type VNode } from 'snabbdom';
 import page from 'page';
 import { App } from '../app';
 import layout from '../view/layout';
-import { breadcrumbs } from '../view/breadcrumbs';
+import { trainingBreadcrumbs as breadcrumbs } from '../view/breadcrumbs';
 import { href, timeFormat } from '../view/util';
 import { table } from '../view/components';
 import { errorMessage } from '../util';

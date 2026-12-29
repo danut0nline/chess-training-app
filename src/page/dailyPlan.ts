@@ -3,7 +3,7 @@ import page from 'page';
 import { App } from '../app';
 import { apiUrl } from '../auth';
 import layout from '../view/layout';
-import { breadcrumbs } from '../view/breadcrumbs';
+import { trainingBreadcrumbs as breadcrumbs } from '../view/breadcrumbs';
 import { errorMessage } from '../util';
 import { apiGet, apiPost } from '../dailyPlan/api';
 import { formatPercent } from '../woodpecker/util';

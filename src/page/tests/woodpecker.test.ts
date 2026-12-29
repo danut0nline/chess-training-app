@@ -7,6 +7,7 @@ import type { Me } from '../../auth';
 import type { WoodpeckerSet } from '../../../shared/woodpecker';
 import { apiGet, apiPost } from '../../woodpecker/api';
 import { Woodpecker } from '../woodpecker';
+import { url } from '../../view/util';
 
 vi.mock('page', () => ({ default: vi.fn() }));
 vi.mock('../../woodpecker/api', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
@@ -70,6 +71,9 @@ describe('Woodpecker set form', () => {
     expect(dialog.open).toBe(true);
     expect(document.querySelector('#create-set-title')?.textContent).toBe('Create a training set');
     expect(document.querySelector('h1')?.textContent).toBe('Woodpecker training');
+    expect(
+      document.querySelector('nav[aria-label="breadcrumb"] a[href*="training-room"]')?.getAttribute('href'),
+    ).toBe(url('/endpoint/training-room'));
 
     const form = document.querySelector<HTMLFormElement>('#endpoint-form')!;
     const mode = form.querySelector<HTMLSelectElement>('select[name="mode"]')!;

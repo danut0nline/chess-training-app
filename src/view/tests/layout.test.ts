@@ -67,6 +67,7 @@ describe('layout navigation', () => {
     ['/', '/'],
     ['/endpoint/solve/runs/123?mode=full', '/endpoint/solve'],
     ['/endpoint/review-mistakes', '/endpoint/review-mistakes'],
+    ['/endpoint/training-room', '/endpoint/training-room'],
     ['/endpoint/woodpecker/sets/123', '/endpoint/woodpecker'],
     ['/endpoint/chesscom/games/123', '/endpoint/games'],
     ['/endpoint/rating', '/endpoint/stats'],
@@ -111,6 +112,20 @@ describe('layout navigation', () => {
     summary.click();
     link.click();
     expect(menu.open).toBe(false);
+  });
+
+  it('offers the Training Room hub inside the keyboard-accessible drawer', () => {
+    redraw(layout(app(), h('div#content')));
+    const menu = document.querySelector('details.workspace-menu') as HTMLDetailsElement;
+    menu.querySelector('summary')!.click();
+    const group = [...menu.querySelectorAll('section')].find(
+      section => section.querySelector('h2')?.textContent === 'Training Room',
+    )!;
+    const link = group.querySelector<HTMLAnchorElement>(`a[href="${url('/endpoint/training-room')}"]`)!;
+    link.focus();
+    expect(menu.open).toBe(true);
+    expect(document.activeElement).toBe(link);
+    expect(link.textContent).toBe('Training Room');
   });
 
   it('keeps the chrome while patching only the page content', () => {

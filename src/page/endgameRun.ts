@@ -21,7 +21,7 @@ import { boardAppearanceStyle } from '../board/themes';
 import { playBoardSound, setSoundEnabled } from '../board/sounds';
 import type { App } from '../app';
 import layout from '../view/layout';
-import { breadcrumbs } from '../view/breadcrumbs';
+import { trainingBreadcrumbs as breadcrumbs } from '../view/breadcrumbs';
 import { turnIndicator } from '../view/turnIndicator';
 import { href } from '../view/util';
 import { BoardSettingsCore } from './boardSettings';
