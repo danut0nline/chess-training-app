@@ -142,7 +142,7 @@ export class Woodpecker {
         h('h1.mt-3', 'Woodpecker training'),
         h(
           'p.lead',
-          'Build a set from the Lichess puzzle database, then solve it in repeated cycles. Theme statistics show where you improve and where you struggle.',
+          'Repeat a puzzle set in cycles to build pattern speed. Advanced set options are inside “Create a set”.',
         ),
         h('h2.mt-5', 'Your sets'),
         this.renderSets(),

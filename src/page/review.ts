@@ -47,10 +47,7 @@ export class Review {
       h('div', [
         breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Puzzle review' }]),
         h('h1.mt-3', 'Puzzle review'),
-        h(
-          'p.lead',
-          'Puzzles you failed come back on a spaced-repetition schedule adapted to how you solve them: a first success schedules the next review in 1 day, then 6 days, then at growing intervals.',
-        ),
+        h('p.lead', 'Review failed puzzles when they are due. The schedule adapts to how you solve them.'),
         this.error ? h('div.alert.alert-danger', this.error) : undefined,
         this.renderOverview(),
       ]),

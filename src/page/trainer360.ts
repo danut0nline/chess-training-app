@@ -283,7 +283,11 @@ export class Trainer360 {
         trainingBreadcrumbs([{ label: 'Home', path: '/' }, { label: '360 Trainer' }]),
         h('header.training-room-header', [
           h('h1', '360 Trainer'),
-          h('p.lead', 'Choose a best move from a random position in one of your analyzed imported games.'),
+          h(
+            'p.lead',
+            'Practice a random position from your analyzed games. For a structured daily routine, use the Daily plan.',
+          ),
+          h('p', [h('a', { attrs: href('/endpoint/daily-plan') }, 'Open Daily plan')]),
           h(
             'p.text-body-secondary',
             'Positions can be tactical or quiet. Your answer is checked privately on the server.',

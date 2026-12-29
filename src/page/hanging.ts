@@ -81,8 +81,22 @@ export class HangingPage {
         h(
           'p.lead',
           this.blunderPrevention
-            ? 'Test a candidate move from a Lichess puzzle position, then find the opponent’s strongest reply and see how it wins the hanging material. Each answer is saved with your existing hanging-exercise progress.'
-            : 'Spot hanging and undefended pieces before your opponent does. Each exercise shows a position: play the move that hangs a piece, find the winning move after a variation, or mark every undefended piece.',
+            ? 'Test a candidate move, then find the opponent’s strongest reply that wins hanging material.'
+            : 'Spot hanging and undefended pieces. Solve each position by finding the tactic or marking unsafe pieces.',
+        ),
+        h(
+          'p.text-body-secondary',
+          this.blunderPrevention
+            ? [
+                h('span', 'Want the timed spotting drill? '),
+                h('a', { attrs: href('/endpoint/hanging') }, "Open Don't hang your pieces"),
+                h('span', '.'),
+              ]
+            : [
+                h('span', 'Want to test a move before playing it? '),
+                h('a', { attrs: href('/endpoint/blunder-prevention') }, 'Open Blunder prevention'),
+                h('span', '.'),
+              ],
         ),
         this.error ? h('div.alert.alert-danger', this.error) : undefined,
         this.blunderPrevention ? undefined : h('h2.mt-4', 'Choose a mode'),

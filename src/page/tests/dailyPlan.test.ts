@@ -127,7 +127,7 @@ describe('DailyPlanPage', () => {
     expect(document.body.textContent).toContain('Continue plan (1/17)');
     expect(document.body.textContent).not.toContain('Daily plan configuration');
     const setup = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button =>
-      button.textContent?.includes('Setup'),
+      button.textContent?.includes('Plan settings'),
     )!;
     expect(setup.getAttribute('aria-expanded')).toBe('false');
     setup.click();
@@ -155,7 +155,7 @@ describe('DailyPlanPage', () => {
     new DailyPlanPage(app());
     await vi.waitFor(() => expect(document.body.textContent).toContain('Continue plan (1/17)'));
     [...document.querySelectorAll<HTMLButtonElement>('button')]
-      .find(button => button.textContent?.includes('Setup'))!
+      .find(button => button.textContent?.includes('Plan settings'))!
       .click();
 
     const rating = document.querySelector<HTMLInputElement>('#daily-plan-rating')!;

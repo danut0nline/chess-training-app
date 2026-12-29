@@ -69,6 +69,9 @@ describe('endgame challenge setup', () => {
 
   it('offers the supported families, side, and objective', () => {
     new EndgamePage(app()).redraw();
+    [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.includes('Customize'))!
+      .click();
 
     const familyOptions = [...document.querySelectorAll<HTMLOptionElement>('#endgame-family option')].map(
       option => option.value,
@@ -92,6 +95,9 @@ describe('endgame challenge setup', () => {
     vi.mocked(generateEndgameChallenge).mockResolvedValue(response);
     const challengePage = new EndgamePage(app());
     challengePage.redraw();
+    [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.includes('Customize'))!
+      .click();
 
     const selections = [
       ['#endgame-family', 'KvKP'],
@@ -237,6 +243,9 @@ describe('endgame challenge setup', () => {
     });
     const challengePage = new EndgamePage(app());
     challengePage.redraw();
+    [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.includes('Show progress'))!
+      .click();
 
     await vi.waitFor(() => expect(document.body.textContent).toContain('1 of 2 positions solved'));
     expect(document.body.textContent).toContain('Progress by material family and objective');

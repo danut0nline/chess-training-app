@@ -130,10 +130,7 @@ export class DailyPlanPage {
       h('div', [
         breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Daily plan' }]),
         h('h1.mt-3', 'Daily plan'),
-        h(
-          'p.lead',
-          'Set your daily training mix. Random puzzles are always selected from your ranked weakness themes.',
-        ),
+        h('p.lead', 'Do today’s training in one focused session. Advanced setup is optional.'),
         this.error ? h('div.alert.alert-danger', this.error) : undefined,
         this.plan
           ? this.renderPlan(this.plan)
@@ -208,7 +205,10 @@ export class DailyPlanPage {
                 },
                 on: { click: this.toggleSettings },
               },
-              [h('span.me-1', { attrs: { 'aria-hidden': 'true' } }, '⚙'), 'Setup'],
+              [
+                h('span.me-1', { attrs: { 'aria-hidden': 'true' } }, '⚙'),
+                this.settingsOpen ? 'Hide settings' : 'Plan settings',
+              ],
             ),
           ]),
         ]),

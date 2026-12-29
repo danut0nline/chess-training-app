@@ -181,8 +181,8 @@ describe('SolvePage', () => {
     expect(apiGet).toHaveBeenCalledWith('/overview');
     expect(apiGet).toHaveBeenCalledWith('/sessions');
 
-    // History renders while overview and sessions are still pending.
-    await vi.waitFor(() => expect(document.body.textContent).toContain('No recent Lichess puzzle history.'));
+    // History request starts while overview and sessions are still pending.
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Optional: view recent Lichess puzzle activity.'));
     resolveOverview(overview);
     resolveSessions([session]);
     await vi.waitFor(() => expect(document.body.textContent).toContain('Lichess puzzle rating 1500'));

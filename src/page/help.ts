@@ -16,10 +16,13 @@ export class Help {
       h('div', [
         breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Help' }]),
         h('h1.mt-3', 'Help'),
-        h(
-          'p.lead',
-          'This app is a puzzle trainer built on the Lichess puzzle database. Each section focuses on a different way to practice.',
-        ),
+        h('p.lead', 'Start with the Daily plan. Use the Training room for a specific exercise.'),
+        h('div.alert.alert-info', [
+          h('strong', 'Start here: '),
+          h('a', { attrs: href('/endpoint/daily-plan') }, 'Daily plan'),
+          ' · ',
+          h('a', { attrs: href('/endpoint/training-room') }, 'Training room'),
+        ]),
 
         h('h2.mt-4', 'Getting started'),
         h('p', [
