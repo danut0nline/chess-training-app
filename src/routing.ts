@@ -59,6 +59,9 @@ export default function (app: App) {
       () => void load(import('./page/trainingRoom'), ({ TrainingRoom }) => new TrainingRoom(app).redraw()),
     ),
   );
+  page('/endpoint/trainer-360', _ =>
+    withAuth(() => void load(import('./page/trainer360'), ({ Trainer360 }) => new Trainer360(app).redraw())),
+  );
   page('/endpoint/daily-plan', _ =>
     withAuth(
       () => void load(import('./page/dailyPlan'), ({ DailyPlanPage }) => new DailyPlanPage(app).redraw()),

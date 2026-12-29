@@ -55,6 +55,7 @@ describe('endgame route registration', () => {
       } as unknown as App);
       for (const path of [
         '/endpoint/daily-plan',
+        '/endpoint/trainer-360',
         '/endpoint/solve',
         '/endpoint/blind',
         '/endpoint/woodpecker',
@@ -70,6 +71,21 @@ describe('endgame route registration', () => {
         (route![1] as (_: object) => void)({});
         expect(routeCalls.filter(call => call[0] === '/login')).toHaveLength(previousLogins + 1);
       }
+    });
+
+    it('renders 360 Trainer for authenticated users', async () => {
+      const app = {
+        auth: { me: { username: 'User' } },
+        redraw: vi.fn(),
+        notFound: vi.fn(),
+        tooManyRequests: vi.fn(),
+      };
+      routing(app as unknown as App);
+      const route = routeCalls.find(call => call[0] === '/endpoint/trainer-360');
+      expect(route).toBeTruthy();
+      (route![1] as (_: object) => void)({});
+      await vi.waitFor(() => expect(app.redraw).toHaveBeenCalledTimes(2));
+      expect(app.notFound).not.toHaveBeenCalled();
     });
   });
 

@@ -11,6 +11,11 @@ export const endpoints: Endpoint[] = [
     path: '/endpoint/training-room',
   },
   {
+    name: '360 Trainer',
+    desc: 'Explore a guided circuit of chess skills',
+    path: '/endpoint/trainer-360',
+  },
+  {
     name: 'Daily plan',
     desc: 'Review due puzzles plus ten random puzzles in your rating range',
     path: '/endpoint/daily-plan',
@@ -88,7 +93,7 @@ export const homeEndpoints = endpoints.filter(
 );
 
 export const trainingGroups = [
-  { title: 'Your plan', paths: ['/endpoint/daily-plan'] },
+  { title: 'Your plan', paths: ['/endpoint/daily-plan', '/endpoint/trainer-360'] },
   { title: 'Puzzles', paths: ['/endpoint/solve', '/endpoint/blind', '/endpoint/woodpecker'] },
   { title: 'Review', paths: ['/endpoint/review', '/endpoint/review-mistakes'] },
   {

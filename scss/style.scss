@@ -191,6 +191,21 @@ body {
   }
 }
 
+.trainer-360-list {
+  padding: 0;
+  list-style: none;
+
+  .training-room-card {
+    height: 100%;
+  }
+}
+
+.trainer-360-action {
+  margin-top: auto;
+  color: var(--bs-link-color);
+  font-weight: 600;
+}
+
 .app-home {
   --home-ink: #333;
   --home-muted: #777;
