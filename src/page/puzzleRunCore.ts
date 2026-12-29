@@ -848,7 +848,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
       void this.handleWrong();
       return;
     }
-    if (result === 'correct' && session.lastUserFen && session.lastOpponentFen)
+    if (result === 'correct' && session.lastUserFen && session.lastOpponentFen && !this.isBlind())
       this.animateOpponentReply(session);
     else this.syncBoard();
     playBoardSound(session.lastUserMove?.capture ? 'capture' : 'move');
