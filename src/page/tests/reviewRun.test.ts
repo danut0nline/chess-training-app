@@ -51,6 +51,7 @@ describe('ReviewRunPage', () => {
     });
     const page = new ReviewRunPage(app());
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
+    if (page.session?.setupMove) await vi.waitFor(() => expect(page.board?.state.movable.color).toBeTruthy());
     return page;
   };
 
@@ -71,6 +72,7 @@ describe('ReviewRunPage', () => {
   });
 
   it('records a solved review and advances to the summary', async () => {
+    localStorage.setItem('puzzle-auto-next', 'true');
     vi.mocked(apiPost).mockResolvedValueOnce({
       due: 0,
       total: 1,
@@ -118,6 +120,7 @@ describe('ReviewRunPage', () => {
   });
 
   it('keeps the board orientation after solving and shows a loading overlay while the next puzzle loads', async () => {
+    localStorage.setItem('puzzle-auto-next', 'true');
     vi.mocked(apiPost).mockResolvedValueOnce({
       due: 1,
       total: 1,
@@ -135,6 +138,7 @@ describe('ReviewRunPage', () => {
     });
     const page = new ReviewRunPage(app());
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap piece')).toBeTruthy());
+    await vi.waitFor(() => expect(page.board?.state.movable.color).toBeTruthy());
     // The opponent's setup move leaves the user (White) to move.
     expect(page.board?.state.orientation).toBe('white');
 

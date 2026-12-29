@@ -37,7 +37,8 @@ const isCaptureMove = (game: Chess, from: string, to: string): boolean => {
 export class PuzzleSession {
   readonly game: Chess;
   private readonly moves: string[];
-  private readonly initialFen: string;
+  readonly initialFen: string;
+  readonly setupMove?: { orig: string; dest: string; capture: boolean };
   private readonly solutionStartPly: number;
   private readonly playerFirst: boolean;
   private next = 0;
@@ -50,13 +51,21 @@ export class PuzzleSession {
   userMovesPlayed = 0;
   lastMove?: { orig: string; dest: string; capture: boolean };
   lastUserMove?: { orig: string; dest: string; capture: boolean };
+  lastUserFen?: string;
+  lastOpponentMove?: { orig: string; dest: string; capture: boolean };
+  lastOpponentFen?: string;
+  lastWrongMove?: { orig: string; dest: string; capture: boolean };
+  lastWrongFen?: string;
 
   constructor(fen: string, moves: string) {
     this.game = new Chess(fen);
     this.initialFen = fen;
     this.moves = moves.split(' ').filter(Boolean);
     this.playerFirst = this.moves.length === 1;
-    if (!this.playerFirst) this.applyOpponentMove();
+    if (!this.playerFirst) {
+      this.applyOpponentMove();
+      if (this.lastMove) this.setupMove = { ...this.lastMove };
+    }
     this.solutionStartPly = this.next;
   }
 
@@ -80,6 +89,11 @@ export class PuzzleSession {
   orientation = (): 'white' | 'black' => (this.game.turn() === 'w' ? 'white' : 'black');
 
   turn = () => this.game.turn();
+
+  nextUserMove = (): UciMove | undefined => {
+    const uci = this.moves[this.next];
+    return uci ? parseUci(uci) : undefined;
+  };
 
   dests = (): Map<string, string[]> => {
     const map = new Map<string, string[]>();
@@ -105,6 +119,11 @@ export class PuzzleSession {
   };
 
   play = (from: string, to: string, promotion?: string): MoveResult => {
+    this.lastUserFen = undefined;
+    this.lastOpponentMove = undefined;
+    this.lastOpponentFen = undefined;
+    this.lastWrongMove = undefined;
+    this.lastWrongFen = undefined;
     const expected = this.moves[this.next];
     if (!expected) return 'solved';
     const capture = isCaptureMove(this.game, from, to);
@@ -115,15 +134,20 @@ export class PuzzleSession {
     }
     const uci = from + to + (promotion ?? '');
     if (uci !== expected) {
+      this.lastWrongMove = { orig: from, dest: to, capture };
+      this.lastWrongFen = this.game.fen();
       this.game.undo();
       return 'wrong';
     }
     this.userMovesPlayed++;
     this.lastUserMove = { orig: from, dest: to, capture };
     this.lastMove = this.lastUserMove;
+    this.lastUserFen = this.game.fen();
     this.next++;
     if (this.next >= this.moves.length) return 'solved';
     this.applyOpponentMove();
+    if (this.lastMove) this.lastOpponentMove = { ...this.lastMove };
+    this.lastOpponentFen = this.game.fen();
     return this.next >= this.moves.length ? 'solved' : 'correct';
   };
 

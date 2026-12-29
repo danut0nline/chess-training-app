@@ -17,6 +17,8 @@ describe('PuzzleSession', () => {
 
   it('applies the opponent setup move and flips orientation to the user', () => {
     const session = mateIn1();
+    expect(session.initialFen).toBe('6k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1');
+    expect(session.setupMove).toEqual({ orig: 'g8', dest: 'h8', capture: false });
     expect(session.orientation()).toBe('white');
     expect(session.lastMove).toEqual({ orig: 'g8', dest: 'h8', capture: false });
   });
@@ -39,6 +41,8 @@ describe('PuzzleSession', () => {
     const session = mateIn1();
     const before = session.fen();
     expect(session.play('e1', 'e7')).toBe('wrong');
+    expect(session.lastWrongMove).toEqual({ orig: 'e1', dest: 'e7', capture: false });
+    expect(session.lastWrongFen).not.toBe(before);
     expect(session.fen()).toBe(before);
     expect(session.userMovesPlayed).toBe(0);
   });
@@ -51,7 +55,11 @@ describe('PuzzleSession', () => {
   it('continues after a correct move with the opponent reply', () => {
     // Opponent Kd8, user Rh8+, opponent Kc7, user Rh7.
     const session = new PuzzleSession('4k3/8/8/8/8/8/8/4K2R b - - 0 1', 'e8d8 h1h8 d8c7 h8h7');
+    expect(session.nextUserMove()).toEqual({ from: 'h1', to: 'h8' });
     expect(session.play('h1', 'h8')).toBe('correct');
+    expect(session.lastUserFen).toContain('3k3R');
+    expect(session.lastOpponentMove).toEqual({ orig: 'd8', dest: 'c7', capture: false });
+    expect(session.lastOpponentFen).toContain('7R/2k5');
     expect(session.lastMove).toEqual({ orig: 'd8', dest: 'c7', capture: false });
     expect(session.play('h8', 'h7')).toBe('solved');
     expect(session.userMovesPlayed).toBe(2);

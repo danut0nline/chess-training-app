@@ -67,6 +67,10 @@ export class DailyPlanRunPage extends PuzzleRunCore {
 
   isHanging = (): boolean => this.next?.puzzle?.kind === 'hanging';
 
+  protected isHangingPuzzle(): boolean {
+    return this.isHanging();
+  }
+
   isCompleteCalculation = (): boolean => this.next?.puzzle?.mode === 'completeCalculation';
 
   promptText(): string {

@@ -110,6 +110,8 @@ describe('WoodpeckerRunPage', () => {
     });
     const page = new WoodpeckerRunPage(app(), 'run1');
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
+    if (page.session?.setupMove && !page.isCompleteCalculation())
+      await vi.waitFor(() => expect(page.board?.state.movable.color).toBeTruthy());
     return page;
   };
 
@@ -129,7 +131,7 @@ describe('WoodpeckerRunPage', () => {
     redraw(h('div')); // removes the board: fires chessground/timer destroy hooks
   });
 
-  it('renders the board, records a solved attempt and advances automatically', async () => {
+  it('renders the board and waits for an explicit next action by default', async () => {
     vi.mocked(apiPost).mockResolvedValueOnce({ ...run, solved: 1, total: 1 });
 
     const page = await render(next, secondPuzzle);
@@ -138,6 +140,11 @@ describe('WoodpeckerRunPage', () => {
     expect(document.body.textContent).toContain('Round 1 of 2');
     expect(document.body.textContent).toContain('Puzzle 1 / 1');
     expect(document.body.textContent).toContain('White to move');
+    expect(
+      document.querySelector<HTMLInputElement>(
+        '[aria-label="Automatically go to the next puzzle after a counted success"]',
+      )?.checked,
+    ).toBe(false);
 
     page.onMove('e1' as Key, 'e8' as Key);
 
@@ -146,13 +153,124 @@ describe('WoodpeckerRunPage', () => {
       '/runs/run1/attempts',
       expect.objectContaining({ puzzleId: 'p1', round: 1, result: 'solved' }),
     );
+    expect(localStorage.getItem('puzzle-auto-next')).toBeNull();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Next puzzle'));
+    expect(document.body.textContent).toContain('Next puzzle');
+    expect(vi.mocked(apiGet).mock.calls.filter(([path]) => path === '/runs/run1/next')).toHaveLength(1);
+    document.querySelector<HTMLButtonElement>('button.btn-primary.btn-lg')!.click();
     await vi.waitFor(() => expect(document.body.textContent).toContain('Puzzle 2 / 2'));
     const nextCalls = vi.mocked(apiGet).mock.calls.filter(([path]) => path === '/runs/run1/next');
     expect(nextCalls).toHaveLength(2);
     expect(document.body.textContent).not.toContain('Next puzzle');
   });
 
+  it('records the first hint once and keeps repeated hints in uncounted practice', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...run, failed: 1, total: 1 });
+    const page = await render(next);
+    const hintButton = () =>
+      [...document.querySelectorAll('button')].find(button =>
+        ['Hint', 'Hide hint'].includes(button.textContent ?? ''),
+      );
+
+    hintButton()!.click();
+    await vi.waitFor(() => expect(page.hintShown).toBe(true));
+    expect(page.phase).toBe('practice');
+    expect(page.board?.state.selected).toBe('e1');
+    expect(apiPost).toHaveBeenCalledTimes(1);
+    expect(apiPost).toHaveBeenCalledWith(
+      '/runs/run1/attempts',
+      expect.objectContaining({ puzzleId: 'p1', result: 'failed' }),
+    );
+
+    hintButton()!.click();
+    hintButton()!.click();
+    await vi.waitFor(() => expect(page.hintShown).toBe(true));
+    expect(apiPost).toHaveBeenCalledTimes(1);
+  });
+
+  it('persists the automatic-next preference across runner pages', async () => {
+    const page = await render(next);
+    const control = document.querySelector<HTMLInputElement>(
+      '[aria-label="Automatically go to the next puzzle after a counted success"]',
+    )!;
+    expect(control.checked).toBe(false);
+
+    control.checked = true;
+    control.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(page.autoNextEnabled).toBe(true);
+    expect(localStorage.getItem('puzzle-auto-next')).toBe('true');
+
+    redraw(h('div'));
+    const restored = await render(next);
+    expect(restored.autoNextEnabled).toBe(true);
+    expect(
+      document.querySelector<HTMLInputElement>(
+        '[aria-label="Automatically go to the next puzzle after a counted success"]',
+      )?.checked,
+    ).toBe(true);
+  });
+
+  it('supports annotation buttons and flipping without changing the puzzle position', async () => {
+    const page = await render(next);
+    const position = page.session?.fen();
+    const select = page.board?.state.events.select;
+    expect(select).toBeTruthy();
+
+    [...document.querySelectorAll('button')].find(button => button.textContent === 'Flip board')!.click();
+    expect(page.board?.state.orientation).toBe('black');
+    [...document.querySelectorAll('button')].find(button => button.textContent === 'Draw arrow')!.click();
+    select?.('e2' as Key);
+    select?.('e4' as Key);
+    expect(page.drawnShapes).toContainEqual({ orig: 'e2', dest: 'e4', brush: 'blue' });
+
+    [...document.querySelectorAll('button')].find(button => button.textContent === 'Circle square')!.click();
+    select?.('a1' as Key);
+    expect(page.drawnShapes).toContainEqual({ orig: 'a1', brush: 'blue' });
+    [...document.querySelectorAll('button')].find(button => button.textContent === 'Clear drawings')!.click();
+
+    expect(page.drawnShapes).toHaveLength(0);
+    expect(page.board?.state.drawable.shapes).toHaveLength(0);
+    expect(page.session?.fen()).toBe(position);
+    expect(page.board?.state.orientation).toBe('black');
+  });
+
+  it('supports keyboard square selection and moves', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...run, solved: 1, total: 1 });
+    const page = await render(next);
+    const board = document.querySelector<HTMLElement>('.cg-wrap')!;
+    const press = (key: string) => board.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+
+    page.keyboardSquare = 'e1' as Key;
+    press('Enter');
+    expect(page.keyboardMoveFrom).toBe('e1');
+    for (let rank = 0; rank < 7; rank++) press('ArrowUp');
+    expect(page.keyboardSquare).toBe('e8');
+    press('Enter');
+
+    await vi.waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith(
+        '/runs/run1/attempts',
+        expect.objectContaining({ puzzleId: 'p1', result: 'solved' }),
+      ),
+    );
+  });
+
+  it('keeps the flipped orientation when choosing a promotion', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...run, solved: 1, total: 1 });
+    const page = await render(promotionPuzzle);
+    page.flipBoard();
+    page.onMove('g7' as Key, 'g8' as Key);
+
+    await vi.waitFor(() => expect(document.querySelectorAll('.promotion-overlay piece')).toHaveLength(4));
+    page.choosePromotion('q');
+
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
+    expect(page.board?.state.orientation).toBe('black');
+    expect(page.session?.game.get('g8')).toMatchObject({ color: 'w', type: 'q' });
+  });
+
   it('loads the next puzzle without waiting for slow rating or submission refreshes', async () => {
+    localStorage.setItem('puzzle-auto-next', 'true');
     vi.mocked(apiPost).mockResolvedValueOnce({ ...run, solved: 1, total: 1 });
     let nextCalls = 0;
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
@@ -163,6 +281,7 @@ describe('WoodpeckerRunPage', () => {
     const auth = { me, refreshPuzzleRating: vi.fn(() => new Promise<void>(() => {})) };
     const page = new WoodpeckerRunPage({ auth, redraw } as unknown as App, 'run1');
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
+    if (page.session?.setupMove) await vi.waitFor(() => expect(page.board?.state.movable.color).toBeTruthy());
 
     page.onMove('e1' as Key, 'e8' as Key);
 
@@ -180,6 +299,7 @@ describe('WoodpeckerRunPage', () => {
 
     page.onMove('e1' as Key, 'e7' as Key);
 
+    expect(boardFen()).toBe(page.session?.lastWrongFen?.split(' ')[0]);
     await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
     expect(vi.mocked(apiPost)).toHaveBeenCalledWith(
       '/runs/run1/attempts',
@@ -191,7 +311,7 @@ describe('WoodpeckerRunPage', () => {
     const analyze = [...document.querySelectorAll('a')].find(a => a.textContent === 'Analyze on Lichess');
     expect(analyze?.getAttribute('href')).toBe('https://lichess.org/training/p1');
     expect(analyze?.getAttribute('target')).toBe('_blank');
-    expect(boardFen()).toBe(fenBefore);
+    await vi.waitFor(() => expect(boardFen()).toBe(fenBefore));
 
     // Retry restarts the puzzle without recording another attempt.
     vi.mocked(apiPost).mockClear();
@@ -217,6 +337,76 @@ describe('WoodpeckerRunPage', () => {
 
     await vi.waitFor(() => expect(document.body.textContent).toContain('Puzzle 2 / 2'));
     expect(document.body.textContent).not.toContain('Retry');
+  });
+
+  it('does not auto-advance after a practice solve when preference is enabled', async () => {
+    localStorage.setItem('puzzle-auto-next', 'true');
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...run, failed: 1, total: 1 });
+    const page = await render(next, secondPuzzle);
+    page.onMove('e1' as Key, 'e7' as Key);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Retry'));
+
+    page.retry();
+    page.onMove('e1' as Key, 'e8' as Key);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Solved in practice'));
+
+    expect(vi.mocked(apiGet).mock.calls.filter(([path]) => path === '/runs/run1/next')).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('Puzzle 2 / 2');
+  });
+
+  it('requires explicit continuation when a counted solve cannot be saved', async () => {
+    localStorage.setItem('puzzle-auto-next', 'true');
+    vi.mocked(apiPost).mockRejectedValueOnce(new Error('Network unavailable'));
+    const page = await render(next, secondPuzzle);
+
+    page.onMove('e1' as Key, 'e8' as Key);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Continue without saving result'));
+    expect(document.body.textContent).toContain('Network unavailable');
+    expect(vi.mocked(apiGet).mock.calls.filter(([path]) => path === '/runs/run1/next')).toHaveLength(1);
+
+    [...document.querySelectorAll('button')]
+      .find(button => button.textContent === 'Continue without saving result')!
+      .click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Puzzle 2 / 2'));
+    expect(apiPost).toHaveBeenCalledTimes(1);
+  });
+
+  it('records a give-up failure before showing the solution and ignores repeat requests', async () => {
+    let resolveAttempt!: (value: Run) => void;
+    vi.mocked(apiPost).mockImplementation(() => new Promise(resolve => (resolveAttempt = resolve)) as never);
+    const page = await render(next);
+
+    const giveUp = page.giveUpPuzzle();
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalledTimes(1));
+    expect(document.body.textContent).toContain('Saving failed attempt...');
+    expect(document.body.textContent).not.toContain('Next puzzle');
+    expect(document.body.textContent).not.toContain('Solution shown.');
+    await page.giveUpPuzzle();
+    expect(apiPost).toHaveBeenCalledTimes(1);
+
+    resolveAttempt({ ...run, failed: 1, total: 1 });
+    await giveUp;
+    expect(document.body.textContent).toContain('You gave up');
+    expect(document.body.textContent).toContain('Solution:');
+    expect(apiPost).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires explicit continuation after a give-up result cannot be saved', async () => {
+    vi.mocked(apiPost).mockRejectedValueOnce(new Error('Network unavailable'));
+    const page = await render(next, secondPuzzle);
+
+    await page.giveUpPuzzle();
+    expect(document.body.textContent).toContain('Continue without saving result');
+    expect(document.body.textContent).toContain('Network unavailable');
+    expect(vi.mocked(apiGet).mock.calls.filter(([path]) => path === '/runs/run1/next')).toHaveLength(1);
+
+    page.giveUpPuzzle();
+    expect(apiPost).toHaveBeenCalledTimes(1);
+    [...document.querySelectorAll('button')]
+      .find(button => button.textContent === 'Continue without saving result')!
+      .click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Puzzle 2 / 2'));
+    expect(apiPost).toHaveBeenCalledTimes(1);
   });
 
   it('shows the solution on request after a failure', async () => {
@@ -257,6 +447,7 @@ describe('WoodpeckerRunPage', () => {
   });
 
   it('uses the on-board promotion picker instead of a select', async () => {
+    localStorage.setItem('puzzle-auto-next', 'true');
     vi.mocked(apiPost).mockResolvedValueOnce({ ...run, solved: 1, total: 1 });
 
     const page = await render(promotionPuzzle);
@@ -293,6 +484,10 @@ describe('WoodpeckerRunPage', () => {
 
     expect(document.querySelector('.promotion-overlay')).toBeNull();
     expect(apiPost).not.toHaveBeenCalled();
+    expect((page.board as { getFen: () => string }).getFen()).toBe(page.session?.lastUserFen?.split(' ')[0]);
+    expect(page.board?.state.movable.color).toBeUndefined();
+    await vi.waitFor(() => expect(page.board?.state.movable.color).toBeTruthy());
+    expect((page.board as { getFen: () => string }).getFen()).toBe(page.session?.fen().split(' ')[0]);
     page.onMove('g8' as Key, 'b8' as Key);
     await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
     expect(vi.mocked(apiPost)).toHaveBeenCalledWith(
@@ -335,6 +530,56 @@ describe('WoodpeckerRunPage', () => {
     const params = vi.mocked(apiPost).mock.calls[0]?.[1] as { durationMs?: number } | undefined;
     expect(params?.durationMs).toBeGreaterThanOrEqual(1900);
     expect(params?.durationMs).toBeLessThan(4000);
+  });
+
+  it('cancels the setup transition when pausing and restores input on resume', async () => {
+    vi.mocked(apiGet).mockImplementation(async (path: string) =>
+      path.endsWith('/submissions') ? (undefined as never) : (next as never),
+    );
+    const page = new WoodpeckerRunPage(app(), 'run1');
+    await vi.waitFor(() => expect(page.session?.setupMove).toBeTruthy());
+    expect(page.board?.state.movable.color).toBeUndefined();
+    expect((page.board as { getFen: () => string }).getFen()).toBe(page.session?.initialFen?.split(' ')[0]);
+
+    page.pause();
+    expect((page.board as { getFen: () => string }).getFen()).toBe(page.session?.fen().split(' ')[0]);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(page.paused).toBe(true);
+    expect(page.board?.state.movable.color).toBeUndefined();
+
+    page.resume();
+    await vi.waitFor(() => expect(page.board?.state.movable.color).toBeTruthy());
+  });
+
+  it('cancels an old move transition when advancing to another puzzle', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...run, failed: 1, total: 1 });
+    const page = await render(next, promotionPuzzle);
+
+    page.onMove('e1' as Key, 'e7' as Key);
+    const advancing = page.nextPuzzle();
+    await advancing;
+    expect(page.next?.puzzle?.id).toBe('p2');
+    const fen = page.session?.fen();
+    await vi.waitFor(() => expect(page.board?.state.movable.color).toBeTruthy());
+    await new Promise(resolve => setTimeout(resolve, 300));
+
+    expect((page.board as { getFen: () => string }).getFen()).toBe(fen?.split(' ')[0]);
+    expect(page.next?.puzzle?.id).toBe('p2');
+  });
+
+  it('clears delayed board transitions when the page is destroyed', async () => {
+    vi.mocked(apiGet).mockImplementation(async (path: string) =>
+      path.endsWith('/submissions') ? (undefined as never) : (next as never),
+    );
+    const page = new WoodpeckerRunPage(app(), 'run1');
+    await vi.waitFor(() => expect(page.session?.setupMove).toBeTruthy());
+
+    redraw(h('div'));
+    expect(page.isActive).toBe(false);
+    expect(page.board).toBeUndefined();
+    await new Promise(resolve => setTimeout(resolve, 300));
+
+    expect(page.board).toBeUndefined();
   });
 
   it('hides the board size slider and still resizes via the drag handle', async () => {
@@ -434,6 +679,9 @@ describe('WoodpeckerRunPage', () => {
     vi.mocked(apiPost).mockResolvedValueOnce({ ...completeRun, solved: 1, total: 1 });
     const page = await render(completeMidPromotionPuzzle);
     expect(page.isCompleteCalculation()).toBe(true);
+    expect(document.body.textContent).not.toContain('Hint');
+    expect(document.body.textContent).not.toContain('Draw arrow');
+    expect(document.body.textContent).not.toContain('Circle square');
     expect(document.body.textContent).toContain('Complete calculation');
     expect(document.body.textContent).toContain('unlimited time before your first move');
     expect(page.timerEl?.textContent).toBe('∞');
@@ -443,7 +691,7 @@ describe('WoodpeckerRunPage', () => {
     await vi.waitFor(() => expect(document.querySelectorAll('.promotion-overlay piece')).toHaveLength(4));
     page.choosePromotion('q');
 
-    expect(page.moveDeadlineAt).toBeGreaterThan(Date.now());
+    await vi.waitFor(() => expect(page.moveDeadlineAt).toBeGreaterThan(Date.now()));
     expect(page.timerDisplayText()).toMatch(/^\d\.\ds$/);
     await vi.waitFor(() => expect(document.body.textContent).toContain('3 seconds per move'));
   });
@@ -454,7 +702,7 @@ describe('WoodpeckerRunPage', () => {
     page.onMove('g7' as Key, 'g8' as Key);
     await vi.waitFor(() => expect(document.querySelectorAll('.promotion-overlay piece')).toHaveLength(4));
     page.choosePromotion('q');
-    expect(page.moveDeadlineAt).toBeDefined();
+    await vi.waitFor(() => expect(page.moveDeadlineAt).toBeDefined());
 
     page.moveDeadlineAt = Date.now() - 1;
     expect(page.checkMoveTimeout()).toBe(true);
@@ -475,7 +723,7 @@ describe('WoodpeckerRunPage', () => {
     page.onMove('g7' as Key, 'g8' as Key);
     await vi.waitFor(() => expect(document.querySelectorAll('.promotion-overlay piece')).toHaveLength(4));
     page.choosePromotion('q');
-    expect(page.moveDeadlineAt).toBeDefined();
+    await vi.waitFor(() => expect(page.moveDeadlineAt).toBeDefined());
 
     page.onMove('g8' as Key, 'b8' as Key);
 
@@ -514,6 +762,7 @@ describe('WoodpeckerRunPage', () => {
   });
 
   it('keeps the board orientation after solving and shows a loading overlay while the next puzzle loads', async () => {
+    localStorage.setItem('puzzle-auto-next', 'true');
     vi.mocked(apiPost).mockResolvedValueOnce({ ...run, solved: 1, total: 1 });
     let resolveNext!: (value: NextPuzzle) => void;
     const pendingNext = new Promise<NextPuzzle>(resolve => (resolveNext = resolve));
@@ -525,6 +774,8 @@ describe('WoodpeckerRunPage', () => {
     });
     const page = new WoodpeckerRunPage(app(), 'run1');
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap piece')).toBeTruthy());
+    await vi.waitFor(() => expect(page.board?.state.movable.color).toBeTruthy());
+    await vi.waitFor(() => expect(page.board?.state.movable.color).toBeTruthy());
     // The opponent's setup move leaves the user (White) to move.
     expect(page.board?.state.orientation).toBe('white');
 
