@@ -129,6 +129,20 @@ describe('SolvePage', () => {
     expect(vi.mocked(page)).toHaveBeenCalledWith('/endpoint/blind/runs/s1');
   });
 
+  it('starts visualization with the existing blind tactics session mechanics', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce(session);
+    new SolvePage(app(), true, true);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('New visualization session'));
+    expect(document.body.textContent).toContain('same recorded attempts');
+    expect(document.querySelector('#solve-selection')).toBeNull();
+    document.querySelector<HTMLButtonElement>('button.btn-primary')!.click();
+    await vi.waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith('/sessions', { selection: 'random', mode: 'normal' }),
+    );
+    expect(vi.mocked(page)).toHaveBeenCalledWith('/endpoint/visualization/runs/s1');
+    expect(document.querySelector('a[href*="visualization/runs/s1"]')).toBeTruthy();
+  });
+
   it('offers a reconnect prompt and disables starting without a rating', async () => {
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === '/overview')

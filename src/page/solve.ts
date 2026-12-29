@@ -26,6 +26,7 @@ import {
 export class SolvePage {
   readonly app: App;
   readonly blindMode: boolean;
+  readonly visualization: boolean;
   selection: SolveSelection = 'random';
   mode: SolveMode = 'mixed';
   overview?: SolveOverview;
@@ -36,10 +37,27 @@ export class SolvePage {
   error?: string;
   errorNeedsReconnect = false;
 
-  constructor(app: App, blindMode = false) {
+  constructor(app: App, blindMode = false, visualization = false) {
     this.app = app;
     this.blindMode = blindMode;
+    this.visualization = visualization;
     this.load();
+  }
+
+  get activityPath() {
+    return this.visualization
+      ? '/endpoint/visualization'
+      : this.blindMode
+        ? '/endpoint/blind'
+        : '/endpoint/solve';
+  }
+
+  get activityTitle() {
+    return this.visualization
+      ? 'Visualization practice'
+      : this.blindMode
+        ? 'Blind tactics'
+        : 'Puzzle solving';
   }
 
   redraw = () => this.app.redraw(this.render());
@@ -92,7 +110,7 @@ export class SolvePage {
         selection: this.blindMode ? 'random' : this.selection,
         mode: this.blindMode ? 'normal' : this.mode,
       });
-      page(`${this.blindMode ? '/endpoint/blind' : '/endpoint/solve'}/runs/${session.id}`);
+      page(`${this.activityPath}/runs/${session.id}`);
     } catch (err) {
       this.error = errorMessage(err);
       this.errorNeedsReconnect = err instanceof ApiError && err.needsReconnect;
@@ -116,11 +134,8 @@ export class SolvePage {
     layout(
       this.app,
       h('div', [
-        breadcrumbs([
-          { label: 'Home', path: '/' },
-          { label: this.blindMode ? 'Blind tactics' : 'Puzzle solving' },
-        ]),
-        h('h1.mt-3', this.blindMode ? 'Blind tactics' : 'Puzzle solving'),
+        breadcrumbs([{ label: 'Home', path: '/' }, { label: this.activityTitle }]),
+        h('h1.mt-3', this.activityTitle),
         h(
           'p.lead',
           this.blindMode
@@ -141,7 +156,13 @@ export class SolvePage {
     h(
       'div.card.mb-4',
       h('div.card-body', [
-        h('h2.h5.card-title', 'New blind tactics session'),
+        h('h2.h5.card-title', this.visualization ? 'New visualization session' : 'New blind tactics session'),
+        this.visualization
+          ? h(
+              'p',
+              'Visualization practice uses Blind tactics puzzles and the same recorded attempts, review queue, and Lichess sync. Solve the puzzle to reveal the final position.',
+            )
+          : undefined,
         h('p', 'Click a piece, then click one of its highlighted legal destination squares to play a move.'),
         h(
           'button.btn.btn-primary.btn-lg',
@@ -152,7 +173,7 @@ export class SolvePage {
             },
             on: { click: this.start },
           },
-          this.busy ? 'Starting...' : 'Start blind tactics',
+          this.busy ? 'Starting...' : this.visualization ? 'Start visualization' : 'Start blind tactics',
         ),
       ]),
     );
@@ -245,9 +266,9 @@ export class SolvePage {
               h(
                 'a.fw-semibold',
                 {
-                  attrs: href(`${this.blindMode ? '/endpoint/blind' : '/endpoint/solve'}/runs/${session.id}`),
+                  attrs: href(`${this.activityPath}/runs/${session.id}`),
                 },
-                `${this.blindMode ? 'Blind tactics view' : session.selection === 'weakness' ? 'Weakness training' : 'Random'} · ${
+                `${this.visualization ? 'Visualization view' : this.blindMode ? 'Blind tactics view' : session.selection === 'weakness' ? 'Weakness training' : 'Random'} · ${
                   session.mode === 'mixed'
                     ? 'Mixed'
                     : session.mode === 'normal'

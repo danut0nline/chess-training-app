@@ -94,6 +94,19 @@ export default function (app: App) {
         ),
     ),
   );
+  page('/endpoint/visualization', _ =>
+    withAuth(
+      () => void load(import('./page/solve'), ({ SolvePage }) => new SolvePage(app, true, true).redraw()),
+    ),
+  );
+  page('/endpoint/visualization/runs/:id', ctx =>
+    withAuth(
+      () =>
+        void load(import('./page/solveRun'), ({ SolveRunPage }) =>
+          new SolveRunPage(app, ctx.params.id, true, true).redraw(),
+        ),
+    ),
+  );
   page('/endpoint/woodpecker', _ =>
     withAuth(() => void load(import('./page/woodpecker'), ({ Woodpecker }) => new Woodpecker(app).redraw())),
   );

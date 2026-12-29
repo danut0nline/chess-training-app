@@ -101,6 +101,7 @@ describe('SolveRunPage', () => {
     first: SolveNext,
     after: SolveNext = first,
     blindMode = false,
+    visualization = false,
   ): Promise<SolveRunPage> => {
     let nextCalls = 0;
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
@@ -109,7 +110,7 @@ describe('SolveRunPage', () => {
       nextCalls++;
       return (nextCalls === 1 ? first : after) as never;
     });
-    const page = new SolveRunPage(app(), 's1', blindMode);
+    const page = new SolveRunPage(app(), 's1', blindMode, visualization);
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
     if (blindMode) await vi.waitFor(() => expect(page.blindGameLoading).toBe(false));
     else if (page.session?.setupMove && !page.isCompleteCalculation())
@@ -211,6 +212,36 @@ describe('SolveRunPage', () => {
     expect(page.board?.state.pieces.get('e1')).toBeTruthy();
     expect(page.board?.state.pieces.get('e7')).toBeUndefined();
     expect(document.body.textContent).toContain('Wrong move');
+  });
+
+  it('records and reveals a completed visualization exercise', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce(summary);
+    const page = await render(nextNormal, done, true, true);
+    expect(document.body.textContent).toContain('Visualization puzzle 1');
+    expect(document.body.textContent).toContain('1... Kh8');
+    expect(page.board?.state.pieces.get('e8')).toBeUndefined();
+    document.querySelector<HTMLButtonElement>('[aria-label="Select piece on e1"]')!.click();
+    document.querySelector<HTMLButtonElement>('[aria-label="Move to e8"]')!.click();
+    await vi.waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith(
+        '/sessions/s1/attempts',
+        expect.objectContaining({ puzzleId: 'p1', result: 'solved' }),
+      ),
+    );
+    expect(page.blindRevealed).toBe(true);
+    expect(page.board?.state.pieces.get('e8')).toMatchObject({ color: 'white', role: 'rook' });
+    expect(document.body.textContent).toContain('Solved in');
+    await vi.waitFor(() =>
+      expect(
+        [...document.querySelectorAll('button')].some(button => button.textContent === 'Next puzzle'),
+      ).toBe(true),
+    );
+    [...document.querySelectorAll('button')].find(button => button.textContent === 'Next puzzle')!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Session complete'));
+    const back = [...document.querySelectorAll('a')].find(
+      link => link.textContent === 'Back to visualization practice',
+    );
+    expect(back?.getAttribute('href')).toContain('/endpoint/visualization');
   });
 
   it('allows blind square moves in an uncounted retry after a failed attempt', async () => {
