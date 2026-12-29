@@ -185,9 +185,38 @@ export class Home {
   renderDashboard = (me: Me) => {
     const activeSet = this.activeSet();
     return h('div.home-dashboard', [
-      this.renderWoodpeckerSets(),
       h('div.home-feature-grid', [
         this.renderPlanPanel(),
+        h('section.home-panel.home-progress-panel', [
+          h('div.home-panel-kicker', 'YOUR PROGRESS'),
+          h('h2', 'Ratings & stats'),
+          h('p', 'Track your ratings and spot themes to improve.'),
+          this.renderMiniRadar(),
+          h('div.home-progress-links', [
+            h('a', { attrs: href('/endpoint/stats') }, 'View ratings & stats →'),
+          ]),
+        ]),
+      ]),
+      h('section.home-stat-grid', { attrs: { 'aria-label': 'Training progress' } }, [
+        this.statCard('App puzzle rating', metric(me.localRating), 'home-stat-rating'),
+        this.statCard('Lichess puzzle rating', metric(me.puzzleRating), 'home-stat-blue'),
+        this.statCard(
+          'Active cycle accuracy',
+          activeSet?.progress.activeCycleAccuracy === undefined
+            ? '—'
+            : formatPercent(activeSet.progress.activeCycleAccuracy),
+          'home-stat-violet',
+        ),
+        this.statCard(
+          'Avg sec/puzzle',
+          activeSet?.progress.activeCycleAvgMs === undefined
+            ? '—'
+            : formatPace(activeSet.progress.activeCycleAvgMs),
+          'home-stat-orange',
+        ),
+      ]),
+      h('section.home-training-options', [
+        h('div.home-section-heading', [h('h2', 'Training options')]),
         h('div.home-action-stack', [
           this.actionCard(
             'Review queue',
@@ -216,25 +245,8 @@ export class Home {
           ),
         ]),
       ]),
-      h('section.home-stat-grid', [
-        this.statCard('App puzzle rating', metric(me.localRating), 'home-stat-rating'),
-        this.statCard('Lichess puzzle rating', metric(me.puzzleRating), 'home-stat-blue'),
-        this.statCard(
-          'Active cycle accuracy',
-          activeSet?.progress.activeCycleAccuracy === undefined
-            ? '—'
-            : formatPercent(activeSet.progress.activeCycleAccuracy),
-          'home-stat-violet',
-        ),
-        this.statCard(
-          'Avg sec/puzzle',
-          activeSet?.progress.activeCycleAvgMs === undefined
-            ? '—'
-            : formatPace(activeSet.progress.activeCycleAvgMs),
-          'home-stat-orange',
-        ),
-      ]),
       h('div.home-lower-grid', [
+        this.renderWoodpeckerSets(),
         h('section.home-panel.home-explore-panel', [
           h('div.home-section-heading', [
             h('h2', 'More ways to train'),
@@ -269,15 +281,6 @@ export class Home {
               '♚',
               'home-icon-orange',
             ),
-          ]),
-        ]),
-        h('section.home-panel.home-progress-panel', [
-          h('div.home-panel-kicker', 'YOUR PROGRESS'),
-          h('h2', 'Ratings & stats'),
-          h('p', 'Track your ratings and spot themes to improve.'),
-          this.renderMiniRadar(),
-          h('div.home-progress-links', [
-            h('a', { attrs: href('/endpoint/stats') }, 'View ratings & stats →'),
           ]),
         ]),
       ]),

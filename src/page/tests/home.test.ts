@@ -212,24 +212,89 @@ describe('Home dashboard', () => {
     expect(document.body.textContent).toContain('Set: 12 / 80 puzzles');
     expect(document.body.textContent).toContain('Cycle 1 / 4: 12 / 20');
     expect(document.body.textContent).toContain('Accuracy: 75%');
-    // Top KPI row: active cycle accuracy and pace from the most recent set.
     expect(document.body.textContent).toContain('Active cycle accuracy');
     expect(document.body.textContent).toContain('80%');
     expect(document.body.textContent).toContain('Avg sec/puzzle');
     expect(document.body.textContent).toContain('9.0s');
-    // The plan panel already covers the daily plan, so it is not repeated in
-    // "More ways to train".
     expect(document.querySelectorAll('.home-training-card')).toHaveLength(4);
+    const dashboard = document.querySelector('.home-dashboard')!;
+    expect([...dashboard.children].map(element => element.className)).toEqual([
+      'home-feature-grid',
+      'home-stat-grid',
+      'home-training-options',
+      'home-lower-grid',
+    ]);
     expect(
       document
-        .querySelector('.home-woodpecker-panel')!
-        .compareDocumentPosition(document.querySelector('.home-plan-panel')!) &
+        .querySelector('.home-plan-panel')!
+        .compareDocumentPosition(document.querySelector('.home-progress-panel')!) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(apiGet).toHaveBeenCalledWith('/overview');
     expect(woodpeckerApiGet).toHaveBeenCalledWith('/sets');
     expect(dailyPlanApiGet).toHaveBeenCalledWith(`/next?date=${localPlanDate()}`);
     expect(fetchStatsDashboard).toHaveBeenCalledWith(30, false);
+  });
+
+  it('keeps primary actions as keyboard-focusable links in reading order', async () => {
+    vi.mocked(dailyPlanApiGet).mockResolvedValueOnce(planNext(1, 2));
+    new Home(app(me)).redraw();
+
+    await vi.waitFor(() =>
+      expect(document.querySelector('.home-plan-panel h2')?.textContent).toBe('1 of 2 done'),
+    );
+    const links = [...document.querySelectorAll<HTMLAnchorElement>('.home-dashboard a')];
+    expect(links.slice(0, 5).map(link => link.getAttribute('href'))).toEqual([
+      '/endpoint/daily-plan',
+      '/endpoint/stats',
+      '/endpoint/review',
+      '/endpoint/solve',
+      '/endpoint/woodpecker',
+    ]);
+    for (const link of links) {
+      expect(link.tabIndex).toBe(0);
+      link.focus();
+      expect(document.activeElement).toBe(link);
+    }
+  });
+
+  it('preserves loading and empty states without inventing progress', async () => {
+    vi.mocked(apiGet).mockReturnValueOnce(new Promise(() => {}));
+    vi.mocked(woodpeckerApiGet).mockReturnValueOnce(new Promise(() => {}));
+    vi.mocked(dailyPlanApiGet).mockReturnValueOnce(new Promise(() => {}));
+    vi.mocked(fetchStatsDashboard).mockReturnValueOnce(new Promise(() => {}));
+    const home = new Home(app(me));
+    home.redraw();
+
+    expect(document.querySelector('.home-plan-panel h2')?.textContent).toBe('Ready when you are');
+    expect(document.body.textContent).toContain('Checking your queue…');
+    expect(document.body.textContent).toContain('Loading your training sets…');
+    expect(document.querySelectorAll('.home-stat-value')[2]?.textContent).toBe('—');
+    expect(document.querySelector('.home-mini-radar')).toBeNull();
+
+    home.woodpeckerSets = [];
+    home.reviewOverview = { ...reviewOverview, due: 0 };
+    home.dailyPlan = planNext(0, 0, true);
+    home.redraw();
+    expect(document.body.textContent).toContain('No training sets yet.');
+    expect(document.body.textContent).toContain('0 puzzles due now');
+    expect(document.querySelector('.home-plan-panel h2')?.textContent).toBe('No plan for today yet');
+  });
+
+  it('retains fallback actions when account data is unavailable', async () => {
+    vi.mocked(apiGet).mockRejectedValueOnce(new Error('offline'));
+    vi.mocked(woodpeckerApiGet).mockRejectedValueOnce(new Error('offline'));
+    vi.mocked(dailyPlanApiGet).mockRejectedValueOnce(new Error('offline'));
+    vi.mocked(fetchStatsDashboard).mockRejectedValueOnce(new Error('offline'));
+    new Home(app(me)).redraw();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Your training sets are unavailable'));
+    expect(document.body.textContent).toContain('Review your saved puzzles');
+    expect(document.querySelector('.home-plan-panel h2')?.textContent).toBe('Ready when you are');
+    expect(document.querySelector('.home-mini-radar')).toBeNull();
+    expect(document.querySelector<HTMLAnchorElement>('.home-progress-links a')?.getAttribute('href')).toBe(
+      '/endpoint/stats',
+    );
   });
 
   it('offers sign-in and public help to guests without requesting account data', () => {
