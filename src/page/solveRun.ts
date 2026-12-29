@@ -242,32 +242,17 @@ export class SolveRunPage extends PuzzleRunCore {
         h('button.btn.btn-warning', { on: { click: this.retry } }, 'Retry'),
         h('button.btn.btn-outline-secondary', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
         h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution'),
-        h(
-          'button.btn.btn-outline-secondary',
-          { attrs: this.finishing ? { disabled: 'disabled' } : {}, on: { click: this.finishSession } },
-          this.finishing ? 'Finishing...' : 'Finish session',
-        ),
         analyze,
       ]);
     }
     if (this.phase === 'practice' && !this.practiceSolved)
       return h('div.d-flex.flex-wrap.gap-2', [
         h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution'),
-        h(
-          'button.btn.btn-outline-secondary',
-          { attrs: this.finishing ? { disabled: 'disabled' } : {}, on: { click: this.finishSession } },
-          this.finishing ? 'Finishing...' : 'Finish session',
-        ),
         analyze,
       ]);
     if (this.phase === 'solution' || this.practiceSolved)
       return h('div.d-flex.flex-wrap.gap-2', [
         h('button.btn.btn-primary.btn-lg', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
-        h(
-          'button.btn.btn-outline-secondary',
-          { attrs: this.finishing ? { disabled: 'disabled' } : {}, on: { click: this.finishSession } },
-          this.finishing ? 'Finishing...' : 'Finish session',
-        ),
         analyze,
       ]);
     return undefined;

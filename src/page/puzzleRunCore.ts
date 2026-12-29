@@ -749,7 +749,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
           : undefined),
       animation: { enabled: true, duration: 200 },
       highlight: { lastMove: true, check: true },
-      draggable: { enabled: true, showGhost: true },
+      draggable: { enabled: !this.isBlind() && canMove, showGhost: true },
       selectable: { enabled: true },
       events: { select: this.onBoardSelect },
       drawable: {

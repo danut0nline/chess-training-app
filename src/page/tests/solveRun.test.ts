@@ -140,6 +140,10 @@ describe('SolveRunPage', () => {
     vi.mocked(apiPost).mockResolvedValueOnce(done.session);
 
     const page = await render(nextNormal, done);
+    expect(page.board?.state.draggable.enabled).toBe(true);
+    expect(
+      [...document.querySelectorAll('button')].filter(button => button.textContent === 'Finish session'),
+    ).toHaveLength(1);
     expect(document.body.textContent).toContain('Puzzle 1');
     expect(document.body.textContent).not.toContain('Puzzle 1 / 10');
     expect(document.body.textContent).toContain('Normal puzzle');
@@ -167,6 +171,7 @@ describe('SolveRunPage', () => {
     );
     const page = await render(nextNormal, nextNormal, true);
     expect(document.body.textContent).toContain('Blind puzzle 1');
+    expect(page.board?.state.draggable.enabled).toBe(false);
     expect(document.body.textContent).not.toContain('Normal puzzle');
     expect(document.body.textContent).not.toContain('Hint');
     expect(document.body.textContent).not.toContain('Draw arrow');
@@ -316,6 +321,9 @@ describe('SolveRunPage', () => {
     });
 
     const page = await render(nextNormal);
+    expect(
+      [...document.querySelectorAll('button')].filter(button => button.textContent === 'Finish session'),
+    ).toHaveLength(1);
     page.onMove('e1' as Key, 'e7' as Key);
 
     await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
@@ -324,9 +332,20 @@ describe('SolveRunPage', () => {
       expect.objectContaining({ puzzleId: 'p1', result: 'failed', failedAtMove: 1 }),
     );
     await vi.waitFor(() => expect(document.body.textContent).toContain('Retry'));
+    expect(
+      [...document.querySelectorAll('button')].filter(button => button.textContent === 'Finish session'),
+    ).toHaveLength(1);
     expect(document.body.textContent).toContain('Next puzzle');
     expect(document.body.textContent).toContain('Show solution');
     expect(document.body.textContent).toContain('added to your review queue');
+    page.retry();
+    expect(
+      [...document.querySelectorAll('button')].filter(button => button.textContent === 'Finish session'),
+    ).toHaveLength(1);
+    page.showSolution();
+    expect(
+      [...document.querySelectorAll('button')].filter(button => button.textContent === 'Finish session'),
+    ).toHaveLength(1);
   });
 
   it('plays and numbers both sides of the full solution line', async () => {
