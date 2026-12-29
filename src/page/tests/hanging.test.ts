@@ -50,6 +50,12 @@ const oneMoveExercise: HangingExercise = {
   wrongAttempts: 0,
 };
 
+const nextOneMoveExercise: HangingExercise = {
+  ...oneMoveExercise,
+  id: 'e2',
+  position: 2,
+};
+
 const variationExercise: HangingExercise = {
   id: 'v1',
   position: 2,
@@ -148,6 +154,19 @@ describe("Don't hang your pieces", () => {
       expect(vi.mocked(page)).toHaveBeenCalledWith('/endpoint/hanging/run/r9');
     });
 
+    it('resumes dedicated runs through the dedicated route from hanging history', async () => {
+      vi.mocked(apiGet).mockResolvedValue({
+        best: [],
+        recent: [makeRun({ id: 'bp1', activity: 'blunder-prevention' })],
+      });
+      new HangingPage(app());
+      await vi.waitFor(() => expect(document.querySelector('a[href$="/bp1"]')).toBeTruthy());
+
+      const resume = document.querySelector<HTMLAnchorElement>('a[href$="/bp1"]')!;
+      expect(resume.getAttribute('href')).toBe('/endpoint/blunder-prevention/run/bp1');
+      expect(resume.textContent).toBe('Resume');
+    });
+
     it('offers blunder prevention as a focused, tracked activity', async () => {
       vi.mocked(apiPost).mockResolvedValue({
         run: makeRun({ id: 'r10', mode: 'untimed' }),
@@ -163,7 +182,12 @@ describe("Don't hang your pieces", () => {
         .find(button => button.textContent === 'Start blunder practice')!
         .click();
 
-      await vi.waitFor(() => expect(apiPost).toHaveBeenCalledWith('/runs', { mode: 'untimed' }));
+      await vi.waitFor(() =>
+        expect(apiPost).toHaveBeenCalledWith('/runs', {
+          mode: 'untimed',
+          activity: 'blunder-prevention',
+        }),
+      );
       expect(vi.mocked(page)).toHaveBeenCalledWith('/endpoint/blunder-prevention/run/r10');
     });
 
@@ -228,13 +252,16 @@ describe("Don't hang your pieces", () => {
         })
         .mockResolvedValueOnce({
           correct: true,
-          run: makeRun({ status: 'finished', score: 1, solved: 1 }),
-          nextExercise: variationExercise,
-        });
-      const runPage = await renderRun(
-        { run: makeRun(), exercise: oneMoveExercise },
-        { blunderPrevention: true },
-      );
+          run: makeRun({ activity: 'blunder-prevention', score: 1, solved: 1 }),
+          nextExercise: nextOneMoveExercise,
+        })
+        .mockResolvedValueOnce(
+          makeRun({ activity: 'blunder-prevention', status: 'finished', score: 1, solved: 1 }),
+        );
+      const runPage = await renderRun({
+        run: makeRun({ activity: 'blunder-prevention' }),
+        exercise: oneMoveExercise,
+      });
 
       expect(document.body.textContent).toContain('Blunder prevention');
       runPage.onBoardMove('d2' as Key, 'd4' as Key);
@@ -255,9 +282,14 @@ describe("Don't hang your pieces", () => {
       expect(vi.mocked(apiPost)).toHaveBeenLastCalledWith('/runs/r1/answers', {
         exerciseId: 'e1',
         answer: { kind: 'moves', moves: ['e2e4', 'e7e5'] },
-        activity: 'blunder-prevention',
       });
-      expect(document.body.textContent).toContain('Finish run');
+      expect(document.body.textContent).toContain('Next (Enter)');
+
+      [...document.querySelectorAll<HTMLButtonElement>('button')]
+        .find(button => button.textContent === 'Next (Enter)')!
+        .click();
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Position 2'));
+      expect(document.body.textContent).toContain('Test the candidate move');
 
       [...document.querySelectorAll<HTMLButtonElement>('button')]
         .find(button => button.textContent === 'Finish run')!

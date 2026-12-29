@@ -11,10 +11,14 @@ import {
   HANG_MODES,
   type HangingMode,
   type HangingOverview,
+  type HangingRun,
   type HangingStartResult,
 } from '../../shared/hanging';
 
-const modeLabel = (mode: HangingMode): string => HANG_MODES.find(option => option.id === mode)?.label ?? mode;
+const modeLabel = (run: HangingRun): string =>
+  run.activity === 'blunder-prevention'
+    ? 'Blunder prevention'
+    : (HANG_MODES.find(option => option.id === run.mode)?.label ?? run.mode);
 
 export class HangingPage {
   readonly app: App;
@@ -47,7 +51,10 @@ export class HangingPage {
     this.error = undefined;
     this.redraw();
     try {
-      const result = await apiPost<HangingStartResult>('/runs', { mode });
+      const result = await apiPost<HangingStartResult>(
+        '/runs',
+        this.blunderPrevention ? { mode, activity: 'blunder-prevention' } : { mode },
+      );
       page(
         this.blunderPrevention
           ? `/endpoint/blunder-prevention/run/${result.run.id}`
@@ -102,7 +109,7 @@ export class HangingPage {
               h('h2.h5.card-title', 'One blunder to inspect'),
               h(
                 'p.card-text.text-body-secondary.mb-0',
-                'Play the candidate move, then choose the opponent’s best reply. Finish the position to save your attempt and start another.',
+                'Work through one-move blunders only. Solve or reveal each position, and finish the untimed run whenever you are ready.',
               ),
             ]),
             h(
@@ -170,7 +177,7 @@ export class HangingPage {
     return table(
       ['Mode', 'Score', 'Solved', 'Status', 'Started', ''],
       recent.map(run => [
-        modeLabel(run.mode),
+        modeLabel(run),
         String(run.score),
         String(run.solved),
         run.status === 'active'
@@ -179,7 +186,13 @@ export class HangingPage {
         timeFormat(new Date(run.startedAt)),
         h(
           'a',
-          { attrs: href(`/endpoint/hanging/run/${run.id}`) },
+          {
+            attrs: href(
+              run.activity === 'blunder-prevention'
+                ? `/endpoint/blunder-prevention/run/${run.id}`
+                : `/endpoint/hanging/run/${run.id}`,
+            ),
+          },
           run.status === 'active' ? 'Resume' : 'View',
         ),
       ]),

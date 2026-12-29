@@ -45,7 +45,7 @@ const colorLabel = (color: HangingColor): string => (color === 'white' ? 'White'
 export class HangingRunPage extends BoardSettingsCore {
   readonly app: App;
   readonly runId: string;
-  readonly blunderPrevention: boolean;
+  blunderPrevention: boolean;
   run?: HangingRun;
   exercise?: HangingExercise;
   chess?: Chess;
@@ -114,6 +114,7 @@ export class HangingRunPage extends BoardSettingsCore {
       const state = await apiGet<HangingRunState>(`/runs/${this.runId}`);
       if (!this.isActive) return;
       this.run = state.run;
+      this.blunderPrevention = state.run.activity === 'blunder-prevention';
       if (state.run.status === 'finished') {
         this.showFinished();
         void this.loadBests();
@@ -468,7 +469,6 @@ export class HangingRunPage extends BoardSettingsCore {
       const result = await apiPost<HangingAnswerResult>(`/runs/${this.runId}/answers`, {
         exerciseId: ex.id,
         answer,
-        ...(this.blunderPrevention ? { activity: 'blunder-prevention' } : {}),
       });
       if (!this.isActive) return;
       this.run = result.run;
@@ -570,7 +570,10 @@ export class HangingRunPage extends BoardSettingsCore {
     this.error = undefined;
     this.redraw();
     try {
-      const result = await apiPost<HangingStartResult>('/runs', { mode: run.mode });
+      const result = await apiPost<HangingStartResult>(
+        '/runs',
+        this.blunderPrevention ? { mode: run.mode, activity: 'blunder-prevention' } : { mode: run.mode },
+      );
       if (!this.isActive) return;
       page(
         this.blunderPrevention
@@ -867,7 +870,7 @@ export class HangingRunPage extends BoardSettingsCore {
       h(
         'button.btn.btn-sm.btn-outline-primary.flex-shrink-0',
         { attrs: { type: 'button' }, on: { click: () => this.advanceAfterReveal() } },
-        this.blunderPrevention ? 'Finish run' : 'Next (Enter)',
+        'Next (Enter)',
       ),
     ]);
 
