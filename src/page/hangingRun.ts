@@ -45,6 +45,7 @@ const colorLabel = (color: HangingColor): string => (color === 'white' ? 'White'
 export class HangingRunPage extends BoardSettingsCore {
   readonly app: App;
   readonly runId: string;
+  readonly blunderPrevention: boolean;
   run?: HangingRun;
   exercise?: HangingExercise;
   chess?: Chess;
@@ -74,10 +75,11 @@ export class HangingRunPage extends BoardSettingsCore {
   pendingNextExercise?: HangingExercise;
   pendingFinish = false;
 
-  constructor(app: App, runId: string) {
+  constructor(app: App, runId: string, blunderPrevention = false) {
     super();
     this.app = app;
     this.runId = runId;
+    this.blunderPrevention = blunderPrevention;
     setSoundEnabled(this.soundOn);
     this.keyHandler = (event: KeyboardEvent) => this.onKeyDown(event);
     document.addEventListener('keydown', this.keyHandler);
@@ -236,8 +238,12 @@ export class HangingRunPage extends BoardSettingsCore {
     if (!ex) return undefined;
     if (ex.type === 'oneMoveBlunder')
       return this.step === 'first'
-        ? 'Play the blunder move shown above, then look for the most valuable reply capture.'
-        : 'Find the capture that wins the most material after that move.';
+        ? this.blunderPrevention
+          ? 'Play the candidate move shown above, then test the opponent’s strongest capture.'
+          : 'Play the blunder move shown above, then look for the most valuable reply capture.'
+        : this.blunderPrevention
+          ? 'Find the opponent reply that wins the hanging material.'
+          : 'Find the capture that wins the most material after that move.';
     if (ex.type === 'variationBlunder')
       return `Find a winning capture or mate for ${ex.prompt.kind === 'variationBlunder' ? colorLabel(ex.prompt.winningColor) : 'the side to move'}. Select its start and end square.`;
     const loose = this.looseSquares().length;
@@ -250,7 +256,9 @@ export class HangingRunPage extends BoardSettingsCore {
     if (ex.type === 'oneMoveBlunder') {
       const ref = answer?.kind === 'moves' ? answer.moves[1] : undefined;
       return ref
-        ? `Solution: after ${ex.prompt.kind === 'oneMoveBlunder' ? ex.prompt.san : 'the move'}, the refutation is ${ref}.`
+        ? this.blunderPrevention
+          ? `After ${ex.prompt.kind === 'oneMoveBlunder' ? ex.prompt.san : 'the move'}, ${ref} wins the hanging material.`
+          : `Solution: after ${ex.prompt.kind === 'oneMoveBlunder' ? ex.prompt.san : 'the move'}, the refutation is ${ref}.`
         : `Solution: play ${ex.prompt.kind === 'oneMoveBlunder' ? ex.prompt.san : 'the move'}, then the best refutation.`;
     }
     if (ex.type === 'variationBlunder') {
@@ -270,11 +278,11 @@ export class HangingRunPage extends BoardSettingsCore {
     this.revealText = text;
     this.pendingNextExercise = nextExercise;
     this.pendingFinish = pendingFinish;
-    this.feedback = undefined;
+    if (!this.blunderPrevention) this.feedback = undefined;
     this.busy = false;
     this.applyRevealToBoard(answer);
     this.clearRevealTimer();
-    this.revealTimer = window.setTimeout(() => this.advanceAfterReveal(), 1200);
+    if (!this.blunderPrevention) this.revealTimer = window.setTimeout(() => this.advanceAfterReveal(), 1200);
     this.redraw();
   };
 
@@ -360,9 +368,13 @@ export class HangingRunPage extends BoardSettingsCore {
       if (!expected || orig !== expected.from || dest !== expected.to) {
         this.feedback = {
           kind: 'danger',
-          text: `Not the move from the exercise - play ${
-            ex.prompt.kind === 'oneMoveBlunder' ? ex.prompt.san : 'the shown move'
-          }.`,
+          text: this.blunderPrevention
+            ? `That candidate is not the blunder under review. Play ${
+                ex.prompt.kind === 'oneMoveBlunder' ? ex.prompt.san : 'the shown move'
+              } to test it.`
+            : `Not the move from the exercise - play ${
+                ex.prompt.kind === 'oneMoveBlunder' ? ex.prompt.san : 'the shown move'
+              }.`,
         };
         playBoardSound('wrong');
         this.chess = new Chess(ex.fen);
@@ -383,7 +395,12 @@ export class HangingRunPage extends BoardSettingsCore {
       this.afterFirstFen = this.chess?.fen();
       this.lastMove = [move.from, move.to];
       this.step = 'reply';
-      this.feedback = { kind: 'info', text: "Now play the opponent's best reply." };
+      this.feedback = {
+        kind: 'info',
+        text: this.blunderPrevention
+          ? 'Now test the opponent’s best reply to see whether the candidate hangs material.'
+          : "Now play the opponent's best reply.",
+      };
       playBoardSound(move.captured ? 'capture' : 'move');
       this.syncBoard();
       this.redraw();
@@ -451,13 +468,17 @@ export class HangingRunPage extends BoardSettingsCore {
       const result = await apiPost<HangingAnswerResult>(`/runs/${this.runId}/answers`, {
         exerciseId: ex.id,
         answer,
+        ...(this.blunderPrevention ? { activity: 'blunder-prevention' } : {}),
       });
       if (!this.isActive) return;
       this.run = result.run;
       if (result.correct) {
         this.streak += 1;
         playBoardSound('success');
-        this.feedback = { kind: 'success', text: 'Correct!' };
+        this.feedback = {
+          kind: 'success',
+          text: this.blunderPrevention ? 'Correct: this reply wins the hanging material.' : 'Correct!',
+        };
         this.revealSolution(
           this.solutionText(answer),
           result.nextExercise,
@@ -470,6 +491,12 @@ export class HangingRunPage extends BoardSettingsCore {
       playBoardSound('wrong');
       if (result.reveal) {
         this.streak = 0;
+        if (this.blunderPrevention) {
+          this.feedback = {
+            kind: 'danger',
+            text: "No correct reply this time. Here's the move that wins the hanging material.",
+          };
+        }
         this.revealSolution(
           this.solutionText(result.answer),
           result.nextExercise,
@@ -495,7 +522,12 @@ export class HangingRunPage extends BoardSettingsCore {
     const tail =
       remaining > 0 ? ` ${remaining} ${remaining === 1 ? 'try' : 'tries'} left.` : ' No tries left.';
     if (ex.type === 'oneMoveBlunder') {
-      this.feedback = { kind: 'danger', text: `${count}${tail}` };
+      this.feedback = {
+        kind: 'danger',
+        text: this.blunderPrevention
+          ? `This reply does not win the hanging material. ${count}${tail}`
+          : `${count}${tail}`,
+      };
       this.chess = new Chess(this.afterFirstFen ?? ex.fen);
       this.step = 'reply';
       this.lastMove = undefined;
@@ -540,7 +572,11 @@ export class HangingRunPage extends BoardSettingsCore {
     try {
       const result = await apiPost<HangingStartResult>('/runs', { mode: run.mode });
       if (!this.isActive) return;
-      page(`/endpoint/hanging/run/${result.run.id}`);
+      page(
+        this.blunderPrevention
+          ? `/endpoint/blunder-prevention/run/${result.run.id}`
+          : `/endpoint/hanging/run/${result.run.id}`,
+      );
     } catch (err) {
       this.error = errorMessage(err);
       this.busy = false;
@@ -648,11 +684,14 @@ export class HangingRunPage extends BoardSettingsCore {
       h('div', { hook: { destroy: this.destroy } }, [
         breadcrumbs([
           { label: 'Home', path: '/' },
-          { label: "Don't hang your pieces", path: '/endpoint/hanging' },
+          {
+            label: this.blunderPrevention ? 'Blunder prevention' : "Don't hang your pieces",
+            path: this.blunderPrevention ? '/endpoint/blunder-prevention' : '/endpoint/hanging',
+          },
           { label: 'Run' },
         ]),
         this.error ? h('div.alert.alert-danger', this.error) : undefined,
-        this.run?.status === 'finished'
+        this.run?.status === 'finished' && !this.revealText
           ? this.renderEnd()
           : this.exercise
             ? this.renderExercise()
@@ -693,7 +732,16 @@ export class HangingRunPage extends BoardSettingsCore {
     if (!run) return undefined;
     return h('div.d-flex.flex-wrap.align-items-center.justify-content-between.gap-2.mb-3', [
       h('div', [
-        h('h1.h4.mb-1', this.exercise ? HANG_EXERCISE_LABELS[this.exercise.type] : 'Run complete'),
+        h(
+          'h1.h4.mb-1',
+          this.exercise
+            ? this.blunderPrevention
+              ? 'Blunder prevention'
+              : HANG_EXERCISE_LABELS[this.exercise.type]
+            : this.blunderPrevention
+              ? 'Blunder prevention complete'
+              : 'Run complete',
+        ),
         this.exercise ? h('div.text-body-secondary.small', `Position ${this.exercise.position}`) : undefined,
       ]),
       h('div.d-flex.align-items-center.gap-3.flex-wrap', [
@@ -819,7 +867,7 @@ export class HangingRunPage extends BoardSettingsCore {
       h(
         'button.btn.btn-sm.btn-outline-primary.flex-shrink-0',
         { attrs: { type: 'button' }, on: { click: () => this.advanceAfterReveal() } },
-        'Next (Enter)',
+        this.blunderPrevention ? 'Finish run' : 'Next (Enter)',
       ),
     ]);
 
@@ -851,11 +899,17 @@ export class HangingRunPage extends BoardSettingsCore {
     if (!ex) return undefined;
     const prompt = ex.prompt;
     if (prompt.kind === 'oneMoveBlunder')
-      return h('p.mb-2', [
-        'What does the move ',
-        h('span.badge.text-bg-warning', prompt.san),
-        ' hang? Play it, then the best reply.',
-      ]);
+      return this.blunderPrevention
+        ? h('p.mb-2', [
+            'Test the candidate move ',
+            h('span.badge.text-bg-warning', prompt.san),
+            ': play it, then find the opponent’s best reply that wins the hanging material.',
+          ])
+        : h('p.mb-2', [
+            'What does the move ',
+            h('span.badge.text-bg-warning', prompt.san),
+            ' hang? Play it, then the best reply.',
+          ]);
     if (prompt.kind === 'variationBlunder')
       return h('div.mb-2', [
         h('p.mb-2', [
@@ -933,17 +987,19 @@ export class HangingRunPage extends BoardSettingsCore {
     const run = this.run;
     if (!run) return undefined;
     return h('div.mt-4', [
-      h('h1.h3', 'Run complete'),
+      h('h1.h3', this.blunderPrevention ? 'Blunder prevention complete' : 'Run complete'),
       h('div.row.mb-4', [
         statCard('Score', String(run.score), 'col-md-4'),
         statCard('Solved', String(run.solved), 'col-md-4'),
         statCard('Mode', run.mode === 'timed' ? 'Timed' : 'Untimed', 'col-md-4'),
       ]),
       this.isNewBest() ? h('div.alert.alert-success', 'New personal best!') : undefined,
-      h('h2.h5', 'By exercise type'),
+      h('h2.h5', this.blunderPrevention ? 'Exercise result' : 'By exercise type'),
       table(
         ['Exercise', 'Solved', 'Wrong'],
-        run.byType.map(stat => [HANG_EXERCISE_LABELS[stat.type], String(stat.solved), String(stat.wrong)]),
+        run.byType
+          .filter(stat => !this.blunderPrevention || stat.type === 'oneMoveBlunder')
+          .map(stat => [HANG_EXERCISE_LABELS[stat.type], String(stat.solved), String(stat.wrong)]),
         true,
       ),
       h('div.d-flex.flex-wrap.gap-2', [
@@ -953,9 +1009,15 @@ export class HangingRunPage extends BoardSettingsCore {
             attrs: { type: 'button', ...(this.busy ? { disabled: 'disabled' } : {}) },
             on: { click: this.playAgain },
           },
-          'Play again',
+          this.blunderPrevention ? 'Try another blunder' : 'Play again',
         ),
-        h('a.btn.btn-outline-secondary', { attrs: href('/endpoint/hanging') }, 'Back to setup'),
+        h(
+          'a.btn.btn-outline-secondary',
+          {
+            attrs: href(this.blunderPrevention ? '/endpoint/blunder-prevention' : '/endpoint/hanging'),
+          },
+          'Back to setup',
+        ),
       ]),
     ]);
   };

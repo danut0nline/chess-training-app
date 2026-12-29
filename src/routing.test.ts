@@ -62,6 +62,8 @@ describe('endgame route registration', () => {
         '/endpoint/review',
         '/endpoint/review-mistakes',
         '/endpoint/hanging',
+        '/endpoint/blunder-prevention',
+        '/endpoint/blunder-prevention/run/:id',
         '/endpoint/attacked-pieces',
         '/endpoint/endgame',
       ]) {

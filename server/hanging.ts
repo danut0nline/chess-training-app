@@ -331,6 +331,9 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
     const input = body as Record<string, unknown>;
     const exerciseId = typeof input.exerciseId === 'string' ? input.exerciseId : '';
     if (!exerciseId) return c.json({ error: 'exerciseId is required' }, 422);
+    if (input.activity !== undefined && input.activity !== 'blunder-prevention')
+      return c.json({ error: 'Unsupported hanging activity' }, 422);
+    const blunderPrevention = input.activity === 'blunder-prevention';
 
     const exerciseRes = await db.execute({
       sql: 'SELECT * FROM hanging_exercises WHERE id = ? AND run_id = ?',
@@ -338,6 +341,8 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
     });
     const exercise = exerciseRes.rows[0];
     if (!exercise) return c.json({ error: 'Not found' }, 404);
+    if (blunderPrevention && String(exercise.type) !== 'oneMoveBlunder')
+      return c.json({ error: 'Blunder prevention requires a one-move exercise' }, 409);
     if (exercise.solved_at != null || exercise.gave_up_at != null)
       return c.json({ error: 'Exercise already finished' }, 409);
     const skillType = skillTypeForHangingType(String(exercise.type));
@@ -398,18 +403,32 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
       const reveal =
         wrongAttempts >= HANG_WRONG_LIMIT && updated?.solved_at == null && updated?.gave_up_at == null;
       if (reveal) {
-        const gaveUp = await db.execute({
-          sql: `UPDATE hanging_exercises SET gave_up_at = ?
-                WHERE id = ? AND solved_at IS NULL AND gave_up_at IS NULL`,
-          args: [now, exerciseId],
-        });
-        if (gaveUp.rowsAffected === 0) return c.json({ error: 'Exercise already finished' }, 409);
+        const finishStatements = [
+          {
+            sql: `UPDATE hanging_exercises SET gave_up_at = ?
+                  WHERE id = ? AND solved_at IS NULL AND gave_up_at IS NULL`,
+            args: [now, exerciseId],
+          },
+          ...(blunderPrevention
+            ? [
+                {
+                  sql: `UPDATE hanging_runs SET status = 'finished', finished_at = ?
+                        WHERE id = ? AND user_id = ? AND status = 'active'`,
+                  args: [now, String(runRow.id), userId],
+                },
+              ]
+            : []),
+        ];
+        const finishResults = await db.batch(finishStatements, 'write');
+        if (finishResults[0]?.rowsAffected === 0) return c.json({ error: 'Exercise already finished' }, 409);
         const run = await mapRun(userId, await reloadRun(userId, String(runRow.id)));
         let nextExercise: HangingExercise | undefined;
-        try {
-          nextExercise = await serveNext(userId, await reloadRun(userId, String(runRow.id)));
-        } catch (err) {
-          console.warn('Failed to generate the next hanging exercise', err);
+        if (!blunderPrevention) {
+          try {
+            nextExercise = await serveNext(userId, await reloadRun(userId, String(runRow.id)));
+          } catch (err) {
+            console.warn('Failed to generate the next hanging exercise', err);
+          }
         }
         return c.json({
           correct: false,
@@ -448,6 +467,15 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
           sql: 'UPDATE hanging_runs SET score = score + ? WHERE id = ? AND user_id = ?',
           args: [HANG_POINTS[type], String(runRow.id), userId],
         },
+        ...(blunderPrevention
+          ? [
+              {
+                sql: `UPDATE hanging_runs SET status = 'finished', finished_at = ?
+                      WHERE id = ? AND user_id = ? AND status = 'active'`,
+                args: [solvedAt, String(runRow.id), userId],
+              },
+            ]
+          : []),
         {
           sql: `INSERT INTO hanging_attempts (id, user_id, run_id, exercise_id, selected_squares, result, duration_ms, created_at)
                 VALUES (?, ?, ?, ?, ?, 'correct', ?, ?)`,
@@ -479,10 +507,12 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
 
     const run = await mapRun(userId, await reloadRun(userId, String(runRow.id)));
     let nextExercise: HangingExercise | undefined;
-    try {
-      nextExercise = await serveNext(userId, await reloadRun(userId, String(runRow.id)));
-    } catch (err) {
-      console.warn('Failed to generate the next hanging exercise', err);
+    if (!blunderPrevention) {
+      try {
+        nextExercise = await serveNext(userId, await reloadRun(userId, String(runRow.id)));
+      } catch (err) {
+        console.warn('Failed to generate the next hanging exercise', err);
+      }
     }
     return c.json({ correct: true, run, ...(nextExercise ? { nextExercise } : {}) });
   });

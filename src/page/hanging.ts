@@ -18,13 +18,15 @@ const modeLabel = (mode: HangingMode): string => HANG_MODES.find(option => optio
 
 export class HangingPage {
   readonly app: App;
+  readonly blunderPrevention: boolean;
   overview?: HangingOverview;
   error?: string;
   busyMode?: HangingMode;
 
-  constructor(app: App) {
+  constructor(app: App, blunderPrevention = false) {
     this.app = app;
-    void this.load();
+    this.blunderPrevention = blunderPrevention;
+    if (!blunderPrevention) void this.load();
   }
 
   redraw = () => this.app.redraw(this.render());
@@ -46,7 +48,11 @@ export class HangingPage {
     this.redraw();
     try {
       const result = await apiPost<HangingStartResult>('/runs', { mode });
-      page(`/endpoint/hanging/run/${result.run.id}`);
+      page(
+        this.blunderPrevention
+          ? `/endpoint/blunder-prevention/run/${result.run.id}`
+          : `/endpoint/hanging/run/${result.run.id}`,
+      );
     } catch (err) {
       this.error = errorMessage(err);
       this.busyMode = undefined;
@@ -58,57 +64,88 @@ export class HangingPage {
     layout(
       this.app,
       h('div', [
-        breadcrumbs([{ label: 'Home', path: '/' }, { label: "Don't hang your pieces" }]),
-        h('h1.mt-3', "Don't hang your pieces"),
+        breadcrumbs([
+          { label: 'Home', path: '/' },
+          {
+            label: this.blunderPrevention ? 'Blunder prevention' : "Don't hang your pieces",
+          },
+        ]),
+        h('h1.mt-3', this.blunderPrevention ? 'Blunder prevention' : "Don't hang your pieces"),
         h(
           'p.lead',
-          'Spot hanging and undefended pieces before your opponent does. Each exercise shows a position: play the move that hangs a piece, find the winning move after a variation, or mark every undefended piece.',
+          this.blunderPrevention
+            ? 'Test a candidate move from a Lichess puzzle position, then find the opponent’s strongest reply and see how it wins the hanging material. Each answer is saved with your existing hanging-exercise progress.'
+            : 'Spot hanging and undefended pieces before your opponent does. Each exercise shows a position: play the move that hangs a piece, find the winning move after a variation, or mark every undefended piece.',
         ),
         this.error ? h('div.alert.alert-danger', this.error) : undefined,
-        h('h2.mt-4', 'Choose a mode'),
+        this.blunderPrevention ? undefined : h('h2.mt-4', 'Choose a mode'),
         this.renderModes(),
-        this.overview
+        !this.blunderPrevention && this.overview
           ? h('div', [
               h('h2.mt-5', 'Personal bests'),
               this.renderBests(),
               h('h2.mt-5', 'Recent runs'),
               this.renderRecent(),
             ])
-          : this.error
+          : this.blunderPrevention || this.error
             ? undefined
             : h('div.m-5', h('div.spinner-border', { attrs: { role: 'status' } })),
       ]),
     );
 
   renderModes = () =>
-    h(
-      'div.row.g-3',
-      HANG_MODES.map(mode =>
-        h(
-          'div.col-md-6',
-          h(
-            'div.card.h-100',
-            h('div.card-body.d-flex.flex-column', [
-              h('h3.h5.card-title', mode.label),
-              h('p.card-text.text-body-secondary', mode.description),
-              h('div.mt-auto', [
-                h(
-                  'button.btn.btn-primary',
-                  {
-                    attrs: {
-                      type: 'button',
-                      ...(this.busyMode ? { disabled: 'disabled' } : {}),
-                    },
-                    on: { click: () => this.start(mode.id) },
-                  },
-                  this.busyMode === mode.id ? 'Starting...' : 'Start',
-                ),
-              ]),
+    this.blunderPrevention
+      ? h(
+          'div.card.mt-4',
+          h('div.card-body.d-flex.flex-wrap.align-items-center.justify-content-between.gap-3', [
+            h('div', [
+              h('h2.h5.card-title', 'One blunder to inspect'),
+              h(
+                'p.card-text.text-body-secondary.mb-0',
+                'Play the candidate move, then choose the opponent’s best reply. Finish the position to save your attempt and start another.',
+              ),
             ]),
+            h(
+              'button.btn.btn-primary',
+              {
+                attrs: {
+                  type: 'button',
+                  ...(this.busyMode ? { disabled: 'disabled' } : {}),
+                },
+                on: { click: () => this.start('untimed') },
+              },
+              this.busyMode ? 'Starting...' : 'Start blunder practice',
+            ),
+          ]),
+        )
+      : h(
+          'div.row.g-3',
+          HANG_MODES.map(mode =>
+            h(
+              'div.col-md-6',
+              h(
+                'div.card.h-100',
+                h('div.card-body.d-flex.flex-column', [
+                  h('h3.h5.card-title', mode.label),
+                  h('p.card-text.text-body-secondary', mode.description),
+                  h('div.mt-auto', [
+                    h(
+                      'button.btn.btn-primary',
+                      {
+                        attrs: {
+                          type: 'button',
+                          ...(this.busyMode ? { disabled: 'disabled' } : {}),
+                        },
+                        on: { click: () => this.start(mode.id) },
+                      },
+                      this.busyMode === mode.id ? 'Starting...' : 'Start',
+                    ),
+                  ]),
+                ]),
+              ),
+            ),
           ),
-        ),
-      ),
-    );
+        );
 
   renderBests = (): VNode | undefined => {
     const best = this.overview?.best;

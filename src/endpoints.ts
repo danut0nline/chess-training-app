@@ -56,6 +56,11 @@ export const endpoints: Endpoint[] = [
     path: '/endpoint/hanging',
   },
   {
+    name: 'Blunder prevention',
+    desc: 'Test a candidate move and find the reply that wins the hanging material',
+    path: '/endpoint/blunder-prevention',
+  },
+  {
     name: 'Attacked pieces',
     desc: 'Spot how many times each piece is attacked, level by level',
     path: '/endpoint/attacked-pieces',
@@ -98,6 +103,12 @@ export const trainingGroups = [
   { title: 'Review', paths: ['/endpoint/review', '/endpoint/review-mistakes'] },
   {
     title: 'Exercises',
-    paths: ['/endpoint/visualization', '/endpoint/hanging', '/endpoint/attacked-pieces', '/endpoint/endgame'],
+    paths: [
+      '/endpoint/visualization',
+      '/endpoint/hanging',
+      '/endpoint/blunder-prevention',
+      '/endpoint/attacked-pieces',
+      '/endpoint/endgame',
+    ],
   },
 ];
