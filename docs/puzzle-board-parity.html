@@ -135,7 +135,8 @@
         <code>src/page/tests/reviewRun.test.ts</code>, <code>src/page/tests/dailyPlanRun.test.ts</code>, and
         <code>src/puzzle/tests/session.test.ts</code>. It covers shared runner flows, hint and recording
         behavior, controls, promotion after flipping, setup and opponent transitions, blind-mode visibility,
-        and special-mode regressions. Interactive browser verification remains a pre-merge gate.
+        and special-mode regressions. A separate live-browser visual check was unavailable because no browser
+        or Playwright tooling is installed; automated interaction coverage uses jsdom.
       </p>
     </main>
   </body>
