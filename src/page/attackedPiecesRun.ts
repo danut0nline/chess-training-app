@@ -382,26 +382,31 @@ export class AttackedPiecesRunPage extends BoardSettingsCore {
             })
           : h('span.badge.text-bg-secondary', 'Untimed'),
       ]),
-      h('div.blue.merida', [
-        h('div.cg-wrap', {
+      h(
+        'div.blue.merida.woodpecker-board',
+        {
           attrs: {
             style: `width: ${this.boardSize}px; max-width: 100%; ${boardAppearanceStyle(this.boardTheme, this.pieceSet)}`,
           },
-          hook: {
-            insert: vnode => {
-              this.boardEl = vnode.elm as HTMLElement;
-              this.board = Chessground(this.boardEl, this.boardConfig());
-              this.syncShapes();
+        },
+        [
+          h('div.cg-wrap', {
+            hook: {
+              insert: vnode => {
+                this.boardEl = vnode.elm as HTMLElement;
+                this.board = Chessground(this.boardEl, this.boardConfig());
+                this.syncShapes();
+              },
+              destroy: () => {
+                this.board?.destroy();
+                this.board = undefined;
+                this.boardEl = undefined;
+                this.stopBoardResize();
+              },
             },
-            destroy: () => {
-              this.board?.destroy();
-              this.board = undefined;
-              this.boardEl = undefined;
-              this.stopBoardResize();
-            },
-          },
-        }),
-      ]),
+          }),
+        ],
+      ),
       this.renderFeedback(),
     ]);
   };
@@ -421,9 +426,9 @@ export class AttackedPiecesRunPage extends BoardSettingsCore {
     const run = this.run!;
     return h('div', [
       h('div.row.g-2.mb-3', [
-        h('div.col-4', statCard('Score', String(run.score))),
-        h('div.col-4', statCard('Solved', String(run.solved))),
-        h('div.col-4', statCard('Wrong clicks', String(run.wrong))),
+        statCard('Score', String(run.score), 'col-4'),
+        statCard('Solved', String(run.solved), 'col-4'),
+        statCard('Wrong clicks', String(run.wrong), 'col-4'),
       ]),
       this.renderProgressCard(),
       this.renderControls(),
