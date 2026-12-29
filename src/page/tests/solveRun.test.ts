@@ -140,6 +140,10 @@ describe('SolveRunPage', () => {
     vi.mocked(apiPost).mockResolvedValueOnce(done.session);
 
     const page = await render(nextNormal, done);
+    expect(page.board?.state.draggable.enabled).toBe(true);
+    expect(
+      [...document.querySelectorAll('button')].filter(button => button.textContent === 'Finish session'),
+    ).toHaveLength(1);
     expect(document.body.textContent).toContain('Puzzle 1');
     expect(document.body.textContent).not.toContain('Puzzle 1 / 10');
     expect(document.body.textContent).toContain('Normal puzzle');
@@ -158,6 +162,16 @@ describe('SolveRunPage', () => {
     expect(document.body.textContent).toContain('Solved');
   });
 
+  it('disables dragging after solving when auto-next is off', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce(summary);
+
+    const page = await render(nextNormal);
+    page.onMove('e1' as Key, 'e8' as Key);
+
+    await vi.waitFor(() => expect(page.phase).toBe('solution'));
+    expect(page.board?.state.draggable.enabled).toBe(false);
+  });
+
   it('plays blind moves by square selection and reveals the final position when solved', async () => {
     let resolveAttempt!: (value: SolveSessionSummary) => void;
     vi.mocked(apiPost).mockReturnValueOnce(
@@ -167,6 +181,7 @@ describe('SolveRunPage', () => {
     );
     const page = await render(nextNormal, nextNormal, true);
     expect(document.body.textContent).toContain('Blind puzzle 1');
+    expect(page.board?.state.draggable.enabled).toBe(false);
     expect(document.body.textContent).not.toContain('Normal puzzle');
     expect(document.body.textContent).not.toContain('Hint');
     expect(document.body.textContent).not.toContain('Draw arrow');
@@ -212,6 +227,32 @@ describe('SolveRunPage', () => {
     expect(page.board?.state.pieces.get('e1')).toBeTruthy();
     expect(page.board?.state.pieces.get('e7')).toBeUndefined();
     expect(document.body.textContent).toContain('Wrong move');
+  });
+
+  it('keeps the blind board frozen during intermediate correct moves', async () => {
+    const linePuzzle: SolveNext = {
+      ...nextNormal,
+      puzzle: {
+        ...nextNormal.puzzle!,
+        fen: '4k3/8/8/8/8/8/8/4K2R b - - 0 4',
+        moves: 'e8d8 h1h8 d8c7 h8h7',
+      },
+    };
+    const page = await render(linePuzzle, linePuzzle, true);
+    const frozenFen = page.blindFrozenFen;
+    expect(page.board?.state.pieces.get('h1')).toMatchObject({ color: 'white', role: 'rook' });
+    expect(page.board?.state.pieces.get('e8')).toMatchObject({ color: 'black', role: 'king' });
+
+    document.querySelector<HTMLButtonElement>('[aria-label="Select piece on h1"]')!.click();
+    document.querySelector<HTMLButtonElement>('[aria-label="Move to h8"]')!.click();
+
+    expect(page.blindRevealed).toBe(false);
+    expect(page.phase).toBe('playing');
+    expect(page.board?.state.pieces.get('h1')).toMatchObject({ color: 'white', role: 'rook' });
+    expect(page.board?.state.pieces.get('h8')).toBeUndefined();
+    expect(page.board?.state.pieces.get('e8')).toMatchObject({ color: 'black', role: 'king' });
+    expect(page.board?.state.pieces.get('d8')).toBeUndefined();
+    expect(page.blindFrozenFen).toBe(frozenFen);
   });
 
   it('records and reveals a completed visualization exercise', async () => {
@@ -316,6 +357,9 @@ describe('SolveRunPage', () => {
     });
 
     const page = await render(nextNormal);
+    expect(
+      [...document.querySelectorAll('button')].filter(button => button.textContent === 'Finish session'),
+    ).toHaveLength(1);
     page.onMove('e1' as Key, 'e7' as Key);
 
     await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
@@ -324,9 +368,21 @@ describe('SolveRunPage', () => {
       expect.objectContaining({ puzzleId: 'p1', result: 'failed', failedAtMove: 1 }),
     );
     await vi.waitFor(() => expect(document.body.textContent).toContain('Retry'));
+    expect(
+      [...document.querySelectorAll('button')].filter(button => button.textContent === 'Finish session'),
+    ).toHaveLength(1);
     expect(document.body.textContent).toContain('Next puzzle');
     expect(document.body.textContent).toContain('Show solution');
     expect(document.body.textContent).toContain('added to your review queue');
+    page.retry();
+    expect(
+      [...document.querySelectorAll('button')].filter(button => button.textContent === 'Finish session'),
+    ).toHaveLength(1);
+    page.showSolution();
+    expect(page.board?.state.draggable.enabled).toBe(false);
+    expect(
+      [...document.querySelectorAll('button')].filter(button => button.textContent === 'Finish session'),
+    ).toHaveLength(1);
   });
 
   it('plays and numbers both sides of the full solution line', async () => {
