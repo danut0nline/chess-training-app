@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Puzzle board parity audit</title>
+    <style>
+      body {
+        max-width: 960px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+        font:
+          1rem/1.6 system-ui,
+          sans-serif;
+        color: #202124;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        padding: 0.6rem;
+        border: 1px solid #bbb;
+        text-align: left;
+        vertical-align: top;
+      }
+      pre {
+        overflow-wrap: anywhere;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Puzzle board parity audit</h1>
+      <p>
+        This audit records the reference behavior, the gaps found before issue #101, and the behavior now
+        implemented in the shared puzzle runners.
+      </p>
+
+      <h2>Reference observations</h2>
+      <p>
+        Observations are based on Lichess's puzzle controller (<a
+          href="https://github.com/lichess-org/lila/blob/master/ui/puzzle/src/ctrl.ts"
+          >ui/puzzle/src/ctrl.ts</a
+        >):
+      </p>
+      <ul>
+        <li>
+          Puzzle setup and solution replies are presented as separate board positions. The controller
+          schedules the initial jump and opponent reply rather than treating the complete line as one
+          instantaneous state change.
+        </li>
+        <li>
+          An incorrect move is shown briefly and reverted after about 300 ms. Blind mode reverts immediately
+          to avoid exposing the played move.
+        </li>
+        <li>
+          A hint selects the origin square of the next correct move. Showing a hint marks the attempt as
+          unrated; the controller records a failed result when an incorrect move is submitted, not merely when
+          the hint is toggled.
+        </li>
+        <li>
+          Automatic advancement is persisted. It is off by default for normal puzzles and enabled by default
+          for puzzle streaks; a successful result advances only when the preference is enabled.
+        </li>
+        <li>
+          Board orientation can be flipped independently of the side to move. The puzzle controller also uses
+          Chessground keyboard and drawing support.
+        </li>
+      </ul>
+
+      <h2>Gaps before issue #101</h2>
+      <ul>
+        <li>Setup moves and opponent replies were not presented as distinct visible positions.</li>
+        <li>Incorrect moves did not have a brief, controlled visual presentation before reversion.</li>
+        <li>The shared board lacked hints, board flip, and touch-accessible arrow and circle controls.</li>
+        <li>Successful attempts advanced automatically without a persisted user preference.</li>
+        <li>There was no shared give-up flow that recorded a failure before revealing the solution.</li>
+      </ul>
+
+      <h2>Implemented behavior and mode boundaries</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Mode</th>
+            <th>Behavior</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Normal, review, and daily tactical puzzles</td>
+            <td>
+              Setup and opponent moves are shown separately; incorrect moves briefly display and revert. Hints
+              record one failed attempt before continuing in uncounted practice. Flip, keyboard square
+              navigation, and board drawing controls are available.
+            </td>
+          </tr>
+          <tr>
+            <td>Automatic advancement</td>
+            <td>
+              The persisted preference defaults off. Only a successfully recorded, counted solve can
+              auto-advance. Practice solves stay on the current puzzle. Failed result recording displays an
+              error and requires an explicit “Continue without saving result” action.
+            </td>
+          </tr>
+          <tr>
+            <td>Blind tactics</td>
+            <td>
+              Hints and drawing controls are absent. Incorrect moves do not expose a transient board position;
+              existing square-selection, game-history, and flip behavior remains.
+            </td>
+          </tr>
+          <tr>
+            <td>Complete calculation</td>
+            <td>
+              Hints and drawing controls are absent, and setup animation is skipped. Existing per-move timing
+              and promotion behavior remain.
+            </td>
+          </tr>
+          <tr>
+            <td>Hanging-piece exercises</td>
+            <td>
+              Shared hints, flip, and drawing controls are not added. The exercise keeps its independent
+              answer and progression rules.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>Verification</h2>
+      <p>
+        Automated coverage is in
+        <code>src/page/tests/woodpeckerRun.test.ts</code>, <code>src/page/tests/solveRun.test.ts</code>,
+        <code>src/page/tests/reviewRun.test.ts</code>, <code>src/page/tests/dailyPlanRun.test.ts</code>, and
+        <code>src/puzzle/tests/session.test.ts</code>. It covers shared runner flows, hint and recording
+        behavior, controls, promotion after flipping, setup and opponent transitions, blind-mode visibility,
+        and special-mode regressions. A separate live-browser visual check was not performed because
+        browser-control tooling was unavailable; the worktree does not include Playwright. Automated
+        interaction coverage uses jsdom.
+      </p>
+    </main>
+  </body>
+</html>

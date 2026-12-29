@@ -158,6 +158,8 @@ describe('DailyPlanRunPage', () => {
     });
     const page = new DailyPlanRunPage(app());
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
+    if (page.session?.setupMove && page.next?.puzzle?.kind !== 'blind')
+      await vi.waitFor(() => expect(page.board?.state.movable.color).toBeTruthy());
     return page;
   };
 
@@ -179,6 +181,7 @@ describe('DailyPlanRunPage', () => {
   });
 
   it('records a solved review and advances to the summary', async () => {
+    localStorage.setItem('puzzle-auto-next', 'true');
     const after: DailyPlanSummary = {
       ...summary,
       counts: {
@@ -283,6 +286,7 @@ describe('DailyPlanRunPage', () => {
   });
 
   it('keeps the board orientation after solving and shows a loading overlay while the next puzzle loads', async () => {
+    localStorage.setItem('puzzle-auto-next', 'true');
     vi.mocked(apiPost).mockResolvedValueOnce({
       ...summary,
       counts: { ...counts, completed: 1, solved: 1 },
@@ -297,6 +301,7 @@ describe('DailyPlanRunPage', () => {
     });
     const page = new DailyPlanRunPage(app());
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap piece')).toBeTruthy());
+    await vi.waitFor(() => expect(page.board?.state.movable.color).toBeTruthy());
     // The opponent's setup move leaves the user (White) to move.
     expect(page.board?.state.orientation).toBe('white');
 
@@ -322,6 +327,7 @@ describe('DailyPlanRunPage', () => {
   });
 
   it('runs daily blind tactics from the game history and records click-to-move attempts', async () => {
+    localStorage.setItem('puzzle-auto-next', 'true');
     vi.mocked(apiPost).mockResolvedValueOnce(done.plan);
     const page = await render(nextBlind, done);
     await vi.waitFor(() => expect(document.querySelector('.blind-square-controls')).toBeTruthy());
@@ -360,6 +366,10 @@ describe('DailyPlanRunPage', () => {
       done: true,
       plan: finishedSummary,
     });
+    expect(document.body.textContent).not.toContain('Hint');
+    expect(document.body.textContent).not.toContain('Draw arrow');
+    expect(document.body.textContent).not.toContain('Circle square');
+    expect(document.body.textContent).not.toContain('Flip board');
     const answer: HangingAnswer = { kind: 'squares', squares: ['d4'] };
 
     await page.submitHangingAnswer(answer);

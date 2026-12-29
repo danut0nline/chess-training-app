@@ -8,6 +8,13 @@ export const PROMOTION_PIECES: [string, string][] = [
 export const BLIND_HIDDEN_PLIES_KEY = 'blind-hidden-plies';
 export const DEFAULT_BLIND_HIDDEN_PLIES = 4;
 export const MAX_BLIND_HIDDEN_PLIES = 100;
+export const PUZZLE_AUTO_NEXT_KEY = 'puzzle-auto-next';
+
+export const loadPuzzleAutoNext = (): boolean => localStorage.getItem(PUZZLE_AUTO_NEXT_KEY) === 'true';
+
+export const savePuzzleAutoNext = (enabled: boolean): void => {
+  localStorage.setItem(PUZZLE_AUTO_NEXT_KEY, String(enabled));
+};
 
 export const loadBlindHiddenPlies = (): number => {
   const raw = localStorage.getItem(BLIND_HIDDEN_PLIES_KEY);

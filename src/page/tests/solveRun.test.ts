@@ -112,6 +112,8 @@ describe('SolveRunPage', () => {
     const page = new SolveRunPage(app(), 's1', blindMode);
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap')).toBeTruthy());
     if (blindMode) await vi.waitFor(() => expect(page.blindGameLoading).toBe(false));
+    else if (page.session?.setupMove && !page.isCompleteCalculation())
+      await vi.waitFor(() => expect(page.board?.state.movable.color).toBeTruthy());
     return page;
   };
 
@@ -133,6 +135,7 @@ describe('SolveRunPage', () => {
   });
 
   it('records a solved puzzle and advances to the summary', async () => {
+    localStorage.setItem('puzzle-auto-next', 'true');
     vi.mocked(apiPost).mockResolvedValueOnce(done.session);
 
     const page = await render(nextNormal, done);
@@ -164,6 +167,9 @@ describe('SolveRunPage', () => {
     const page = await render(nextNormal, nextNormal, true);
     expect(document.body.textContent).toContain('Blind puzzle 1');
     expect(document.body.textContent).not.toContain('Normal puzzle');
+    expect(document.body.textContent).not.toContain('Hint');
+    expect(document.body.textContent).not.toContain('Draw arrow');
+    expect(document.body.textContent).not.toContain('Circle square');
     expect(document.querySelectorAll('.blind-square-control')).toHaveLength(64);
     expect(document.querySelector('#blind-move')).toBeNull();
     const frozenFen = page.blindFrozenFen;
@@ -381,6 +387,7 @@ describe('SolveRunPage', () => {
   });
 
   it('keeps the board orientation after solving and shows a loading overlay while the next puzzle loads', async () => {
+    localStorage.setItem('puzzle-auto-next', 'true');
     vi.mocked(apiPost).mockResolvedValueOnce({
       ...summary,
       counts: { ...counts, completed: 1, solved: 1 },
@@ -395,6 +402,7 @@ describe('SolveRunPage', () => {
     });
     const page = new SolveRunPage(app(), 's1');
     await vi.waitFor(() => expect(document.querySelector('.cg-wrap piece')).toBeTruthy());
+    await vi.waitFor(() => expect(page.board?.state.movable.color).toBeTruthy());
     // The opponent's setup move leaves the user (White) to move.
     expect(page.board?.state.orientation).toBe('white');
 

@@ -2,6 +2,7 @@ import { h, type VNode } from 'snabbdom';
 import { Chessground } from '@lichess-org/chessground';
 import type { Api } from '@lichess-org/chessground/api';
 import type { Config } from '@lichess-org/chessground/config';
+import type { DrawShape } from '@lichess-org/chessground/draw';
 import type { Dests, Key } from '@lichess-org/chessground/types';
 import { App } from '../app';
 import { apiUrl } from '../auth';
@@ -21,6 +22,8 @@ import {
   MAX_BLIND_HIDDEN_PLIES,
   PROMOTION_PIECES,
   loadBlindHiddenPlies,
+  loadPuzzleAutoNext,
+  savePuzzleAutoNext,
 } from '../puzzle/ui';
 import { BlindSquareControls } from '../view/blindSquareControls';
 import { syncAttemptExtras } from './attemptSync';
@@ -28,6 +31,8 @@ import { syncAttemptExtras } from './attemptSync';
 export type RunPhase = 'playing' | 'choice' | 'practice' | 'solution';
 
 export const SOLUTION_PLAYBACK_DELAY_MS = 650;
+const BOARD_MOVE_FEEDBACK_MS = 300;
+const BOARD_ANIMATION_MS = 200;
 
 export interface RunFeedback {
   kind: 'success' | 'danger' | 'info';
@@ -50,6 +55,11 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   boardEl?: HTMLElement;
   promotionOverlayEl?: HTMLElement;
   boardOrientation?: 'white' | 'black';
+  keyboardSquare?: Key;
+  keyboardMoveFrom?: Key;
+  annotationMode?: 'arrow' | 'circle';
+  annotationFrom?: Key;
+  drawnShapes: DrawShape[] = [];
   loading = false;
   timerEl?: HTMLElement;
   timer?: RunTimer;
@@ -64,6 +74,8 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   pendingPromotion?: { from: string; to: string };
   practiceSolved = false;
   showPuzzleRatingThemes = false;
+  hintShown = false;
+  autoNextEnabled = loadPuzzleAutoNext();
   solutionLine?: PuzzleSolutionPly[];
   private solutionPlaybackTimer?: ReturnType<typeof setTimeout>;
   private solutionPlaybackId = 0;
@@ -75,6 +87,13 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   finishing = false;
   error?: string;
   isActive = true;
+  private boardTransitionTimer?: ReturnType<typeof setTimeout>;
+  private boardTransitionActive = false;
+  private boardPositionOverride?: string;
+  private boardLastMoveOverride?: [Key, Key];
+  private setupAnimationSession?: PuzzleSession;
+  private attemptInFlight = false;
+  private attemptRecordingFailed = false;
 
   blindFrozenFen?: string;
   blindStartTurn?: 'w' | 'b';
@@ -103,6 +122,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   destroy = () => {
     this.isActive = false;
     this.stopSolutionPlayback();
+    this.clearBoardTransition(false);
     this.stopTimer();
     this.stopBoardResize();
   };
@@ -170,6 +190,10 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     return false;
   }
 
+  protected isHangingPuzzle(): boolean {
+    return false;
+  }
+
   protected hasBoardPosition(): boolean {
     return Boolean(this.session);
   }
@@ -221,6 +245,279 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.showPuzzleRatingThemes = !this.showPuzzleRatingThemes;
     this.redraw();
   };
+
+  private hasHangingPuzzle = (): boolean => this.isHangingPuzzle();
+
+  private canDrawOnBoard = (): boolean =>
+    Boolean(
+      this.currentPuzzle() && !this.hasHangingPuzzle() && !this.isBlind() && !this.isCompleteCalculation(),
+    );
+
+  private canShowHint = (): boolean =>
+    this.canDrawOnBoard() &&
+    !this.paused &&
+    !this.loading &&
+    !this.attemptInFlight &&
+    ((this.phase === 'playing' && !this.attemptSent) || (this.phase === 'practice' && !this.practiceSolved));
+
+  private canMoveOnBoard = (): boolean =>
+    !this.paused &&
+    !this.loading &&
+    !this.attemptInFlight &&
+    !this.boardTransitionActive &&
+    !this.annotationMode &&
+    (this.phase === 'playing' ? !this.attemptSent : this.phase === 'practice' && !this.practiceSolved);
+
+  setAutoNext = (event: Event) => {
+    this.autoNextEnabled = (event.target as HTMLInputElement).checked;
+    savePuzzleAutoNext(this.autoNextEnabled);
+    this.redraw();
+  };
+
+  flipBoard = () => {
+    if (!this.session || this.hasHangingPuzzle()) return;
+    const orientation = this.boardOrientation ?? this.session.orientation();
+    this.boardOrientation = orientation === 'white' ? 'black' : 'white';
+    this.syncBoard();
+    this.redraw();
+  };
+
+  toggleHint = async () => {
+    if (!this.canShowHint() || !this.session) return;
+    if (this.hintShown) {
+      this.hintShown = false;
+      this.board?.selectSquare(null);
+      this.redraw();
+      return;
+    }
+
+    const session = this.session;
+    const nextMove = session.nextUserMove();
+    if (!nextMove) return;
+    if (this.phase === 'playing') {
+      const pending = this.postAttempt('failed');
+      this.pendingAttempt = pending;
+      if (!(await pending) || !this.isActive || this.session !== session) return;
+      this.phase = 'practice';
+      this.feedback = {
+        kind: 'info',
+        text: 'Hint shown. Continue in uncounted practice.',
+      };
+      this.syncBoard();
+    }
+    this.hintShown = true;
+    this.board?.selectSquare(nextMove.from as Key, true);
+    this.redraw();
+  };
+
+  setAnnotationMode = (mode: 'arrow' | 'circle') => {
+    if (!this.canDrawOnBoard() || this.paused || this.loading || this.attemptInFlight) return;
+    this.annotationMode = this.annotationMode === mode ? undefined : mode;
+    this.annotationFrom = undefined;
+    this.syncBoard();
+    this.redraw();
+  };
+
+  clearAnnotations = () => {
+    this.drawnShapes = [];
+    this.board?.selectSquare(null);
+    this.board?.setShapes([]);
+    this.annotationMode = undefined;
+    this.annotationFrom = undefined;
+    this.syncBoard();
+    this.redraw();
+  };
+
+  private onBoardSelect = (square: Key) => {
+    if (!this.annotationMode || !this.canDrawOnBoard()) return;
+    if (this.annotationMode === 'circle') {
+      this.drawnShapes = [...this.drawnShapes, { orig: square, brush: 'blue' }];
+      this.annotationMode = undefined;
+    } else if (!this.annotationFrom) this.annotationFrom = square;
+    else if (this.annotationFrom !== square) {
+      this.drawnShapes = [...this.drawnShapes, { orig: this.annotationFrom, dest: square, brush: 'blue' }];
+      this.annotationMode = undefined;
+      this.annotationFrom = undefined;
+    } else this.annotationFrom = undefined;
+    this.board?.setShapes(this.drawnShapes);
+    this.syncBoard();
+    this.redraw();
+  };
+
+  private onBoardKeydown = (event: Event) => {
+    const keyEvent = event as KeyboardEvent;
+    const board = this.board;
+    const session = this.session;
+    if (!board || !session || keyEvent.altKey || keyEvent.ctrlKey || keyEvent.metaKey) return;
+    if (keyEvent.key === 'Escape') {
+      this.keyboardMoveFrom = undefined;
+      this.annotationMode = undefined;
+      this.annotationFrom = undefined;
+      board.set({ selected: undefined });
+      this.syncBoard();
+      this.redraw();
+      keyEvent.preventDefault();
+      return;
+    }
+    if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' '].includes(keyEvent.key)) return;
+    keyEvent.preventDefault();
+
+    const orientation = this.boardOrientation ?? session.orientation();
+    const current =
+      this.keyboardSquare ?? (session.legalMoves()[0]?.from as Key | undefined) ?? ('e4' as Key);
+    const file = current.charCodeAt(0) - 97;
+    const rank = Number(current[1]) - 1;
+    const fileDelta =
+      keyEvent.key === 'ArrowRight'
+        ? orientation === 'white'
+          ? 1
+          : -1
+        : keyEvent.key === 'ArrowLeft'
+          ? orientation === 'white'
+            ? -1
+            : 1
+          : 0;
+    const rankDelta =
+      keyEvent.key === 'ArrowUp'
+        ? orientation === 'white'
+          ? 1
+          : -1
+        : keyEvent.key === 'ArrowDown'
+          ? orientation === 'white'
+            ? -1
+            : 1
+          : 0;
+    if (fileDelta || rankDelta) {
+      this.keyboardSquare =
+        `${String.fromCharCode(97 + Math.max(0, Math.min(7, file + fileDelta)))}${Math.max(0, Math.min(7, rank + rankDelta)) + 1}` as Key;
+      board.set({ selected: this.keyboardSquare });
+      this.redraw();
+      return;
+    }
+
+    const square = this.keyboardSquare ?? current;
+    if (this.annotationMode) {
+      this.onBoardSelect(square);
+      return;
+    }
+    if (!this.canMoveOnBoard()) return;
+    if (
+      this.keyboardMoveFrom &&
+      session.legalMoves().some(move => move.from === this.keyboardMoveFrom && move.to === square)
+    ) {
+      const from = this.keyboardMoveFrom;
+      this.keyboardMoveFrom = undefined;
+      board.set({ selected: undefined });
+      this.onMove(from, square);
+      return;
+    }
+    this.keyboardMoveFrom = session.legalMoves().some(move => move.from === square) ? square : undefined;
+    board.set({ selected: square });
+    this.redraw();
+  };
+
+  private renderAutoNextControl = (): VNode | undefined => {
+    if (!this.currentPuzzle() || this.hasHangingPuzzle()) return undefined;
+    return h('label.form-check.form-switch.mt-2', [
+      h('input.form-check-input', {
+        attrs: {
+          type: 'checkbox',
+          ...(this.autoNextEnabled ? { checked: 'checked' } : {}),
+          'aria-label': 'Automatically go to the next puzzle after a counted success',
+        },
+        on: { change: this.setAutoNext },
+      }),
+      h('span.form-check-label', 'Automatically go to the next puzzle'),
+    ]);
+  };
+
+  private renderBoardControls = (): VNode | undefined => {
+    const puzzle = this.currentPuzzle();
+    if (!puzzle || this.paused || this.loading || this.isBlind()) return undefined;
+    const canDraw = this.canDrawOnBoard();
+    return h('div.d-flex.flex-wrap.align-items-center.gap-2.mt-2', [
+      !this.hasHangingPuzzle()
+        ? h(
+            'button.btn.btn-sm.btn-outline-secondary',
+            {
+              attrs: { type: 'button', 'aria-label': 'Flip board' },
+              on: { click: this.flipBoard },
+            },
+            'Flip board',
+          )
+        : undefined,
+      this.canShowHint()
+        ? h(
+            'button.btn.btn-sm.btn-outline-secondary',
+            {
+              attrs: {
+                type: 'button',
+                'aria-pressed': this.hintShown ? 'true' : 'false',
+              },
+              on: { click: this.toggleHint },
+            },
+            this.hintShown ? 'Hide hint' : 'Hint',
+          )
+        : undefined,
+      canDraw
+        ? h(
+            'button.btn.btn-sm.btn-outline-secondary',
+            {
+              attrs: {
+                type: 'button',
+                'aria-pressed': this.annotationMode === 'arrow' ? 'true' : 'false',
+              },
+              on: { click: () => this.setAnnotationMode('arrow') },
+            },
+            this.annotationMode === 'arrow' && this.annotationFrom ? 'Select arrow end' : 'Draw arrow',
+          )
+        : undefined,
+      canDraw
+        ? h(
+            'button.btn.btn-sm.btn-outline-secondary',
+            {
+              attrs: {
+                type: 'button',
+                'aria-pressed': this.annotationMode === 'circle' ? 'true' : 'false',
+              },
+              on: { click: () => this.setAnnotationMode('circle') },
+            },
+            'Circle square',
+          )
+        : undefined,
+      canDraw && this.drawnShapes.length
+        ? h(
+            'button.btn.btn-sm.btn-outline-secondary',
+            { attrs: { type: 'button' }, on: { click: this.clearAnnotations } },
+            'Clear drawings',
+          )
+        : undefined,
+      this.renderAutoNextControl(),
+      h(
+        'span.visually-hidden',
+        { attrs: { 'aria-live': 'polite' } },
+        this.keyboardSquare
+          ? `Keyboard square ${this.keyboardSquare}${this.keyboardMoveFrom ? `; selected ${this.keyboardMoveFrom}` : ''}`
+          : '',
+      ),
+      canDraw
+        ? h(
+            'span.text-body-secondary.small',
+            'Right-click or Shift+drag to draw; use Circle square or Draw arrow for touch and keyboard.',
+          )
+        : undefined,
+    ]);
+  };
+
+  private renderUnrecordedAttemptActions = (): VNode =>
+    h(
+      'button.btn.btn-outline-danger',
+      {
+        attrs: { type: 'button' },
+        on: { click: this.nextPuzzle },
+      },
+      'Continue without saving result',
+    );
 
   elapsedMs = (): number => {
     const end = this.paused ? this.pausedAt : Date.now();
@@ -309,6 +606,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
 
   pause = () => {
     if (this.paused || !this.canPause()) return;
+    this.clearBoardTransition();
     this.paused = true;
     this.pausedAt = Date.now();
     this.timerWasRunning = Boolean(this.timer);
@@ -348,33 +646,120 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
 
   // --- board lifecycle -----------------------------------------------------
 
-  syncBoard(): void {
-    if (!this.hasBoardPosition()) return;
+  private canAnimateSetup = (session: PuzzleSession): boolean =>
+    Boolean(session.setupMove && !this.isBlind() && !this.isCompleteCalculation() && !this.isHangingPuzzle());
+
+  private scheduleBoardTransition = (delay: number, callback: () => void, session = this.session) => {
+    if (this.boardTransitionTimer !== undefined) clearTimeout(this.boardTransitionTimer);
+    this.boardTransitionTimer = setTimeout(() => {
+      this.boardTransitionTimer = undefined;
+      if (!this.isActive || !this.board || this.session !== session) return;
+      callback();
+    }, delay);
+  };
+
+  private clearBoardTransition = (restore = true) => {
+    if (this.boardTransitionTimer !== undefined) clearTimeout(this.boardTransitionTimer);
+    this.boardTransitionTimer = undefined;
+    this.boardTransitionActive = false;
+    this.boardPositionOverride = undefined;
+    this.boardLastMoveOverride = undefined;
+    if (restore && this.board && this.session) this.board.set(this.boardConfig());
+  };
+
+  private animateSetupPosition = (session: PuzzleSession) => {
+    this.setupAnimationSession = session;
+    this.boardTransitionActive = true;
+    this.boardPositionOverride = session.initialFen;
+    this.boardLastMoveOverride = undefined;
     if (this.board) this.board.set(this.boardConfig());
     else if (this.boardEl) this.board = Chessground(this.boardEl, this.boardConfig());
+    this.scheduleBoardTransition(
+      50,
+      () => {
+        this.boardPositionOverride = undefined;
+        this.board?.set(this.boardConfig());
+        this.scheduleBoardTransition(
+          BOARD_ANIMATION_MS,
+          () => {
+            this.boardTransitionActive = false;
+            this.board?.set(this.boardConfig());
+          },
+          session,
+        );
+      },
+      session,
+    );
+  };
+
+  private clearInteractionState = () => {
+    this.hintShown = false;
+    this.keyboardSquare = undefined;
+    this.keyboardMoveFrom = undefined;
+    this.annotationMode = undefined;
+    this.annotationFrom = undefined;
+    this.drawnShapes = [];
+    this.board?.setShapes([]);
+    this.board?.setAutoShapes([]);
+  };
+
+  syncBoard(): void {
+    if (!this.hasBoardPosition()) return;
+    const session = this.session;
+    if (!session) {
+      if (this.board) this.board.set(this.boardConfig());
+      else if (this.boardEl) this.board = Chessground(this.boardEl, this.boardConfig());
+      return;
+    }
+    if (this.board) {
+      if (this.setupAnimationSession !== session && this.canAnimateSetup(session))
+        this.animateSetupPosition(session);
+      else this.board.set(this.boardConfig());
+    } else if (this.boardEl) {
+      if (this.canAnimateSetup(session)) this.animateSetupPosition(session);
+      else {
+        this.setupAnimationSession = session;
+        this.board = Chessground(this.boardEl, this.boardConfig());
+      }
+    }
   }
 
   boardConfig(): Config {
     const session = this.session!;
     const frozen = this.isBlind() && !this.blindRevealed;
-    const fen = frozen ? this.blindFrozenFen! : this.isBlind() ? session.solutionFen() : session.fen();
+    const fen =
+      this.boardPositionOverride ??
+      (frozen ? this.blindFrozenFen! : this.isBlind() ? session.solutionFen() : session.fen());
+    const canMove = this.canMoveOnBoard();
+    const canDraw = this.canDrawOnBoard();
     return {
       fen,
       orientation: this.boardOrientation ?? session.orientation(),
       turnColor: fen.split(' ')[1] === 'w' ? 'white' : 'black',
       movable: {
-        color: this.isBlind() ? undefined : session.turn() === 'w' ? 'white' : 'black',
+        color: this.isBlind() || !canMove ? undefined : fen.split(' ')[1] === 'w' ? 'white' : 'black',
         free: false,
-        dests: (this.isBlind() ? new Map() : session.dests()) as Dests,
+        dests: (this.isBlind() || !canMove ? new Map() : session.dests()) as Dests,
         events: { after: (orig, dest) => this.onMove(orig, dest) },
       },
       lastMove:
-        !frozen && session.lastMove
+        this.boardLastMoveOverride ??
+        (!frozen && session.lastMove
           ? [session.lastMove.orig as Key, session.lastMove.dest as Key]
-          : undefined,
+          : undefined),
       animation: { enabled: true, duration: 200 },
       highlight: { lastMove: true, check: true },
       draggable: { enabled: true, showGhost: true },
+      selectable: { enabled: true },
+      events: { select: this.onBoardSelect },
+      drawable: {
+        enabled: canDraw && !this.annotationMode,
+        visible: canDraw,
+        shapes: this.drawnShapes,
+        onChange: shapes => {
+          this.drawnShapes = shapes;
+        },
+      },
     };
   }
 
@@ -392,6 +777,8 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   /** Resets the clock and per-puzzle state, then starts the timer and board. */
   protected startPuzzleRun = () => {
     this.stopSolutionPlayback();
+    this.clearBoardTransition(false);
+    this.clearInteractionState();
     this.startedAt = Date.now();
     this.paused = false;
     this.pausedAt = 0;
@@ -405,6 +792,8 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.solutionLine = undefined;
     this.feedback = undefined;
     this.attemptSent = false;
+    this.attemptInFlight = false;
+    this.attemptRecordingFailed = false;
     this.pendingAttempt = undefined;
     if (this.isBlind()) this.updateTimerText();
     else this.startTimer();
@@ -416,7 +805,14 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
 
   onMove(orig: Key, dest: Key): void {
     const session = this.session;
-    if (!session || this.pendingPromotion || this.paused) return;
+    if (
+      !session ||
+      this.pendingPromotion ||
+      this.paused ||
+      this.boardTransitionActive ||
+      this.attemptInFlight
+    )
+      return;
     if (this.phase === 'choice' || this.phase === 'solution' || this.practiceSolved) return;
     if (this.phase === 'playing' && this.attemptSent) return;
     if (this.checkMoveTimeout()) return;
@@ -432,6 +828,8 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   applyMove = (from: string, to: string, promotion?: string) => {
     const session = this.session;
     if (!session) return;
+    this.clearBoardTransition(false);
+    this.clearInteractionState();
     const result = session.play(from, to, promotion);
     if (result === 'illegal') {
       this.syncBoard();
@@ -440,17 +838,14 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.blindSelectedFrom = undefined;
     this.blindLegalDests = [];
     if (result === 'wrong') {
-      this.handleWrong();
+      this.showIncorrectMove(session);
+      void this.handleWrong();
       return;
     }
-    this.syncBoard();
+    if (result === 'correct' && session.lastUserFen && session.lastOpponentFen)
+      this.animateOpponentReply(session);
+    else this.syncBoard();
     playBoardSound(session.lastUserMove?.capture ? 'capture' : 'move');
-    if (result === 'correct') {
-      setTimeout(() => {
-        if (this.isActive && this.session === session)
-          playBoardSound(session.lastMove?.capture ? 'capture' : 'move');
-      }, 120);
-    }
     if (this.phase === 'practice') {
       this.practiceSolved = result === 'solved';
       if (this.practiceSolved) {
@@ -463,12 +858,53 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
         playBoardSound('success');
       }
     } else if (result === 'solved') this.finishSolved();
-    else if (this.phase === 'playing' && this.isCompleteCalculation()) this.startMoveCountdown();
+    else if (this.phase === 'playing' && this.isCompleteCalculation() && !this.boardTransitionActive)
+      this.startMoveCountdown();
     this.redraw();
   };
 
+  private showIncorrectMove = (session: PuzzleSession) => {
+    if (this.isBlind() || !session.lastWrongFen || !session.lastWrongMove) {
+      this.syncBoard();
+      return;
+    }
+    this.boardTransitionActive = true;
+    this.boardPositionOverride = session.lastWrongFen;
+    this.boardLastMoveOverride = [session.lastWrongMove.orig as Key, session.lastWrongMove.dest as Key];
+    this.board?.set(this.boardConfig());
+    this.scheduleBoardTransition(
+      BOARD_MOVE_FEEDBACK_MS,
+      () => {
+        this.boardTransitionActive = false;
+        this.boardPositionOverride = undefined;
+        this.boardLastMoveOverride = undefined;
+        this.syncBoard();
+      },
+      session,
+    );
+  };
+
+  private animateOpponentReply = (session: PuzzleSession) => {
+    if (!session.lastUserFen || !session.lastUserMove) return;
+    this.boardTransitionActive = true;
+    this.boardPositionOverride = session.lastUserFen;
+    this.boardLastMoveOverride = [session.lastUserMove.orig as Key, session.lastUserMove.dest as Key];
+    this.board?.set(this.boardConfig());
+    this.scheduleBoardTransition(
+      BOARD_MOVE_FEEDBACK_MS,
+      () => {
+        this.boardTransitionActive = false;
+        this.boardPositionOverride = undefined;
+        this.boardLastMoveOverride = undefined;
+        this.syncBoard();
+        if (session.lastOpponentMove) playBoardSound(session.lastOpponentMove.capture ? 'capture' : 'move');
+        if (this.phase === 'playing' && this.isCompleteCalculation()) this.startMoveCountdown();
+      },
+      session,
+    );
+  };
+
   handleWrong = async () => {
-    this.syncBoard(); // undo the wrong move on the board
     playBoardSound('wrong');
     if (this.phase === 'practice') {
       if (this.isBlind()) {
@@ -485,7 +921,6 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.pausedMoveRemainingMs = undefined;
     this.phase = 'choice';
     this.feedback = { kind: 'danger', text: this.wrongMoveText() };
-    this.board?.set({ movable: { color: undefined, dests: new Map() } });
     this.redraw();
     const pending = this.postAttempt('failed');
     this.pendingAttempt = pending;
@@ -510,14 +945,25 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.pendingAttempt = pending;
     const recorded = await pending;
     if (!this.isActive) return;
-    // Solving correctly moves on by itself; do not advance if recording failed.
-    if (recorded) await this.nextPuzzle();
+    if (!recorded) {
+      this.phase = 'choice';
+      this.redraw();
+      return;
+    }
+    if (this.autoNextEnabled) await this.nextPuzzle();
+    else {
+      this.phase = 'solution';
+      this.redraw();
+    }
   };
 
   postAttempt = async (result: 'solved' | 'failed', redraw = true): Promise<boolean> => {
     const puzzle = this.currentPuzzle();
-    if (this.attemptSent || !puzzle || !this.session) return false;
+    if (this.attemptSent || this.attemptInFlight || !puzzle || !this.session) return false;
     this.attemptSent = true;
+    this.attemptInFlight = true;
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
+    this.redraw();
     this.stopTimer();
     this.updateTimerText();
     const durationMs = this.elapsedMs();
@@ -529,6 +975,9 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     } catch (err) {
       if (!this.isActive) return false;
       this.feedback = { kind: 'danger', text: errorMessage(err) };
+      this.attemptRecordingFailed = true;
+    } finally {
+      this.attemptInFlight = false;
     }
     // Refresh submissions and ratings in the background; the local attempt is
     // recorded, so the next puzzle must not wait on supplementary requests.
@@ -541,12 +990,15 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     const puzzle = this.currentPuzzle();
     if (!puzzle || this.paused) return;
     this.stopSolutionPlayback();
+    this.clearBoardTransition(false);
+    this.clearInteractionState();
     this.phase = 'practice';
     this.practiceSolved = false;
     this.moveDeadlineAt = undefined;
     this.pausedMoveRemainingMs = undefined;
     this.solutionLine = undefined;
     this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
+    this.setupAnimationSession = this.session;
     this.boardOrientation = this.session.orientation();
     this.blindSelectedFrom = undefined;
     this.blindLegalDests = [];
@@ -560,6 +1012,8 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   showSolution = () => {
     const session = this.session;
     this.stopSolutionPlayback();
+    this.clearBoardTransition(false);
+    this.clearInteractionState();
     this.stopTimer();
     this.moveDeadlineAt = undefined;
     this.pausedMoveRemainingMs = undefined;
@@ -576,7 +1030,10 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   nextPuzzle = async () => {
     if (this.loading) return;
     this.stopSolutionPlayback();
+    this.clearBoardTransition(false);
+    this.clearInteractionState();
     this.loading = true;
+    this.board?.set({ movable: { color: undefined, dests: new Map() } });
     this.redraw();
     // Ensure a failed attempt is recorded before fetching the next puzzle.
     if (this.pendingAttempt) await this.pendingAttempt;
@@ -686,17 +1143,35 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   };
 
   giveUpPuzzle = async () => {
-    if (this.phase !== 'playing' || this.attemptSent || this.pendingAttempt || this.paused) return;
+    if (
+      this.phase !== 'playing' ||
+      this.attemptSent ||
+      this.pendingAttempt ||
+      this.paused ||
+      this.attemptInFlight
+    )
+      return;
     const session = this.session;
     this.stopSolutionPlayback();
+    this.clearBoardTransition();
     this.moveDeadlineAt = undefined;
     this.pausedMoveRemainingMs = undefined;
     this.stopTimer();
     this.updateTimerText();
+    this.phase = 'choice';
+    this.feedback = {
+      kind: 'danger',
+      text: 'Saving failed attempt...',
+    };
+    this.syncBoard();
+    this.redraw();
+    const pending = this.postAttempt('failed', false);
+    this.pendingAttempt = pending;
+    const recorded = await pending;
+    if (!recorded || !this.isActive) return;
     this.phase = 'solution';
     const line = session?.solutionLine() ?? [];
     this.solutionLine = line;
-    if (this.isBlind()) this.blindRevealed = true;
     this.feedback = {
       kind: 'danger',
       text: 'You gave up - puzzle failed. It has been added to your review queue.',
@@ -704,9 +1179,6 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.board?.set({ movable: { color: undefined, dests: new Map() } });
     if (session) this.playSolution(session.solutionStartFen(), line);
     this.redraw();
-    const pending = this.postAttempt('failed');
-    this.pendingAttempt = pending;
-    await pending;
   };
 
   giveUpBlindPuzzle = async () => {
@@ -787,13 +1259,21 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
       },
       [
         h('div.cg-wrap', {
+          attrs: {
+            tabindex: '0',
+            role: 'group',
+            'aria-label':
+              'Chessboard. Use arrow keys to choose squares, Enter to select a piece and destination, and Escape to cancel.',
+          },
+          on: { keydown: this.onBoardKeydown },
           hook: {
             insert: vnode => {
               this.boardEl = vnode.elm as HTMLElement;
-              if (this.hasBoardPosition()) this.board = Chessground(this.boardEl, this.boardConfig());
+              if (this.hasBoardPosition()) this.syncBoard();
             },
             destroy: () => {
               this.stopSolutionPlayback();
+              this.clearBoardTransition(false);
               this.stopTimer();
               this.board?.destroy();
               this.board = undefined;
@@ -870,6 +1350,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
               )
             : undefined,
           this.renderBoard(),
+          this.renderBoardControls(),
           this.renderBoardSettingsButton(),
           this.renderBoardSettings(),
         ]),
@@ -909,7 +1390,13 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
                 : undefined,
               this.isBlind() ? this.renderBlindMoveList() : undefined,
               this.renderSolutionSection(),
-              this.isBlind() ? this.renderBlindControls() : this.renderActions(),
+              this.attemptInFlight
+                ? undefined
+                : this.attemptRecordingFailed
+                  ? this.renderUnrecordedAttemptActions()
+                  : this.isBlind()
+                    ? this.renderBlindControls()
+                    : this.renderActions(),
             ]),
           ),
         ]),
@@ -987,6 +1474,8 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   };
 
   renderBlindControls = (): VNode | undefined => {
+    if (this.attemptInFlight) return undefined;
+    if (this.attemptRecordingFailed) return this.renderUnrecordedAttemptActions();
     if (this.paused || this.loading || this.blindGameLoading) return undefined;
     return h('div', [
       h('div.d-flex.flex-wrap.gap-2', [
@@ -1004,6 +1493,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
           : undefined,
         this.renderActions(),
       ]),
+      this.renderAutoNextControl(),
       h('div.mt-4', [
         h('label.form-label', { attrs: { for: 'blind-hidden-plies' } }, this.blindHiddenPliesTitle()),
         h('input#blind-hidden-plies.form-control', {
@@ -1044,7 +1534,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     const pending = this.pendingPromotion;
     const session = this.session;
     if (!pending || !session) return undefined;
-    const orientation = session.orientation();
+    const orientation = this.boardOrientation ?? session.orientation();
     const file = pending.to.charCodeAt(0) - 97;
     const rank = Number(pending.to[1]) - 1;
     const x = orientation === 'white' ? file : 7 - file;
