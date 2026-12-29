@@ -12,30 +12,43 @@ describe('Training Room', () => {
 
   it('offers keyboard-focusable links to every existing trainer in responsive groups', () => {
     document.body.innerHTML = '<div id="app"></div>';
+    const patch = init([attributesModule, eventListenersModule, classModule]);
+    const root = document.getElementById('app')!;
     const app = { auth: { me: { username: 'User' } } } as unknown as App;
-    init([attributesModule, eventListenersModule, classModule])(
-      document.getElementById('app')!,
-      new TrainingRoom(app).render(),
+    const page = new TrainingRoom(app);
+    page.redraw = () => {
+      vnode = patch(vnode, page.render());
+    };
+    let vnode = patch(root, page.render());
+
+    const main = () => document.querySelector('main.training-room')!;
+    expect(main().querySelector('h1')?.textContent).toBe('Training Room');
+    expect([...main().querySelectorAll('.training-room-section h2')].map(h => h.textContent?.trim())).toEqual([
+      'Start here',
+      'More training',
+    ]);
+
+    const primaryLinks = [...main().querySelectorAll<HTMLAnchorElement>('.training-room-grid a')];
+    expect(primaryLinks.map(link => link.getAttribute('href'))).toEqual(
+      ['/endpoint/daily-plan', '/endpoint/solve', '/endpoint/review', '/endpoint/review-mistakes'].map(url),
     );
 
-    const main = document.querySelector('main.training-room')!;
-    expect(main.querySelector('h1')?.textContent).toBe('Training Room');
-    expect([...main.querySelectorAll('.training-room-section > h2')].map(h => h.textContent)).toEqual([
-      'Your plan',
-      'Puzzles',
-      'Review',
-      'Exercises',
-    ]);
-    const links = [...main.querySelectorAll<HTMLAnchorElement>('.training-room-grid a')];
+    const toggle = [...main().querySelectorAll<HTMLButtonElement>('button')].find(b =>
+      b.textContent?.includes('Show'),
+    )!;
+    toggle.click();
+    vnode = patch(vnode, page.render());
+
+    const links = [...main().querySelectorAll<HTMLAnchorElement>('.training-room-grid a')];
     expect(links.map(link => link.getAttribute('href'))).toEqual(
       [
         '/endpoint/daily-plan',
-        '/endpoint/trainer-360',
         '/endpoint/solve',
-        '/endpoint/blind',
-        '/endpoint/woodpecker',
         '/endpoint/review',
         '/endpoint/review-mistakes',
+        '/endpoint/trainer-360',
+        '/endpoint/blind',
+        '/endpoint/woodpecker',
         '/endpoint/visualization',
         '/endpoint/hanging',
         '/endpoint/blunder-prevention',

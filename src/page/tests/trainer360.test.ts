@@ -59,7 +59,7 @@ describe('360 Trainer', () => {
     const main = document.querySelector('main.trainer-360')!;
     expect(main.querySelector('h1')?.textContent).toBe('360 Trainer');
     expect(main.textContent).toContain('Find the best move');
-    expect(main.textContent).toContain('random position in one of your analyzed imported games');
+    expect(main.textContent).toContain('Practice a random position from your analyzed games.');
     const links = [...main.querySelectorAll<HTMLAnchorElement>('.trainer-360-list a')];
     expect(links.map(link => link.getAttribute('href'))).toEqual(
       [

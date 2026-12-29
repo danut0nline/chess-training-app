@@ -36,6 +36,7 @@ export class SolvePage {
   busy = false;
   error?: string;
   errorNeedsReconnect = false;
+  showHistory = false;
 
   constructor(app: App, blindMode = false, visualization = false) {
     this.app = app;
@@ -130,6 +131,11 @@ export class SolvePage {
     }
   };
 
+  toggleHistory = () => {
+    this.showHistory = !this.showHistory;
+    this.redraw();
+  };
+
   render = () =>
     layout(
       this.app,
@@ -139,16 +145,28 @@ export class SolvePage {
         h(
           'p.lead',
           this.blindMode
-            ? 'Train your chess visualization using the full Lichess game: play by selecting a piece and destination on the frozen board, and follow the move list. Choose how many plies to hide; the setting applies to the next puzzle.'
-            : 'Solve a focused puzzle session picked from your Lichess rating band (±100). Choose random puzzles or weakness training, and normal or complete calculation mode.',
+            ? 'Train visualization on a frozen board. Play moves by selecting a piece and a highlighted destination.'
+            : 'Solve puzzles in your rating band. Pick a focus, or start with the recommended default.',
         ),
         this.error ? h('div.alert.alert-danger', this.error) : undefined,
         this.renderOverview(),
         this.blindMode ? this.renderBlindStart() : this.renderOptions(),
         h('h2.mt-5', this.blindMode ? 'Recent puzzle sessions' : 'Recent sessions'),
         this.renderSessions(),
-        h('h2.mt-5', 'Lichess puzzle history'),
-        this.renderHistory(),
+        h('div.d-flex.align-items-center.justify-content-between.gap-2.mt-5.flex-wrap', [
+          h('h2.mb-0', 'Lichess puzzle history'),
+          h(
+            'button.btn.btn-outline-secondary.btn-sm',
+            {
+              attrs: { type: 'button', 'aria-expanded': this.showHistory ? 'true' : 'false' },
+              on: { click: this.toggleHistory },
+            },
+            this.showHistory ? 'Hide' : 'Show',
+          ),
+        ]),
+        this.showHistory
+          ? this.renderHistory()
+          : h('p.text-body-secondary.mt-2', 'Optional: view recent Lichess puzzle activity.'),
       ]),
     );
 

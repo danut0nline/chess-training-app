@@ -349,7 +349,20 @@ export class ChessComImportPage {
         [
           breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Games' }]),
           h('h1.mt-3', 'Games'),
-          h('p.lead', 'Sync and review your last 30 days of Chess.com and Lichess rapid and daily games.'),
+          h('p.lead', 'Import games, analyze them, then practice mistakes from your results.'),
+          h('ol.small.text-body-secondary.ps-3', [
+            h('li', [
+              'Set your Chess.com username in ',
+              h('a', { attrs: href('/settings') }, 'Settings'),
+              '.',
+            ]),
+            h('li', 'Sync games (Chess.com or Lichess).'),
+            h('li', [
+              'Open a game to review analysis, or go to ',
+              h('a', { attrs: href('/endpoint/review-mistakes') }, 'Review mistakes'),
+              '.',
+            ]),
+          ]),
 
           !this.username
             ? h('div.alert.alert-warning', [
@@ -357,7 +370,12 @@ export class ChessComImportPage {
                 h('a', { attrs: href('/settings') }, 'Add one in Settings'),
                 ' to sync games.',
               ])
-            : h('p.text-body-secondary', ['Saved Chess.com username: ', h('strong', this.username)]),
+            : h('p.text-body-secondary', [
+                'Saved Chess.com username: ',
+                h('strong', this.username),
+                ' · ',
+                h('a', { attrs: href('/settings') }, 'Change in Settings'),
+              ]),
 
           this.error ? h('div.alert.alert-danger.py-2', this.error) : undefined,
           this.status ? h('div.alert.alert-info.py-2', this.status) : undefined,

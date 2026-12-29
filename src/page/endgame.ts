@@ -34,6 +34,8 @@ export class EndgamePage {
   progressLoading = true;
   progressError?: string;
   isActive = true;
+  showOptions = false;
+  showProgress = false;
 
   constructor(app: App) {
     this.app = app;
@@ -51,6 +53,16 @@ export class EndgamePage {
       this.progressError = error instanceof Error ? error.message : 'Could not load endgame progress.';
     }
     this.progressLoading = false;
+    this.redraw();
+  };
+
+  toggleOptions = () => {
+    this.showOptions = !this.showOptions;
+    this.redraw();
+  };
+
+  toggleProgress = () => {
+    this.showProgress = !this.showProgress;
     this.redraw();
   };
 
@@ -82,14 +94,7 @@ export class EndgamePage {
       h('div', { hook: { destroy: () => (this.isActive = false) } }, [
         breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Endgame training' }]),
         h('h1.mt-3', 'Endgame training'),
-        h(
-          'p.lead',
-          'Practice generated endgames with any non-bare-kings material family from 3 to 7 total pieces. Each challenge is checked against the Syzygy tablebase before it is saved.',
-        ),
-        h(
-          'p.text-body-secondary',
-          'Positions are sampled when you start; this is not a catalog of preset positions.',
-        ),
+        h('p.lead', 'Practice a tablebase-checked endgame. Start with the recommended default or customize.'),
         this.error
           ? h(
               `div.alert.alert-${this.error.kind === 'no-candidate' ? 'warning' : 'danger'}`,
@@ -109,125 +114,147 @@ export class EndgamePage {
           },
           [
             h('div.card-body', [
-              h('h2.h5.card-title', 'Choose your challenge'),
-              h('div.mb-3', [
-                h('label.form-label', { attrs: { for: 'endgame-family' } }, 'Material family'),
+              h('h2.h5.card-title', 'Start challenge'),
+              h(
+                'p.text-body-secondary',
+                `${formatEndgameMaterialFamily(this.request.materialFamily)} · ${this.request.sideToTrain === 'white' ? 'White' : 'Black'} · ${this.request.objective === 'win' ? 'Win' : 'Draw'}`,
+              ),
+              h('div.d-flex.gap-2.flex-wrap.align-items-center', [
                 h(
-                  'select#endgame-family.form-select',
+                  'button.btn.btn-primary',
+                  { attrs: { type: 'submit', ...(this.busy ? { disabled: 'disabled' } : {}) } },
+                  this.busy ? 'Generating challenge…' : 'Start challenge',
+                ),
+                h(
+                  'button.btn.btn-outline-secondary',
                   {
-                    attrs: {
-                      ...(this.busy ? { disabled: 'disabled' } : {}),
-                    },
-                    on: {
-                      change: (event: Event) => {
-                        this.request.materialFamily = (event.target as HTMLSelectElement)
-                          .value as GeneratedMaterialFamily;
-                      },
-                    },
+                    attrs: { type: 'button', 'aria-expanded': this.showOptions ? 'true' : 'false' },
+                    on: { click: this.toggleOptions },
                   },
-                  [...FAMILIES_BY_PIECE_COUNT].map(([pieceCount, families]) =>
+                  this.showOptions ? 'Hide options' : 'Customize',
+                ),
+              ]),
+              this.showOptions
+                ? h('div.mt-4', [
                     h(
-                      'optgroup',
-                      { attrs: { label: `${pieceCount} pieces` } },
-                      families.map(family =>
-                        h(
-                          'option',
-                          {
-                            attrs: {
-                              value: family,
-                              ...(family === this.request.materialFamily ? { selected: 'selected' } : {}),
+                      'p.text-body-secondary',
+                      'Positions are sampled when you start (not a preset catalog).',
+                    ),
+                    h('div.mb-3', [
+                      h('label.form-label', { attrs: { for: 'endgame-family' } }, 'Material family'),
+                      h(
+                        'select#endgame-family.form-select',
+                        {
+                          attrs: { ...(this.busy ? { disabled: 'disabled' } : {}) },
+                          on: {
+                            change: (event: Event) => {
+                              this.request.materialFamily = (event.target as HTMLSelectElement)
+                                .value as GeneratedMaterialFamily;
+                              this.redraw();
                             },
                           },
-                          formatEndgameMaterialFamily(family),
+                        },
+                        [...FAMILIES_BY_PIECE_COUNT].map(([pieceCount, families]) =>
+                          h(
+                            'optgroup',
+                            { attrs: { label: `${pieceCount} pieces` } },
+                            families.map(family =>
+                              h(
+                                'option',
+                                {
+                                  attrs: {
+                                    value: family,
+                                    ...(family === this.request.materialFamily
+                                      ? { selected: 'selected' }
+                                      : {}),
+                                  },
+                                },
+                                formatEndgameMaterialFamily(family),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                ),
-              ]),
-              h('div.mb-3', [
-                h('label.form-label', { attrs: { for: 'endgame-side' } }, 'Side to train'),
-                h(
-                  'select#endgame-side.form-select',
-                  {
-                    attrs: {
-                      ...(this.busy ? { disabled: 'disabled' } : {}),
-                    },
-                    on: {
-                      change: (event: Event) => {
-                        const side = (event.target as HTMLSelectElement).value;
-                        if (side === 'white' || side === 'black') this.request.sideToTrain = side;
-                      },
-                    },
-                  },
-                  [
-                    h(
-                      'option',
-                      {
-                        attrs: {
-                          value: 'white',
-                          ...(this.request.sideToTrain === 'white' ? { selected: 'selected' } : {}),
+                    ]),
+                    h('div.mb-3', [
+                      h('label.form-label', { attrs: { for: 'endgame-side' } }, 'Side to train'),
+                      h(
+                        'select#endgame-side.form-select',
+                        {
+                          attrs: { ...(this.busy ? { disabled: 'disabled' } : {}) },
+                          on: {
+                            change: (event: Event) => {
+                              const side = (event.target as HTMLSelectElement).value;
+                              if (side === 'white' || side === 'black') this.request.sideToTrain = side;
+                              this.redraw();
+                            },
+                          },
                         },
-                      },
-                      'White',
-                    ),
-                    h(
-                      'option',
-                      {
-                        attrs: {
-                          value: 'black',
-                          ...(this.request.sideToTrain === 'black' ? { selected: 'selected' } : {}),
+                        [
+                          h(
+                            'option',
+                            {
+                              attrs: {
+                                value: 'white',
+                                ...(this.request.sideToTrain === 'white' ? { selected: 'selected' } : {}),
+                              },
+                            },
+                            'White',
+                          ),
+                          h(
+                            'option',
+                            {
+                              attrs: {
+                                value: 'black',
+                                ...(this.request.sideToTrain === 'black' ? { selected: 'selected' } : {}),
+                              },
+                            },
+                            'Black',
+                          ),
+                        ],
+                      ),
+                    ]),
+                    h('div.mb-0', [
+                      h('label.form-label', { attrs: { for: 'endgame-objective' } }, 'Objective'),
+                      h(
+                        'select#endgame-objective.form-select',
+                        {
+                          attrs: { ...(this.busy ? { disabled: 'disabled' } : {}) },
+                          on: {
+                            change: (event: Event) => {
+                              const objective = (event.target as HTMLSelectElement).value;
+                              if (objective === 'win' || objective === 'draw')
+                                this.request.objective = objective;
+                              this.redraw();
+                            },
+                          },
                         },
-                      },
-                      'Black',
-                    ),
-                  ],
-                ),
-              ]),
-              h('div.mb-4', [
-                h('label.form-label', { attrs: { for: 'endgame-objective' } }, 'Objective'),
-                h(
-                  'select#endgame-objective.form-select',
-                  {
-                    attrs: {
-                      ...(this.busy ? { disabled: 'disabled' } : {}),
-                    },
-                    on: {
-                      change: (event: Event) => {
-                        const objective = (event.target as HTMLSelectElement).value;
-                        if (objective === 'win' || objective === 'draw') this.request.objective = objective;
-                      },
-                    },
-                  },
-                  [
-                    h(
-                      'option',
-                      {
-                        attrs: {
-                          value: 'win',
-                          ...(this.request.objective === 'win' ? { selected: 'selected' } : {}),
-                        },
-                      },
-                      'Win',
-                    ),
-                    h(
-                      'option',
-                      {
-                        attrs: {
-                          value: 'draw',
-                          ...(this.request.objective === 'draw' ? { selected: 'selected' } : {}),
-                        },
-                      },
-                      'Draw',
-                    ),
-                  ],
-                ),
-              ]),
-              h(
-                'button.btn.btn-primary',
-                { attrs: { type: 'submit', ...(this.busy ? { disabled: 'disabled' } : {}) } },
-                this.busy ? 'Generating challenge…' : 'Start challenge',
-              ),
+                        [
+                          h(
+                            'option',
+                            {
+                              attrs: {
+                                value: 'win',
+                                ...(this.request.objective === 'win' ? { selected: 'selected' } : {}),
+                              },
+                            },
+                            'Win',
+                          ),
+                          h(
+                            'option',
+                            {
+                              attrs: {
+                                value: 'draw',
+                                ...(this.request.objective === 'draw' ? { selected: 'selected' } : {}),
+                              },
+                            },
+                            'Draw',
+                          ),
+                        ],
+                      ),
+                    ]),
+                  ])
+                : undefined,
             ]),
           ],
         ),
@@ -241,7 +268,17 @@ export class EndgamePage {
               ],
             )
           : undefined,
-        this.renderProgress(),
+        h('div.mt-4', [
+          h(
+            'button.btn.btn-outline-secondary.btn-sm',
+            {
+              attrs: { type: 'button', 'aria-expanded': this.showProgress ? 'true' : 'false' },
+              on: { click: this.toggleProgress },
+            },
+            this.showProgress ? 'Hide progress' : 'Show progress',
+          ),
+        ]),
+        this.showProgress ? this.renderProgress() : undefined,
       ]),
     );
 
