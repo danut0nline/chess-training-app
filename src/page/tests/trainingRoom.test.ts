@@ -30,6 +30,7 @@ describe('Training Room', () => {
     expect(links.map(link => link.getAttribute('href'))).toEqual(
       [
         '/endpoint/daily-plan',
+        '/endpoint/trainer-360',
         '/endpoint/solve',
         '/endpoint/blind',
         '/endpoint/woodpecker',
