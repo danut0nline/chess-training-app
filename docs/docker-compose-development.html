@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Docker Compose development environment</title>
+    <style>
+      body {
+        max-width: 860px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+        color: #202124;
+        font:
+          1rem/1.6 system-ui,
+          sans-serif;
+      }
+      pre {
+        overflow-x: auto;
+        padding: 1rem;
+        background: #f4f5f6;
+      }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Docker Compose development environment</h1>
+      <p>
+        Run the app and PostgreSQL with Docker Compose. The app container uses Node.js 24 and the repository's
+        pinned pnpm version; no host Node.js or PostgreSQL installation is needed.
+      </p>
+
+      <h2>Prerequisites</h2>
+      <ul>
+        <li>
+          Docker Desktop with Docker Compose v2.24 or later (or Docker Engine with the Compose v2.24+ plugin),
+          running.
+        </li>
+        <li>Git and a checkout of this repository.</li>
+        <li>A Lichess OAuth application if you want to sign in; browsing the app does not require one.</li>
+      </ul>
+
+      <h2>Configure local settings</h2>
+      <p>From the repository root, create the ignored local environment file:</p>
+      <pre><code># Windows PowerShell
+Copy-Item .env.example .env
+
+# macOS/Linux
+cp .env.example .env</code></pre>
+      <p>
+        Edit <code>.env</code> and set <code>OAUTH_CLIENT_ID</code> to your registered Lichess OAuth
+        application's client ID. Register this exact redirect URL with Lichess and keep
+        <code>OAUTH_REDIRECT_URL=http://localhost:8080/api/auth/callback</code>. The default
+        <code>APP_URL=http://localhost:8080</code> is used to construct that callback when the redirect
+        variable is omitted. Lichess authentication uses the configured client ID and PKCE; do not add or
+        commit real credentials. <code>.env</code> is ignored by Git.
+      </p>
+      <p>
+        The example file includes a development-only encryption fallback. You may set
+        <code>TOKEN_ENCRYPTION_KEY</code> to a private 32-byte base64 value in <code>.env</code>; never reuse
+        a development key in production. Do not change <code>DATABASE_URL</code> for Compose: the app service
+        automatically overrides it with the internal PostgreSQL address
+        <code>postgresql://postgres:postgres@postgres:5432/woodpecker</code>.
+      </p>
+
+      <p>
+        If host port <code>5432</code> is already in use, set <code>POSTGRES_PORT=15432</code> in
+        <code>.env</code>; the app still connects to PostgreSQL over the Compose network.
+      </p>
+      <h2>Start and develop</h2>
+      <pre><code>docker compose up --build</code></pre>
+      <p>
+        Compose waits for PostgreSQL's health check before starting the app. The existing development server
+        applies database migrations on startup and serves the app at
+        <a href="http://localhost:8080">http://localhost:8080</a>. The repository is bind-mounted into the app
+        container: Vite hot-reloads browser code; a server watcher polls TypeScript files under
+        <code>server/</code> and restarts the development process when they change.
+      </p>
+      <p>Run the normal checks from another terminal while Compose is running:</p>
+      <pre><code>docker compose exec app pnpm tsc
+docker compose exec app pnpm test
+docker compose exec app pnpm build</code></pre>
+      <p>View startup output and errors with:</p>
+      <pre><code>docker compose logs -f app</code></pre>
+
+      <h2>Stop and preserve data</h2>
+      <p>
+        Press <kbd>Ctrl</kbd>+<kbd>C</kbd> in the foreground terminal, or run
+        <code>docker compose down</code> from another terminal. Both stop and remove the containers while
+        retaining the named <code>woodpecker_pgdata</code> volume, so database data remains for the next
+        start.
+      </p>
+      <p>
+        To intentionally discard the local database too, run <code>docker compose down --volumes</code>. This
+        deletes all data in the Compose PostgreSQL volume.
+      </p>
+    </main>
+  </body>
+</html>
