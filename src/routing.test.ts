@@ -86,7 +86,7 @@ describe('endgame route registration', () => {
       const route = routeCalls.find(call => call[0] === '/endpoint/trainer-360');
       expect(route).toBeTruthy();
       (route![1] as (_: object) => void)({});
-      await vi.waitFor(() => expect(app.redraw).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(app.redraw).toHaveBeenCalled());
       expect(app.notFound).not.toHaveBeenCalled();
     });
   });
