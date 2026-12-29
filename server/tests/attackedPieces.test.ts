@@ -213,4 +213,101 @@ describe('attacked pieces API', () => {
     const overview = await getJson<AttackedOverview>(app, cookie, '/api/attacked-pieces/runs');
     expect(overview.recent.length).toBe(1);
   });
+
+  it('returns an empty recent list without querying run counts', async () => {
+    const { app, cookie, db } = await setup(FEN);
+    const execute = vi.spyOn(db, 'execute');
+    try {
+      const overview = await getJson<AttackedOverview>(app, cookie, '/api/attacked-pieces/runs');
+      expect(overview.recent).toEqual([]);
+      expect(
+        execute.mock.calls.some(call => {
+          const stmt = call[0] as string | { sql: string };
+          const sql = typeof stmt === 'string' ? stmt : stmt.sql;
+          return sql.includes('GROUP BY e.run_id');
+        }),
+      ).toBe(false);
+    } finally {
+      execute.mockRestore();
+    }
+  });
+
+  it('loads counts for multiple recent runs with one scoped grouped query', async () => {
+    const { app, cookie, db } = await setup(FEN);
+    const now = Date.now();
+    for (let i = 0; i < 10; i++) {
+      const runId = `recent-${i}`;
+      await db.execute({
+        sql: `INSERT INTO attacked_runs (id, user_id, mode, status, score, started_at, finished_at)
+              VALUES (?, 'alice', ?, ?, ?, ?, ?)`,
+        args: [
+          runId,
+          i % 2 === 0 ? 'timed' : 'untimed',
+          i % 3 === 0 ? 'finished' : 'active',
+          i * 7,
+          now + i,
+          i % 2 === 0 ? now + 100 + i : null,
+        ],
+      });
+      if (i === 9) continue;
+      for (let exerciseIndex = 0; exerciseIndex < 2; exerciseIndex++) {
+        const solved = (i % 2 === 0 && exerciseIndex === 0) || (i % 3 === 0 && exerciseIndex === 1);
+        await db.execute({
+          sql: `INSERT INTO attacked_exercises
+                  (id, run_id, position, fen, orientation, answer, served_at, solved_at, wrong_clicks)
+                VALUES (?, ?, ?, ?, 'white', '[]', ?, ?, ?)`,
+          args: [
+            `${runId}-exercise-${exerciseIndex}`,
+            runId,
+            exerciseIndex + 1,
+            FEN,
+            now + i * 2 + exerciseIndex,
+            solved ? now + i * 2 + exerciseIndex : null,
+            i + exerciseIndex,
+          ],
+        });
+      }
+    }
+
+    const execute = vi.spyOn(db, 'execute');
+    try {
+      const overview = await getJson<AttackedOverview>(app, cookie, '/api/attacked-pieces/runs');
+      expect(overview.recent).toEqual(
+        Array.from({ length: 10 }, (_, index) => {
+          const i = 9 - index;
+          return {
+            id: `recent-${i}`,
+            mode: i % 2 === 0 ? 'timed' : 'untimed',
+            status: i % 3 === 0 ? 'finished' : 'active',
+            score: i * 7,
+            solved: i === 9 ? 0 : Number(i % 2 === 0) + Number(i % 3 === 0),
+            wrong: i === 9 ? 0 : i * 2 + 1,
+            startedAt: now + i,
+            ...(i % 2 === 0 ? { finishedAt: now + 100 + i } : {}),
+          };
+        }),
+      );
+
+      const countQueries = execute.mock.calls.flatMap(call => {
+        const stmt = call[0] as string | { sql: string };
+        const sql = typeof stmt === 'string' ? stmt : stmt.sql;
+        return /FROM attacked_exercises e/i.test(sql) && /solved_at|wrong_clicks/i.test(sql) ? [sql] : [];
+      });
+      expect(countQueries).toHaveLength(2); // best-run count plus one recent-run count query
+      const groupedCall = execute.mock.calls.find(call => {
+        const stmt = call[0] as string | { sql: string };
+        const sql = typeof stmt === 'string' ? stmt : stmt.sql;
+        return sql.includes('GROUP BY e.run_id');
+      });
+      expect(groupedCall).toBeDefined();
+      const groupedStatement = groupedCall![0] as { sql: string; args: unknown[] };
+      expect(groupedStatement.sql).toContain('r.user_id = ?');
+      expect(groupedStatement.args).toEqual([
+        ...Array.from({ length: 10 }, (_, index) => `recent-${9 - index}`),
+        'alice',
+      ]);
+    } finally {
+      execute.mockRestore();
+    }
+  });
 });

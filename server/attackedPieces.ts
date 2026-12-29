@@ -115,18 +115,45 @@ export function attackedPiecesRoutes(deps: { db: Db; config: Config; fetch: type
     return Number(res.rows[0]?.n ?? 0);
   };
 
+  const countsForRuns = async (
+    userId: string,
+    runIds: string[],
+  ): Promise<Map<string, { solved: number; wrong: number }>> => {
+    if (runIds.length === 0) return new Map();
+    const res = await db.execute({
+      sql: `SELECT e.run_id,
+              COUNT(*) FILTER (WHERE e.solved_at IS NOT NULL) AS solved,
+              COALESCE(SUM(e.wrong_clicks), 0) AS wrong
+            FROM attacked_exercises e
+            JOIN attacked_runs r ON r.id = e.run_id
+            WHERE e.run_id IN (${runIds.map(() => '?').join(', ')}) AND r.user_id = ?
+            GROUP BY e.run_id`,
+      args: [...runIds, userId],
+    });
+    return new Map(
+      res.rows.map(row => [
+        String(row.run_id),
+        { solved: Number(row.solved ?? 0), wrong: Number(row.wrong ?? 0) },
+      ]),
+    );
+  };
+
+  const runDto = (row: Row, counts: { solved: number; wrong: number }): AttackedRun => ({
+    id: String(row.id),
+    mode: String(row.mode) === 'timed' ? 'timed' : 'untimed',
+    status: String(row.status) === 'finished' ? 'finished' : 'active',
+    score: Number(row.score),
+    solved: counts.solved,
+    wrong: counts.wrong,
+    startedAt: Number(row.started_at),
+    ...(row.finished_at == null ? {} : { finishedAt: Number(row.finished_at) }),
+  });
+
   const mapRun = async (userId: string, row: Row): Promise<AttackedRun> => {
     const runId = String(row.id);
-    return {
-      id: runId,
-      mode: String(row.mode) === 'timed' ? 'timed' : 'untimed',
-      status: String(row.status) === 'finished' ? 'finished' : 'active',
-      score: Number(row.score),
-      solved: await solvedCountForRun(userId, runId),
-      wrong: await wrongCountForRun(userId, runId),
-      startedAt: Number(row.started_at),
-      ...(row.finished_at == null ? {} : { finishedAt: Number(row.finished_at) }),
-    };
+    const solved = await solvedCountForRun(userId, runId);
+    const wrong = await wrongCountForRun(userId, runId);
+    return runDto(row, { solved, wrong });
   };
 
   const serveNext = async (
@@ -251,8 +278,13 @@ export function attackedPiecesRoutes(deps: { db: Db; config: Config; fetch: type
       sql: 'SELECT * FROM attacked_runs WHERE user_id = ? ORDER BY started_at DESC LIMIT 10',
       args: [userId],
     });
-    const recent: AttackedRun[] = [];
-    for (const row of recentRes.rows) recent.push(await mapRun(userId, row));
+    const counts = await countsForRuns(
+      userId,
+      recentRes.rows.map(row => String(row.id)),
+    );
+    const recent = recentRes.rows.map(row =>
+      runDto(row, counts.get(String(row.id)) ?? { solved: 0, wrong: 0 }),
+    );
     return c.json({ best, recent } satisfies AttackedOverview);
   });
 
