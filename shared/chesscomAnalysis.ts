@@ -75,6 +75,32 @@ export interface SaveChessComAnalysisRequest {
   summary: GameAnalysisSummary;
 }
 
+export interface ChessComTrainerPosition {
+  gameId: string;
+  ply: number;
+  fen: string;
+  sideToMove: 'w' | 'b';
+}
+
+export interface ChessComTrainerPositionResponse {
+  position: ChessComTrainerPosition | null;
+}
+
+export interface ChessComTrainerAnswerRequest {
+  gameId: string;
+  ply: number;
+  move: string;
+}
+
+export interface ChessComTrainerAnswerResponse {
+  correct: boolean;
+}
+
+export interface ChessComTrainerRevealResponse {
+  san: string;
+  uci: string;
+}
+
 export interface ChessComGameDetail {
   id: string;
   gameUrl: string;

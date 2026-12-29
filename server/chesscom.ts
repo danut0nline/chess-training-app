@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
+import { Chess } from 'chess.js';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
 import type {
@@ -12,6 +13,11 @@ import type {
   ChessComAnalysisResponse,
   ChessComGameAnalysis,
   ChessComGameDetail,
+  ChessComTrainerAnswerRequest,
+  ChessComTrainerAnswerResponse,
+  ChessComTrainerPosition,
+  ChessComTrainerPositionResponse,
+  ChessComTrainerRevealResponse,
   MoveAnalysis,
   SaveChessComAnalysisRequest,
   SideSummary,
@@ -26,6 +32,7 @@ const MAX_NAME_LENGTH = 100;
 const MAX_RESULT_LENGTH = 32;
 const MAX_TIME_CLASS_LENGTH = 32;
 const MAX_ENGINE_LENGTH = 64;
+const TRAINER_RANDOM_GAME_LIMIT = 32;
 const MAX_ANALYSIS_MOVES = 600;
 
 const asTrimmedString = (value: unknown, maxLength: number): string | null => {
@@ -214,6 +221,42 @@ const toAnalysis = (row: Record<string, unknown>, gameId: string): ChessComGameA
   }
 };
 
+const trainerMove = (fen: unknown, bestUci: unknown) => {
+  if (typeof fen !== 'string' || typeof bestUci !== 'string') return null;
+  const uci = bestUci.toLowerCase();
+  if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci)) return null;
+  try {
+    const chess = new Chess(fen);
+    const legal = chess.moves({ verbose: true }).find(move => {
+      const moveUci = `${move.from}${move.to}${move.promotion ?? ''}`;
+      return moveUci === uci;
+    });
+    if (!legal) return null;
+    return {
+      chess,
+      san: legal.san,
+      uci,
+      fen: chess.fen(),
+      sideToMove: chess.turn(),
+    };
+  } catch {
+    return null;
+  }
+};
+
+const trainerMoveAt = (analysisJson: unknown, ply: number) => {
+  try {
+    const parsed = JSON.parse(String(analysisJson)) as { moves?: unknown };
+    if (!Array.isArray(parsed.moves)) return null;
+    const move = parsed.moves.find(
+      candidate => candidate && typeof candidate === 'object' && (candidate as { ply?: unknown }).ply === ply,
+    ) as { fenBefore?: unknown; bestUci?: unknown } | undefined;
+    return move ? trainerMove(move.fenBefore, move.bestUci) : null;
+  } catch {
+    return null;
+  }
+};
+
 export function chesscomRoutes(deps: { db: Db }): Hono<Env> {
   const { db } = deps;
   const app = new Hono<Env>();
@@ -262,6 +305,108 @@ export function chesscomRoutes(deps: { db: Db }): Hono<Env> {
     const row = res.rows[0] as Record<string, unknown> | undefined;
     const analysis = row ? toAnalysis(row, id) : null;
     return c.json({ analysis } satisfies ChessComAnalysisResponse);
+  });
+
+  app.get('/trainer/random', async c => {
+    const user = c.get('user');
+    const res = await db.execute({
+      sql: `SELECT game_id, analysis_json
+            FROM chesscom_analyses
+            WHERE user_id = ?
+            ORDER BY random()
+            LIMIT ?`,
+      args: [user.id, TRAINER_RANDOM_GAME_LIMIT],
+    });
+
+    const candidates: ChessComTrainerPosition[] = [];
+    for (const raw of res.rows) {
+      const row = raw as Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(String(row.analysis_json)) as { moves?: unknown };
+        if (!Array.isArray(parsed.moves)) continue;
+        for (const candidate of parsed.moves) {
+          if (!candidate || typeof candidate !== 'object') continue;
+          const move = candidate as { ply?: unknown; fenBefore?: unknown; bestUci?: unknown };
+          if (typeof move.ply !== 'number' || !Number.isInteger(move.ply)) continue;
+          const valid = trainerMove(move.fenBefore, move.bestUci);
+          if (!valid) continue;
+          candidates.push({
+            gameId: String(row.game_id),
+            ply: move.ply,
+            fen: valid.fen,
+            sideToMove: valid.sideToMove,
+          });
+        }
+      } catch {
+        // Ignore malformed legacy analysis rows; other analyzed games can still be used.
+      }
+    }
+
+    const position =
+      candidates.length > 0 ? candidates[Math.floor(Math.random() * candidates.length)]! : null;
+    return c.json({ position } satisfies ChessComTrainerPositionResponse);
+  });
+
+  app.post('/trainer/answer', async c => {
+    const user = c.get('user');
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      typeof (body as Record<string, unknown>).gameId !== 'string' ||
+      !Number.isInteger((body as Record<string, unknown>).ply) ||
+      typeof (body as Record<string, unknown>).move !== 'string'
+    )
+      return c.json({ error: 'Invalid answer payload' }, 400);
+    const answer = body as ChessComTrainerAnswerRequest;
+    if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(answer.move)) return c.json({ error: 'Invalid move' }, 400);
+    const res = await db.execute({
+      sql: `SELECT analysis_json
+            FROM chesscom_analyses
+            WHERE user_id = ? AND game_id = ?
+            LIMIT 1`,
+      args: [user.id, answer.gameId],
+    });
+    const row = res.rows[0] as Record<string, unknown> | undefined;
+    const best = row ? trainerMoveAt(row.analysis_json, answer.ply) : null;
+    if (!best) return c.json({ error: 'Position not found' }, 404);
+    return c.json({
+      correct: best.uci === answer.move.toLowerCase(),
+    } satisfies ChessComTrainerAnswerResponse);
+  });
+
+  app.post('/trainer/reveal', async c => {
+    const user = c.get('user');
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      typeof (body as Record<string, unknown>).gameId !== 'string' ||
+      !Number.isInteger((body as Record<string, unknown>).ply)
+    )
+      return c.json({ error: 'Invalid position payload' }, 400);
+    const { gameId, ply } = body as { gameId: string; ply: number };
+    const res = await db.execute({
+      sql: `SELECT analysis_json
+            FROM chesscom_analyses
+            WHERE user_id = ? AND game_id = ?
+            LIMIT 1`,
+      args: [user.id, gameId],
+    });
+    const row = res.rows[0] as Record<string, unknown> | undefined;
+    const best = row ? trainerMoveAt(row.analysis_json, ply) : null;
+    if (!best) return c.json({ error: 'Position not found' }, 404);
+    return c.json({ san: best.san, uci: best.uci } satisfies ChessComTrainerRevealResponse);
   });
 
   app.post('/games/:id/analysis', async c => {

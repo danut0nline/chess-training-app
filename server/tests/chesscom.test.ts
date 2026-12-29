@@ -163,4 +163,75 @@ describe('chess.com import', () => {
     );
     expect(badJson.status).toBe(400);
   });
+
+  it('selects only valid analyzed positions for the signed-in user and checks answers server-side', async () => {
+    const { app, db } = await setup();
+    const alice = await loginAs(db, 'alice', 'Alice');
+    const other = await loginAs(db, 'other', 'Other');
+    const insertAnalysis = async (userId: string, gameId: string, moves: unknown[]) => {
+      await db.execute({
+        sql: `INSERT INTO chesscom_analyses
+                (user_id, game_id, analysis_json, accuracy_white, accuracy_black, engine, depth, analyzed_at)
+              VALUES (?, ?, ?, 50, 50, 'test', 12, ?)`,
+        args: [userId, gameId, JSON.stringify({ moves, summary: {} }), Date.now()],
+      });
+    };
+    const baseMove = {
+      ply: 1,
+      fenBefore: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      bestUci: 'e2e4',
+    };
+    await insertAnalysis('alice', 'eligible', [baseMove]);
+    await insertAnalysis('alice', 'bad-fen', [{ ...baseMove, fenBefore: 'not a fen' }]);
+    await insertAnalysis('alice', 'no-best', [{ ...baseMove, bestUci: null }]);
+    await insertAnalysis('other', 'other-user', [{ ...baseMove, bestUci: 'd2d4' }]);
+
+    const positionRes = await app.request('http://localhost/api/chesscom/trainer/random', {
+      ...authed(alice),
+    });
+    expect(positionRes.status).toBe(200);
+    const positionBody = (await positionRes.json()) as {
+      position: { gameId: string; ply: number; fen: string; sideToMove: string } | null;
+    };
+    expect(positionBody.position).toEqual({
+      gameId: 'eligible',
+      ply: 1,
+      fen: baseMove.fenBefore,
+      sideToMove: 'w',
+    });
+    expect(JSON.stringify(positionBody)).not.toContain('e2e4');
+
+    const answer = (move: string) =>
+      app.request('http://localhost/api/chesscom/trainer/answer', {
+        method: 'POST',
+        ...authed(alice, { headers: { 'Content-Type': 'application/json' } }),
+        body: JSON.stringify({ gameId: 'eligible', ply: 1, move }),
+      });
+    const wrongRes = await answer('d2d4');
+    expect(await wrongRes.json()).toEqual({ correct: false });
+    const correctRes = await answer('e2e4');
+    expect(await correctRes.json()).toEqual({ correct: true });
+
+    const revealRes = await app.request('http://localhost/api/chesscom/trainer/reveal', {
+      method: 'POST',
+      ...authed(alice, { headers: { 'Content-Type': 'application/json' } }),
+      body: JSON.stringify({ gameId: 'eligible', ply: 1 }),
+    });
+    expect(await revealRes.json()).toEqual({ san: 'e4', uci: 'e2e4' });
+
+    const deniedRes = await app.request('http://localhost/api/chesscom/trainer/answer', {
+      method: 'POST',
+      ...authed(other, { headers: { 'Content-Type': 'application/json' } }),
+      body: JSON.stringify({ gameId: 'eligible', ply: 1, move: 'e2e4' }),
+    });
+    expect(deniedRes.status).toBe(404);
+  });
+
+  it('returns an empty trainer position when no analyzed games exist', async () => {
+    const { app, db } = await setup();
+    const cookie = await loginAs(db, 'alice', 'Alice');
+    const res = await app.request('http://localhost/api/chesscom/trainer/random', authed(cookie));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ position: null });
+  });
 });
