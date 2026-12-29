@@ -4,6 +4,7 @@ label: project
 limit: 5000
 read_only: false
 ---
+
 # chess-training-app (Woodpecker puzzles)
 
 Stack: TypeScript SPA (Vite + Snabbdom + selected Bootstrap 5 SCSS) plus Hono API. pnpm@10.17.1; Node version is pinned in Dockerfile.dev. Served by Node (server/index.ts; Vite middleware in dev) or Vercel (api/index.ts + vercel.json). README live URL: https://chess-training-app-vert.vercel.app.
@@ -14,7 +15,7 @@ Frontend: src/main.ts loads only Snabbdom attributesModule/eventListenersModule/
 
 Board UX: shared puzzle-solving pages use src/page/puzzleRunCore.ts. Blind puzzles and hanging variation/loose-piece exercises must disable dragging while preserving square-click answers; hanging `oneMoveBlunder` requires move input. Ordinary puzzle-solving phases keep legal moves enabled. `SolveRunPage` should render “Finish session” once in the persistent header, not repeat it in phase-specific actions. Cover frozen-state regressions when changing board config.
 
-Backend/security: Hono app in server/app.ts sets CSP/security headers, CSRF header guard for mutating /api/* and rate limits. Auth is server-side Lichess OAuth PKCE; AES-GCM encrypted tokens (TOKEN_ENCRYPTION_KEY), HttpOnly liu_session cookie; browser never receives Lichess tokens. Mutations need X-Requested-With: fetch (src/auth.ts apiFetch). Scope user-owned DB queries to session user id. Shared DTOs are in shared/. CSP source is shared/csp.ts; add browser fetch origins there.
+Backend/security: Hono app in server/app.ts sets CSP/security headers, CSRF header guard for mutating /api/\* and rate limits. Auth is server-side Lichess OAuth PKCE; AES-GCM encrypted tokens (TOKEN_ENCRYPTION_KEY), HttpOnly liu_session cookie; browser never receives Lichess tokens. Mutations need X-Requested-With: fetch (src/auth.ts apiFetch). Scope user-owned DB queries to session user id. Shared DTOs are in shared/. CSP source is shared/csp.ts; add browser fetch origins there.
 
 Features: Woodpecker sets/runs, daily plan, puzzle solve sessions, SM-2-ish review queue, hanging-piece drills, blind tactics, Lichess stats/submissions, and app-owned Glicko-2 rating (append-only app_rating_events). Daily plan interleaves rating, calculation, game-backed blind puzzles, hanging-piece exercises, and due reviews; order is persisted and answers remain server-side. Blind game PGNs use authenticated/rate-limited routes with 512 KiB response cap and ownership/URL checks. Hidden blind plies default to 4 in localStorage. Puzzle moves are validated server-side against the solution (server/puzzleValidation.ts); attempts retain played UCI moves.
 
