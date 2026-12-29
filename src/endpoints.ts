@@ -111,4 +111,5 @@ export const trainingGroups = [
       '/endpoint/endgame',
     ],
   },
+  { title: 'Tools', paths: ['/endpoint/games'] },
 ];

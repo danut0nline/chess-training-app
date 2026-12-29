@@ -10,6 +10,7 @@ const PRIMARY_PATHS = new Set([
   '/endpoint/solve',
   '/endpoint/review',
   '/endpoint/review-mistakes',
+  '/endpoint/games',
 ]);
 
 export class TrainingRoom {

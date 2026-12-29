@@ -23,14 +23,19 @@ describe('Training Room', () => {
 
     const main = () => document.querySelector('main.training-room')!;
     expect(main().querySelector('h1')?.textContent).toBe('Training Room');
-    expect([...main().querySelectorAll('.training-room-section h2')].map(h => h.textContent?.trim())).toEqual([
-      'Start here',
-      'More training',
-    ]);
+    expect([...main().querySelectorAll('.training-room-section h2')].map(h => h.textContent?.trim())).toEqual(
+      ['Start here', 'More training'],
+    );
 
     const primaryLinks = [...main().querySelectorAll<HTMLAnchorElement>('.training-room-grid a')];
     expect(primaryLinks.map(link => link.getAttribute('href'))).toEqual(
-      ['/endpoint/daily-plan', '/endpoint/solve', '/endpoint/review', '/endpoint/review-mistakes'].map(url),
+      [
+        '/endpoint/daily-plan',
+        '/endpoint/solve',
+        '/endpoint/review',
+        '/endpoint/review-mistakes',
+        '/endpoint/games',
+      ].map(url),
     );
 
     const toggle = [...main().querySelectorAll<HTMLButtonElement>('button')].find(b =>
@@ -46,6 +51,7 @@ describe('Training Room', () => {
         '/endpoint/solve',
         '/endpoint/review',
         '/endpoint/review-mistakes',
+        '/endpoint/games',
         '/endpoint/trainer-360',
         '/endpoint/blind',
         '/endpoint/woodpecker',
