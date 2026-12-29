@@ -76,7 +76,7 @@ cp .env.example .env</code></pre>
         applies database migrations on startup and serves the app at
         <a href="http://localhost:8080">http://localhost:8080</a>. The repository is bind-mounted into the app
         container: Vite hot-reloads browser code; a server watcher polls TypeScript files under
-        <code>server/</code> and restarts the development process when they change.
+        <code>server/</code> and <code>shared/</code> and restarts the development process when they change.
       </p>
       <p>Run the normal checks from another terminal while Compose is running:</p>
       <pre><code>docker compose exec app pnpm tsc
@@ -87,10 +87,9 @@ docker compose exec app pnpm build</code></pre>
 
       <h2>Stop and preserve data</h2>
       <p>
-        Press <kbd>Ctrl</kbd>+<kbd>C</kbd> in the foreground terminal, or run
-        <code>docker compose down</code> from another terminal. Both stop and remove the containers while
-        retaining the named <code>woodpecker_pgdata</code> volume, so database data remains for the next
-        start.
+        Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop a foreground <code>docker compose up</code> run; its
+        containers stop but are not removed. To stop and remove the containers while retaining the named
+        <code>woodpecker_pgdata</code> volume, run <code>docker compose down</code>.
       </p>
       <p>
         To intentionally discard the local database too, run <code>docker compose down --volumes</code>. This

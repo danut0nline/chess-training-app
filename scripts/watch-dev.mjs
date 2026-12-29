@@ -3,7 +3,10 @@ import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const serverDirectory = fileURLToPath(new URL('../server/', import.meta.url));
+const sourceDirectories = [
+  fileURLToPath(new URL('../server/', import.meta.url)),
+  fileURLToPath(new URL('../shared/', import.meta.url)),
+];
 let child;
 let restartTimer;
 let restarting = false;
@@ -22,7 +25,7 @@ const snapshot = async () => {
       }
     }
   };
-  await visit(serverDirectory);
+  for (const directory of sourceDirectories) await visit(directory);
   return files;
 };
 
