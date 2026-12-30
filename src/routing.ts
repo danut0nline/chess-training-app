@@ -67,6 +67,14 @@ export default function (app: App) {
       () => void load(import('./page/repertoire'), ({ RepertoirePage }) => new RepertoirePage(app).redraw()),
     ),
   );
+  page('/endpoint/repertoire/run', _ =>
+    withAuth(
+      () =>
+        void load(import('./page/repertoireRun'), ({ RepertoireRunPage }) =>
+          new RepertoireRunPage(app).redraw(),
+        ),
+    ),
+  );
   page('/endpoint/daily-plan', _ =>
     withAuth(
       () => void load(import('./page/dailyPlan'), ({ DailyPlanPage }) => new DailyPlanPage(app).redraw()),

@@ -11,6 +11,7 @@ import type {
 } from '../../shared/repertoire';
 import { breadcrumbs } from '../view/breadcrumbs';
 import layout from '../view/layout';
+import { href } from '../view/util';
 
 export class RepertoirePage {
   readonly app: App;
@@ -162,6 +163,11 @@ export class RepertoirePage {
             { label: 'Opening repertoire' },
           ]),
           h('h1', 'Opening repertoire'),
+          h(
+            'a.btn.btn-outline-primary.mb-3',
+            { attrs: href('/endpoint/repertoire/run') },
+            'Train opening repertoire',
+          ),
           h(
             'p.lead',
             'Your private Lichess studies are the source. Edit moves and notes on Lichess; refresh here to learn from the latest version.',

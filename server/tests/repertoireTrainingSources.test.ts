@@ -1,0 +1,48 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest';
+import { analyzedMistakes, sourceOf } from '../repertoireTrainingSources.ts';
+
+describe('opening game source links', () => {
+  it('only exposes trusted HTTPS game origins and never returns analyzed moves', () => {
+    const occurrence = {
+      gameId: 'game',
+      analysisVersion: 'version',
+      decisionKey: 'white|position',
+      kind: 'off_repertoire' as const,
+      evidence: '',
+    };
+    const source = (gameUrl: string) =>
+      sourceOf({
+        ...occurrence,
+        evidence: JSON.stringify({ gameUrl, bestUci: 'e2e4', classification: 'good' }),
+      });
+    expect(source('https://lichess.org/game123')).toEqual({
+      gameId: 'game',
+      gameUrl: 'https://lichess.org/game123',
+      kind: 'off_repertoire',
+      classification: 'good',
+    });
+    for (const url of ['javascript:alert(1)', 'https://lichess.org.evil.test/game', 'https://u@lichess.org/'])
+      expect(source(url).gameUrl).toBeNull();
+    expect(sourceOf({ ...occurrence, evidence: '{' }).gameUrl).toBeNull();
+  });
+
+  it('only identifies analyzed mistakes at the same decision', () => {
+    const occurrence = {
+      gameId: 'game',
+      analysisVersion: 'version',
+      decisionKey: 'white|position',
+      kind: 'mistake' as const,
+      evidence: JSON.stringify({ playedUci: 'e2e4', classification: 'mistake' }),
+    };
+    expect(analyzedMistakes([occurrence], occurrence.decisionKey)).toEqual(new Set(['e2e4']));
+    expect(analyzedMistakes([occurrence], 'black|position').size).toBe(0);
+    expect(
+      analyzedMistakes(
+        [{ ...occurrence, evidence: JSON.stringify({ playedUci: 'e2e4', classification: 'good' }) }],
+        occurrence.decisionKey,
+      ).size,
+    ).toBe(0);
+    expect(analyzedMistakes([{ ...occurrence, evidence: '{' }], occurrence.decisionKey).size).toBe(0);
+  });
+});
