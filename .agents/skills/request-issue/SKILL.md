@@ -21,7 +21,7 @@ Run this before implementation for any user request.
    - If issue creation/search is blocked (missing `gh` auth/tooling/access), report the blocker clearly and stop. Do not proceed silently.
 
 2. **Clarify**
-   - If requirements are unclear, use `grill-me` (or ask focused clarifying questions) before planning.
+   - If requirements are unclear, use `grill-me` (or ask one focused clarifying question at a time) before planning.
    - Resolve scope/ambiguity that would change implementation.
 
 3. **Plan + confirm (stop gate)**

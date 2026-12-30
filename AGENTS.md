@@ -11,7 +11,7 @@ Apply to every task and skill.
 ## Request-to-Issue Workflow
 
 - Create a GitHub issue for every user request, framed as a user story where applicable, with context and acceptance criteria. Check for an existing issue first to avoid duplicates. If issue creation is blocked by missing access or tooling, explain the blocker and wait rather than silently proceeding.
-- If requirements are unclear, use the `grill-me` skill to clarify them before proceeding. If that skill is unavailable, ask focused clarifying questions directly.
+- If requirements are unclear, use the `grill-me` skill to clarify them before proceeding. If that skill is unavailable, ask one focused clarifying question at a time.
 - After creating the issue, assess its size and scope. If it is too large or contains independently deliverable work, split it into linked sub-issues with clear scope and acceptance criteria before implementation.
 - For each issue fix, open a dedicated pull request that references the issue (for example, `Closes #123`). Review the full diff and run relevant checks; merge only after required checks pass and repository rules allow it. Do not bundle unrelated issue fixes into one PR.
 - Complete and present an implementation plan, including dependencies and verification, then ask the user to confirm before starting implementation.
