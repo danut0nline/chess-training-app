@@ -8,7 +8,7 @@ import { closeDb } from '../db.ts';
 import { createSession } from '../sessions.ts';
 import { createApp } from '../app.ts';
 import { chesscomRoutes } from '../chesscom.ts';
-import { resumeOpeningGames } from '../repertoireIncrementalRoutes.ts';
+import { repertoireIncrementalRoutes, resumeOpeningGames } from '../repertoireIncrementalRoutes.ts';
 import { Hono } from 'hono';
 import type { Env } from '../middleware.ts';
 import { parsePgn, writePgn } from '../repertoirePgn.ts';
@@ -192,6 +192,128 @@ describe('incremental opening evidence', () => {
         })
       ).rows.map(row => row.state);
       expect(versions).toEqual(['pending', 'superseded']);
+    } finally {
+      await closeDb(db);
+    }
+  });
+
+  it('marks unidentified new and existing receipts ineligible without remote access or endless retries', async () => {
+    const db = await createTestDb();
+    const config = loadConfig({ COOKIE_SECURE: 'false' });
+    try {
+      await db.execute(
+        `INSERT INTO users (id,username,chess_com_username,created_at,updated_at) VALUES ('alice','alice','alice',1,1), ('bob','bob',NULL,1,1)`,
+      );
+      for (const [id, url, white, black] of [
+        ['lichess', 'https://lichess.org/unknown', 'someone', 'other'],
+        ['chesscom', 'https://www.chess.com/game/unknown', 'alice', 'alice'],
+      ]) {
+        await db.execute({
+          sql: `INSERT INTO chesscom_games (id,user_id,game_url,pgn,end_time,time_class,white_username,white_result,black_username,black_result,imported_at)
+                VALUES (?, 'alice', ?, '1. e4 *',1,'rapid',?,'draw',?,'draw',1)`,
+          args: [id, url, white, black],
+        });
+      }
+      let remoteCalls = 0;
+      const remote = async () => {
+        remoteCalls++;
+        throw new Error('Remote access is unavailable');
+      };
+      const app = new Hono<Env>();
+      app.route('/api/chesscom', chesscomRoutes({ db }));
+      app.route(
+        '/api/repertoire-incremental',
+        repertoireIncrementalRoutes({ db, config, fetch: remote as typeof fetch }),
+      );
+      const cookie = `liu_session=${await createSession(db, 'alice', 60000)}`;
+      const side = { brilliant: 0, sharp: 0, best: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 };
+      const save = (id: string) =>
+        app.request(`/api/chesscom/games/${id}/analysis`, {
+          method: 'POST',
+          headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            engine: 'test',
+            depth: 12,
+            moves: [],
+            summary: { accuracyWhite: 100, accuracyBlack: 100, white: side, black: side },
+          }),
+        });
+      expect((await save('lichess')).status).toBe(200);
+      expect((await save('chesscom')).status).toBe(200);
+      const saved = await db.execute({
+        sql: `SELECT game_id FROM chesscom_analyses WHERE user_id = 'alice' ORDER BY game_id`,
+      });
+      expect(saved.rows).toHaveLength(2);
+      for (let i = 0; i < 4; i++)
+        expect(await processPendingOpeningGames(db, config, remote as typeof fetch, 'alice')).toEqual({
+          processed: 0,
+          failed: 0,
+        });
+      expect(remoteCalls).toBe(0);
+      const response = await app.request('/api/repertoire-incremental/status', {
+        headers: { Cookie: cookie },
+      });
+      expect(await response.json()).toMatchObject({
+        pending: 0,
+        ineligible: 2,
+        ineligibleGames: [
+          { game_id: expect.any(String), error: expect.stringContaining('Cannot identify your side') },
+          { game_id: expect.any(String), error: expect.stringContaining('Cannot identify your side') },
+        ],
+      });
+      const bobCookie = `liu_session=${await createSession(db, 'bob', 60000)}`;
+      const bobStatus = await app.request('/api/repertoire-incremental/status', {
+        headers: { Cookie: bobCookie },
+      });
+      expect(await bobStatus.json()).toMatchObject({ pending: 0, ineligible: 0, ineligibleGames: [] });
+      await db.execute(`UPDATE users SET username = 'someone' WHERE id = 'alice'`);
+      expect((await save('lichess')).status).toBe(200);
+      const retried = await db.execute({
+        sql: `SELECT state FROM repertoire_analysis_receipts WHERE user_id = 'alice' AND game_id = 'lichess'`,
+      });
+      expect(retried.rows).toEqual([{ state: 'pending' }]);
+    } finally {
+      await closeDb(db);
+    }
+  });
+
+  it('settles an interrupted undispatched repair before marking its game ineligible', async () => {
+    const db = await createTestDb();
+    const config = loadConfig({ COOKIE_SECURE: 'false' });
+    try {
+      await db.execute({
+        sql: `INSERT INTO users (id,username,access_token,created_at,updated_at) VALUES ('alice','alice',?,1,1)`,
+        args: [encrypt('token', config.tokenEncryptionKey)],
+      });
+      await db.execute(
+        `INSERT INTO chesscom_games (id,user_id,game_url,pgn,end_time,time_class,white_username,white_result,black_username,black_result,imported_at,analyzed_at)
+         VALUES ('legacy','alice','https://lichess.org/legacy','1. e4 *',1,'rapid','other','draw','bob','draw',1,1)`,
+      );
+      await db.execute(
+        `INSERT INTO chesscom_analyses (user_id,game_id,analysis_json,engine,depth,analyzed_at) VALUES ('alice','legacy','{}','test',1,1)`,
+      );
+      await queueAnalysisReceipt(db, 'alice', 'legacy', 'v1');
+      await db.execute(
+        `INSERT INTO repertoire_analysis_repairs (user_id,game_id,analysis_version,operation_id,state)
+         VALUES ('alice','legacy','v1','never-dispatched','applying')`,
+      );
+      const remote = async (input: string | URL | Request) => {
+        if (new URL(String(input)).pathname === '/api/token/test')
+          return Response.json({ token: { userId: 'alice', scopes: 'study:read,study:write' } });
+        throw new Error('Unexpected request');
+      };
+      expect(await processPendingOpeningGames(db, config, remote as typeof fetch, 'alice')).toEqual({
+        processed: 0,
+        failed: 0,
+      });
+      const receipt = await db.execute(
+        `SELECT state FROM repertoire_analysis_receipts WHERE game_id = 'legacy'`,
+      );
+      const repair = await db.execute(
+        `SELECT state FROM repertoire_analysis_repairs WHERE game_id = 'legacy'`,
+      );
+      expect(receipt.rows).toEqual([{ state: 'ineligible' }]);
+      expect(repair.rows).toEqual([{ state: 'reverted' }]);
     } finally {
       await closeDb(db);
     }

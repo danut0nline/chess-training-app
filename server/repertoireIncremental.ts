@@ -12,12 +12,15 @@ import { getLichessToken } from './lichess.ts';
 type Executor = Pick<Tx, 'execute'>;
 type Kind = 'mistake' | 'off_repertoire' | 'missing_opponent_branch';
 
+const unidentifiedReason = 'Cannot identify your side of this game; check your username in Settings.';
+
 async function withIncrementalStudyService<T>(
   db: Db,
   config: Config,
   fetchImpl: typeof fetch,
   userId: string,
   run: (service: StudyService) => Promise<T>,
+  prepare?: (lockedDb: Db) => Promise<boolean>,
 ): Promise<T | null> {
   const client = await db.$client.connect();
   let locked = false;
@@ -38,6 +41,7 @@ async function withIncrementalStudyService<T>(
       );
       return { rows: result.rows, rowsAffected: result.rowCount ?? 0, lastInsertRowid: undefined };
     };
+    if (prepare && !(await prepare(lockedDb))) return null;
     const token = await getLichessToken(lockedDb, config, userId);
     const remote = new StudyRemote(lockedDb, config, token, fetchImpl);
     await remote.consent(userId);
@@ -76,7 +80,7 @@ export async function queueAnalysisReceipt(
 ): Promise<void> {
   await db.execute({
     sql: `UPDATE repertoire_analysis_receipts SET state = 'superseded'
-          WHERE user_id = ? AND game_id = ? AND state IN ('pending', 'processed')`,
+          WHERE user_id = ? AND game_id = ? AND state IN ('pending', 'processed', 'ineligible')`,
     args: [userId, gameId],
   });
   await db.execute({
@@ -87,6 +91,65 @@ export async function queueAnalysisReceipt(
           DO UPDATE SET state = 'pending', created_at = excluded.created_at, error = NULL`,
     args: [userId, gameId, analysisVersion, Date.now()],
   });
+}
+
+async function markUnidentifiedReceipt(
+  db: Executor,
+  userId: string,
+  gameId: string,
+  version: string,
+): Promise<boolean> {
+  await db.execute('BEGIN');
+  try {
+    await db.execute({
+      sql: 'SELECT id FROM chesscom_games WHERE user_id = ? AND id = ? FOR UPDATE',
+      args: [userId, gameId],
+    });
+    const row = (
+      await db.execute<{
+        game_url: string;
+        white_username: string;
+        black_username: string;
+        username: string;
+        chess_com_username: string | null;
+      }>({
+        sql: `SELECT g.game_url, g.white_username, g.black_username, u.username, u.chess_com_username
+              FROM chesscom_games g JOIN users u ON u.id = g.user_id
+              JOIN repertoire_analysis_receipts r ON r.user_id = g.user_id AND r.game_id = g.id
+              WHERE g.user_id = ? AND g.id = ? AND r.analysis_version = ? AND r.state = 'pending'
+              FOR SHARE OF u`,
+        args: [userId, gameId, version],
+      })
+    ).rows[0];
+    let marked = false;
+    if (
+      row &&
+      !gameColor(
+        { url: row.game_url, white: row.white_username, black: row.black_username },
+        row.username,
+        row.chess_com_username,
+      )
+    ) {
+      const updated = await db.execute({
+        sql: `UPDATE repertoire_analysis_receipts r SET state = 'ineligible', error = ?
+              WHERE r.user_id = ? AND r.game_id = ? AND r.analysis_version = ? AND r.state = 'pending'
+                AND NOT EXISTS (SELECT 1 FROM repertoire_analysis_repairs m
+                  WHERE m.user_id = r.user_id AND m.game_id = r.game_id AND m.state = 'applying')
+                AND NOT EXISTS (
+                  SELECT 1 FROM repertoire_analysis_repairs m
+                  JOIN repertoire_analysis_receipts old ON old.user_id = m.user_id AND old.game_id = m.game_id
+                    AND old.analysis_version = m.analysis_version
+                  WHERE m.user_id = r.user_id AND m.state = 'applying' AND old.state = 'superseded')`,
+        args: [unidentifiedReason, userId, gameId, version],
+      });
+      marked = updated.rowsAffected > 0;
+    }
+    await db.execute('COMMIT');
+    return marked;
+  } catch (error) {
+    await db.execute('ROLLBACK');
+    throw error;
+  }
 }
 
 export async function readOpeningOccurrences(
@@ -316,6 +379,34 @@ async function reconcileSupersededRepair(service: StudyService): Promise<boolean
     args: [service.userId, id],
   });
   return true;
+}
+
+async function settleUnidentifiedRepairs(
+  service: StudyService,
+  gameId: string,
+  version: string,
+): Promise<void> {
+  const repairs = await service.db.execute<{ operation_id: string; state: string | null }>({
+    sql: `SELECT m.operation_id, o.state FROM repertoire_analysis_repairs m
+          LEFT JOIN repertoire_operations o ON o.user_id = m.user_id AND o.id = m.operation_id
+          WHERE m.user_id = ? AND m.game_id = ? AND m.analysis_version = ? AND m.state = 'applying'`,
+    args: [service.userId, gameId, version],
+  });
+  for (const repair of repairs.rows) {
+    const state =
+      repair.state === 'pending' ? (await service.reconcile(repair.operation_id)).state : repair.state;
+    if (state === 'pending' || state === 'conflict') throw new Error('Study repair needs reconciliation.');
+    if (state === 'verified') {
+      if (!(await finalizeRepair(service, gameId, version, repair.operation_id)))
+        throw new Error('Analysis was superseded during reconciliation.');
+    } else {
+      await service.db.execute({
+        sql: `UPDATE repertoire_analysis_repairs SET state = 'reverted'
+              WHERE user_id = ? AND operation_id = ? AND state = 'applying'`,
+        args: [service.userId, repair.operation_id],
+      });
+    }
+  }
 }
 
 export function detectOpeningOccurrences(
@@ -646,147 +737,177 @@ export async function processPendingOpeningGames(
   bounded = 1,
 ): Promise<{ processed: number; failed: number }> {
   const limit = Number.isFinite(bounded) ? Math.max(1, Math.min(2, Math.floor(bounded))) : 1;
+  let remaining = limit;
   const pendingExists = await db.execute({
     sql: `SELECT 1 FROM repertoire_analysis_receipts WHERE user_id = ? AND state = 'pending' LIMIT 1`,
     args: [userId],
   });
   if (!pendingExists.rows.length) return { processed: 0, failed: 0 };
   return (
-    (await withIncrementalStudyService(db, config, fetchImpl, userId, async service => {
-      const user = (
-        await service.db.execute<{ username: string; chess_com_username: string | null }>({
-          sql: 'SELECT username, chess_com_username FROM users WHERE id = ?',
-          args: [userId],
-        })
-      ).rows[0];
-      if (!user) return { processed: 0, failed: 0 };
-      try {
-        if (await reconcileSupersededRepair(service)) return { processed: 0, failed: 1 };
-      } catch (error) {
-        await service.db.execute({
-          sql: `UPDATE repertoire_analysis_receipts SET error = ?
+    (await withIncrementalStudyService(
+      db,
+      config,
+      fetchImpl,
+      userId,
+      async service => {
+        const user = (
+          await service.db.execute<{ username: string; chess_com_username: string | null }>({
+            sql: 'SELECT username, chess_com_username FROM users WHERE id = ?',
+            args: [userId],
+          })
+        ).rows[0];
+        if (!user) return { processed: 0, failed: 0 };
+        try {
+          if (await reconcileSupersededRepair(service)) return { processed: 0, failed: 1 };
+        } catch (error) {
+          await service.db.execute({
+            sql: `UPDATE repertoire_analysis_receipts SET error = ?
                 WHERE user_id = ? AND state = 'pending'`,
-          args: ['A superseded study repair requires reconciliation.', userId],
-        });
-        throw error;
-      }
-      const settings = await service.settings();
-      const pending = await service.db.execute<{
-        game_id: string;
-        analysis_version: string;
-        game_url: string;
-        pgn: string;
-        end_time: string;
-        white_username: string;
-        black_username: string;
-        analysis_json: string;
-      }>({
-        sql: `SELECT r.game_id, r.analysis_version, g.game_url, g.pgn, g.end_time, g.white_username, g.black_username, a.analysis_json
+            args: ['A superseded study repair requires reconciliation.', userId],
+          });
+          throw error;
+        }
+        const settings = await service.settings();
+        const pending = await service.db.execute<{
+          game_id: string;
+          analysis_version: string;
+          game_url: string;
+          pgn: string;
+          end_time: string;
+          white_username: string;
+          black_username: string;
+          analysis_json: string;
+        }>({
+          sql: `SELECT r.game_id, r.analysis_version, g.game_url, g.pgn, g.end_time, g.white_username, g.black_username, a.analysis_json
             FROM repertoire_analysis_receipts r JOIN chesscom_games g ON g.user_id = r.user_id AND g.id = r.game_id
             JOIN chesscom_analyses a ON a.user_id = r.user_id AND a.game_id = r.game_id
             WHERE r.user_id = ? AND r.state = 'pending' ORDER BY r.created_at, r.game_id LIMIT ?`,
-        args: [userId, limit],
-      });
-      let processed = 0;
-      let failed = 0;
-      for (const row of pending.rows) {
-        try {
-          const game: AnalyzedGame = {
-            id: row.game_id,
-            url: row.game_url,
-            pgn: row.pgn,
-            endTime: Number(row.end_time),
-            white: row.white_username,
-            black: row.black_username,
-            analysis: JSON.parse(row.analysis_json),
-          };
-          const color = gameColor(game, user.username, user.chess_com_username);
-          if (!color) throw new Error('Cannot identify the player for an analyzed game.');
-          const study = await service.read(color);
-          const original = detectOpeningOccurrences(game, color, study, settings.depthFullMoves);
-          const prior = (await readOpeningOccurrences(service.db, userId, game.id)).filter(
-            item => item.analysisVersion === row.analysis_version,
-          );
-          for (const old of prior)
-            if (!original.some(item => item.ply === old.ply && item.kind === old.kind)) original.push(old);
-          if (
-            !(await saveOccurrences(
-              service.db,
-              userId,
-              game.id,
-              row.analysis_version,
-              original,
-              false,
-              false,
-            ))
-          )
-            continue;
-          const deferred = await repairEligible(
-            service,
-            study,
-            game,
-            settings.depthFullMoves,
-            row.analysis_version,
-            settings.opponentFrequencyPercent,
-          );
-          const currentStudy = await service.read(color);
-          const found = detectOpeningOccurrences(game, color, currentStudy, settings.depthFullMoves);
-          await addKnownGapSources(
-            service.db,
-            userId,
-            game,
-            color,
-            currentStudy,
-            settings.depthFullMoves,
-            found,
-          );
-          const currentPositions = positions(currentStudy);
-          for (const earlier of original) {
-            if (found.some(item => item.ply === earlier.ply && item.kind === earlier.kind)) continue;
-            if (earlier.kind !== 'missing_opponent_branch') {
-              found.push(earlier);
+          args: [userId, remaining],
+        });
+        let processed = 0;
+        let failed = 0;
+        for (const row of pending.rows) {
+          try {
+            const game: AnalyzedGame = {
+              id: row.game_id,
+              url: row.game_url,
+              pgn: row.pgn,
+              endTime: Number(row.end_time),
+              white: row.white_username,
+              black: row.black_username,
+              analysis: JSON.parse(row.analysis_json),
+            };
+            const color = gameColor(game, user.username, user.chess_com_username);
+            if (!color) {
+              await settleUnidentifiedRepairs(service, game.id, row.analysis_version);
+              await markUnidentifiedReceipt(service.db, userId, game.id, row.analysis_version);
               continue;
             }
-            const move = validatedOccurrences(game, color, settings.depthFullMoves).find(
-              item => item.ply === earlier.ply,
+            const study = await service.read(color);
+            const original = detectOpeningOccurrences(game, color, study, settings.depthFullMoves);
+            const prior = (await readOpeningOccurrences(service.db, userId, game.id)).filter(
+              item => item.analysisVersion === row.analysis_version,
             );
-            const after = move && positionKey(move.fenAfter);
-            const ref = after && currentPositions.get(after)?.find(item => item.node.children.length > 0);
-            if (after && ref) {
-              const evidence = JSON.parse(earlier.evidence) as Record<string, unknown>;
-              earlier.evidence = JSON.stringify({
-                ...evidence,
-                encounteredPositionKey: evidence.encounteredPositionKey ?? earlier.positionKey,
-              });
-              earlier.positionKey = after;
-              earlier.decisionKey = `${color}|${after}`;
-              earlier.chapterId = ref.chapterId;
-              earlier.revision = ref.revision;
-            }
-            found.push(earlier);
-          }
-          if (
-            !(await saveOccurrences(service.db, userId, game.id, row.analysis_version, found, deferred, true))
-          )
-            continue;
-          if (deferred) failed++;
-          else processed++;
-        } catch {
-          failed++;
-          await service.db.execute({
-            sql: `UPDATE repertoire_analysis_receipts SET error = ?, created_at = ?
-                WHERE user_id = ? AND game_id = ? AND analysis_version = ? AND state = 'pending'`,
-            args: [
-              'Opening processing needs study access, identity, or reconciliation.',
-              Date.now(),
-              userId,
-              row.game_id,
+            for (const old of prior)
+              if (!original.some(item => item.ply === old.ply && item.kind === old.kind)) original.push(old);
+            if (
+              !(await saveOccurrences(
+                service.db,
+                userId,
+                game.id,
+                row.analysis_version,
+                original,
+                false,
+                false,
+              ))
+            )
+              continue;
+            const deferred = await repairEligible(
+              service,
+              study,
+              game,
+              settings.depthFullMoves,
               row.analysis_version,
-            ],
-          });
+              settings.opponentFrequencyPercent,
+            );
+            const currentStudy = await service.read(color);
+            const found = detectOpeningOccurrences(game, color, currentStudy, settings.depthFullMoves);
+            await addKnownGapSources(
+              service.db,
+              userId,
+              game,
+              color,
+              currentStudy,
+              settings.depthFullMoves,
+              found,
+            );
+            const currentPositions = positions(currentStudy);
+            for (const earlier of original) {
+              if (found.some(item => item.ply === earlier.ply && item.kind === earlier.kind)) continue;
+              if (earlier.kind !== 'missing_opponent_branch') {
+                found.push(earlier);
+                continue;
+              }
+              const move = validatedOccurrences(game, color, settings.depthFullMoves).find(
+                item => item.ply === earlier.ply,
+              );
+              const after = move && positionKey(move.fenAfter);
+              const ref = after && currentPositions.get(after)?.find(item => item.node.children.length > 0);
+              if (after && ref) {
+                const evidence = JSON.parse(earlier.evidence) as Record<string, unknown>;
+                earlier.evidence = JSON.stringify({
+                  ...evidence,
+                  encounteredPositionKey: evidence.encounteredPositionKey ?? earlier.positionKey,
+                });
+                earlier.positionKey = after;
+                earlier.decisionKey = `${color}|${after}`;
+                earlier.chapterId = ref.chapterId;
+                earlier.revision = ref.revision;
+              }
+              found.push(earlier);
+            }
+            if (
+              !(await saveOccurrences(
+                service.db,
+                userId,
+                game.id,
+                row.analysis_version,
+                found,
+                deferred,
+                true,
+              ))
+            )
+              continue;
+            if (deferred) failed++;
+            else processed++;
+          } catch {
+            failed++;
+            await service.db.execute({
+              sql: `UPDATE repertoire_analysis_receipts SET error = ?, created_at = ?
+                WHERE user_id = ? AND game_id = ? AND analysis_version = ? AND state = 'pending'`,
+              args: [
+                'Opening processing needs study access, identity, or reconciliation.',
+                Date.now(),
+                userId,
+                row.game_id,
+                row.analysis_version,
+              ],
+            });
+          }
         }
-      }
-      return { processed, failed };
-    })) ?? { processed: 0, failed: 0 }
+        return { processed, failed };
+      },
+      async lockedDb => {
+        const candidates = await lockedDb.execute<{ game_id: string; analysis_version: string }>({
+          sql: `SELECT game_id, analysis_version FROM repertoire_analysis_receipts
+              WHERE user_id = ? AND state = 'pending' ORDER BY created_at, game_id LIMIT ?`,
+          args: [userId, limit],
+        });
+        for (const candidate of candidates.rows)
+          if (await markUnidentifiedReceipt(lockedDb, userId, candidate.game_id, candidate.analysis_version))
+            remaining--;
+        return remaining > 0 && candidates.rows.length > limit - remaining;
+      },
+    )) ?? { processed: 0, failed: 0 }
   );
 }

@@ -23,7 +23,21 @@ export function repertoireIncrementalRoutes({ db, config, fetch }: Dependencies)
       sql: `SELECT COUNT(*) AS count FROM repertoire_analysis_receipts WHERE user_id = ? AND state = 'pending'`,
       args: [c.get('user').id],
     });
-    return c.json({ pending: Number(count.rows[0]?.count ?? 0), games: pending.rows });
+    const ineligible = await db.execute<{ game_id: string; error: string | null }>({
+      sql: `SELECT game_id, error FROM repertoire_analysis_receipts
+            WHERE user_id = ? AND state = 'ineligible' ORDER BY created_at, game_id LIMIT 20`,
+      args: [c.get('user').id],
+    });
+    const ineligibleCount = await db.execute<{ count: string }>({
+      sql: `SELECT COUNT(*) AS count FROM repertoire_analysis_receipts WHERE user_id = ? AND state = 'ineligible'`,
+      args: [c.get('user').id],
+    });
+    return c.json({
+      pending: Number(count.rows[0]?.count ?? 0),
+      games: pending.rows,
+      ineligible: Number(ineligibleCount.rows[0]?.count ?? 0),
+      ineligibleGames: ineligible.rows,
+    });
   });
   app.post('/process', async c => {
     try {

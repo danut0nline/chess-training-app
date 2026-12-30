@@ -40,6 +40,11 @@
       remaining work resumes on another request. A failed study or explorer request leaves a receipt pending.
       Saved evidence is retained when a publication outcome is uncertain.
     </p>
+    <p>
+      If the player's side cannot be identified, processing marks the receipt ineligible instead of retrying
+      forever. The status endpoint reports the affected game and reason. Correct the username in Settings and
+      save the analysis again to retry; transient study or explorer failures remain pending.
+    </p>
     <h2>Occurrence contract</h2>
     <p>
       <code>GET /api/repertoire-incremental/occurrences</code> returns only the authenticated user's source
