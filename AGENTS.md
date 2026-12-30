@@ -50,6 +50,17 @@ Focused test runs (always run from the repository root):
 - Single file: `pnpm test src/page/tests/woodpeckerRun.test.ts`
 - Single test by name: `pnpm test -t "promotion"`
 
+## UI Design Rules (#145)
+
+When changing UI, apply the #145 W2000/IFML review recommendations:
+
+- **IA/navigation (W2000):** Home gives one primary path (Daily plan) and one secondary hub (Training room). Keep advanced modes reachable but behind progressive disclosure; avoid adding global nav links/stats clutter.
+- **Screen review lenses:** W2000 = information structure, navigation/access, operations, visibility/presentation per user-task context. IFML = view containers, events, actions, navigation flows.
+- **Progressive disclosure:** dense setup screens show a recommended default + primary CTA first; advanced options/config/history behind toggles or secondary panels.
+- **Consistent run chrome:** puzzle/endgame/exercise flows use clear setup → run → result → next/exit actions; keep mode-specific content below shared chrome.
+- **Contextual links/naming:** expose Settings/Help/Stats only where relevant (contextual), not in global nav. Keep naming consistent and avoid overlapping duplicate modes.
+- **Safety:** preserve each screen's main function and existing routes; do not break existing functionality.
+
 ## Architecture & Conventions
 
 - **Snabbdom VDOM modules (`src/main.ts`)**:
