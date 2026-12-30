@@ -27,6 +27,7 @@ import {
 import { CSP_HEADER } from '../shared/csp.ts';
 import { repertoireRoutes } from './repertoire.ts';
 import { repertoireTrainingRoutes } from './repertoireTraining.ts';
+import { repertoireIncrementalRoutes, resumeOpeningGames } from './repertoireIncrementalRoutes.ts';
 
 export interface AppDeps {
   db: Db;
@@ -141,6 +142,16 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
       onError: c => c.json({ error: 'Request body too large' }, 413),
     }),
   );
+  app.use('/api/*', resumeOpeningGames({ db, config, fetch }));
+  app.use('/api/repertoire-incremental/*', rateLimit({ windowMs: 60_000, max: 30 }));
+  app.use(
+    '/api/repertoire-incremental/*',
+    bodyLimit({
+      maxSize: 16 * 1024,
+      onError: c => c.json({ error: 'Request body too large' }, 413),
+    }),
+  );
+  app.route('/api/repertoire-incremental', repertoireIncrementalRoutes({ db, config, fetch }));
   app.route('/api/repertoire', repertoireRoutes({ db, config, fetch }));
   app.use('/api/opening-training/*', rateLimit({ windowMs: 60_000, max: 120 }));
   app.use(
