@@ -45,7 +45,7 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
     c.header('X-Frame-Options', 'DENY');
     c.header('Referrer-Policy', 'no-referrer');
     c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-    c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    if (config.cookieSecure) c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     if (c.req.path.startsWith('/api/')) c.header('Cache-Control', 'no-store');
   });
 

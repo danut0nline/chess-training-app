@@ -38,6 +38,36 @@ services:
       - .:/app
       - /app/node_modules
     command: ['node', 'scripts/watch-dev.mjs']
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'node -e "fetch(\"http://127.0.0.1:8080/api/health\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  e2e:
+    build:
+      context: .
+      dockerfile: Dockerfile.e2e
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+    network_mode: 'service:app'
+    environment:
+      BASE_URL: http://127.0.0.1:8080
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/woodpecker
+    volumes:
+      - .:/app
+      - /app/node_modules
+    command: ['pnpm', 'exec', 'playwright', 'test']
+    profiles: ['e2e']
 
 volumes:
   woodpecker_pgdata:

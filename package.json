@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@libsql/client": "^0.18.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "@types/page": "^1.11.9",
     "@types/pg": "^8.23.1",
@@ -49,7 +50,9 @@
     "start": "node --env-file-if-exists=.env server/index.ts",
     "test:watch": "vitest",
     "test": "vitest run --testTimeout=15000",
-    "tsc": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json"
+    "test:e2e": "playwright test",
+    "test:e2e:install": "playwright install --with-deps chromium",
+    "tsc": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.e2e.json"
   },
   "packageManager": "pnpm@10.17.1+sha512.17c560fca4867ae9473a3899ad84a88334914f379be46d455cbf92e5cf4b39d34985d452d2583baf19967fa76cb5c17bc9e245529d0b98745721aa7200ecaf7a"
 }
