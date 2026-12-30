@@ -18,7 +18,7 @@ import {
   skillTypeForDailyPlanKind,
   skillTypeForHangingType,
 } from '../rating.ts';
-import type { DailyPlan } from '../../shared/dailyPlan.ts';
+import type { DailyPlan, DailyPlanAttemptInput } from '../../shared/dailyPlan.ts';
 import type { HangingAnswer } from '../../shared/hanging.ts';
 import { parseKind, summaryOf } from './serving.ts';
 import { validateAttempt, validateHangingAttempt } from './validation.ts';
@@ -32,6 +32,56 @@ export interface AttemptDeps {
   loadPlan: (userId: string, planDate: string, error?: PlanError) => Promise<DailyPlan>;
 }
 
+const handleMistakeRetry = async (
+  c: Context<Env>,
+  deps: AttemptDeps,
+  parsed: DailyPlanAttemptInput,
+  planError: PlanError,
+): Promise<Response> => {
+  const { db, config, fetch: fetchImpl, loadPlan } = deps;
+  const userId = c.get('user').id;
+  const retryId = parsed.retryId!;
+  const outcome = await db.transaction('write', async tx => {
+    const itemRes = await tx.execute({
+      sql: `SELECT kind, completed_at, result, puzzle_payload FROM daily_plan_items
+            WHERE user_id = ? AND plan_date = ? AND puzzle_id = ? FOR UPDATE`,
+      args: [userId, parsed.date, parsed.puzzleId],
+    });
+    const item = itemRes.rows[0];
+    if (!item) return { status: 404 as const, error: 'Plan item not found' };
+    if (item.kind !== 'reviewMistake' || item.completed_at == null || item.result !== 'failed')
+      return { status: 409 as const, error: 'Only failed game-mistake items can be retried' };
+
+    const existing = await tx.execute({
+      sql: 'SELECT user_id, puzzle_id FROM review_attempts WHERE id = ?',
+      args: [retryId],
+    });
+    if (existing.rows[0]) {
+      if (existing.rows[0].user_id !== userId || existing.rows[0].puzzle_id !== parsed.puzzleId)
+        return { status: 409 as const, error: 'Retry ID already used' };
+      return { status: 200 as const };
+    }
+
+    const [dbPuzzle] = await puzzlesByIds(tx, [parsed.puzzleId]);
+    const payload = parsePuzzlePayload(item.puzzle_payload == null ? undefined : String(item.puzzle_payload));
+    const puzzle = dbPuzzle ?? payload;
+    if (!puzzle) return { status: 500 as const, error: 'Puzzle missing from library' };
+    const moveError = validatePlayedMoves(puzzle.moves, parsed.result, parsed.moves, parsed.failedAtMove);
+    if (moveError) return { status: 422 as const, error: moveError };
+    const cardRes = await tx.execute({
+      sql: 'SELECT * FROM review_cards WHERE user_id = ? AND puzzle_id = ? FOR UPDATE',
+      args: [userId, parsed.puzzleId],
+    });
+    if (!cardRes.rows[0]) return { status: 404 as const, error: 'Review card not found' };
+    const prepared = prepareReviewAttempt(userId, cardRes.rows[0], parsed, Date.now(), retryId);
+    await tx.batch(prepared.statements, 'write');
+    return { status: 200 as const };
+  });
+  if (outcome.status !== 200) return c.json({ error: outcome.error }, outcome.status);
+  schedulePendingSubmissionFlush(db, config, fetchImpl, userId);
+  return c.json(summaryOf(await loadPlan(userId, parsed.date, planError)));
+};
+
 export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Promise<Response> => {
   const { db, config, fetch: fetchImpl, ensurePlan, loadPlan } = deps;
   const json = await readJsonBody(c);
@@ -41,6 +91,7 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
 
   const userId = c.get('user').id;
   const planError = await ensurePlan(userId, parsed.date);
+  if (parsed.retryId) return handleMistakeRetry(c, deps, parsed, planError);
   const itemRes = await db.execute({
     sql: `SELECT kind, completed_at, puzzle_payload FROM daily_plan_items
           WHERE user_id = ? AND plan_date = ? AND puzzle_id = ?`,

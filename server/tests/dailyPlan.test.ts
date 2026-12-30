@@ -872,30 +872,108 @@ describe('daily plan api', () => {
     const next = await getJson<DailyPlanNext>(app, cookie, `/api/daily-plan/next?date=${DATE}`);
     expect(next.puzzle).toMatchObject({ id: 'mistake-p1', kind: 'reviewMistake' });
 
-    const summary = await postJson<DailyPlanSummary>(app, cookie, '/api/daily-plan/attempts', {
+    const retry = {
       date: DATE,
       puzzleId: 'mistake-p1',
       durationMs: 1000,
       result: 'solved',
       movesPlayed: 1,
       moves: USER_MOVES,
+      retryId: '44f9d152-278e-4ab8-bde8-23b91c62332a',
+    };
+    const sendRetry = (body: unknown, asCookie = cookie) =>
+      app.request(
+        'http://localhost/api/daily-plan/attempts',
+        authed(asCookie, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+      );
+    expect((await sendRetry(retry)).status).toBe(409);
+    expect((await sendRetry({ ...retry, puzzleId: 'p1' })).status).toBe(409);
+    expect((await sendRetry({ ...retry, puzzleId: 'not-in-plan' })).status).toBe(404);
+    expect((await sendRetry({ ...retry, retryId: 'bad' })).status).toBe(422);
+
+    const summary = await postJson<DailyPlanSummary>(app, cookie, '/api/daily-plan/attempts', {
+      date: DATE,
+      puzzleId: 'mistake-p1',
+      durationMs: 1000,
+      result: 'failed',
+      movesPlayed: 0,
+      failedAtMove: 1,
+      moves: [],
     });
-    expect(summary.counts.reviewMistakes).toMatchObject({ total: 1, completed: 1, solved: 1 });
+    expect(summary.counts.reviewMistakes).toMatchObject({ total: 1, completed: 1, failed: 1 });
+    const failedCard = await db.execute(
+      `SELECT * FROM review_cards WHERE user_id = 'alice' AND puzzle_id = 'mistake-p1'`,
+    );
+    expect(Number(failedCard.rows[0].reps)).toBe(0);
+    expect(Number(failedCard.rows[0].lapses)).toBe(1);
+
+    await db.execute({
+      sql: 'INSERT INTO users (id, username, created_at, updated_at) VALUES (?, ?, ?, ?)',
+      args: ['bob', 'Bob', now, now],
+    });
+    const bobCookie = `liu_session=${await createSession(db, 'bob', 60_000)}`;
+    expect((await sendRetry(retry, bobCookie)).status).toBe(404);
+    expect((await sendRetry({ ...retry, moves: ['a8b8'] })).status).toBe(422);
+
+    const failedRetry = {
+      ...retry,
+      retryId: '44f9d152-278e-4ab8-bde8-23b91c62332b',
+      result: 'failed',
+      movesPlayed: 0,
+      moves: [],
+      failedAtMove: 1,
+    };
+    expect((await sendRetry(failedRetry)).status).toBe(200);
+    const failedRetryCard = await db.execute(
+      `SELECT * FROM review_cards WHERE user_id = 'alice' AND puzzle_id = 'mistake-p1'`,
+    );
+    expect(Number(failedRetryCard.rows[0].lapses)).toBe(2);
+    const responses = await Promise.all([sendRetry(retry), sendRetry(retry)]);
+    expect(responses.map(response => response.status)).toEqual([200, 200]);
+    for (const response of responses) {
+      const retried = await jsonOf<DailyPlanSummary>(response);
+      expect(retried.counts).toEqual(summary.counts);
+    }
 
     const card = await db.execute(
       `SELECT * FROM review_cards WHERE user_id = 'alice' AND puzzle_id = 'mistake-p1'`,
     );
     expect(Number(card.rows[0].due_at)).toBeGreaterThan(now + DAY_MS - 5000);
-    expect(Number(card.rows[0].reps)).toBe(2);
+    expect(Number(card.rows[0].reps)).toBe(1);
+    expect(Number(card.rows[0].lapses)).toBe(2);
+    expect(card.rows[0].last_result).toBe('solved');
+    const attempts = await db.execute(
+      `SELECT id, result FROM review_attempts WHERE user_id = 'alice' AND puzzle_id = 'mistake-p1'`,
+    );
+    expect(attempts.rows).toHaveLength(3);
+    expect(attempts.rows.map(row => row.result).sort()).toEqual(['failed', 'failed', 'solved']);
+    expect(attempts.rows.filter(row => row.id === retry.retryId)).toHaveLength(1);
+    const records = await db.execute({
+      sql: `SELECT (SELECT COUNT(*) FROM puzzles WHERE id = ?) AS puzzles,
+                   (SELECT COUNT(*) FROM review_cards WHERE user_id = ? AND puzzle_id = ?) AS cards`,
+      args: ['mistake-p1', 'alice', 'mistake-p1'],
+    });
+    expect(Number(records.rows[0].puzzles)).toBe(1);
+    expect(Number(records.rows[0].cards)).toBe(1);
 
     const refreshed = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
-    expect(refreshed.counts.reviewMistakes.completed).toBe(1);
+    expect(refreshed.counts).toEqual(summary.counts);
     expect(refreshed.items[0]).toMatchObject({
       puzzleId: 'mistake-p1',
       kind: 'reviewMistake',
       completed: true,
-      result: 'solved',
+      result: 'failed',
     });
+    await db.execute({
+      sql: `UPDATE daily_plan_items SET completed_at = ?, result = 'failed'
+            WHERE user_id = ? AND plan_date = ? AND puzzle_id = ?`,
+      args: [now, 'alice', DATE, 'p1'],
+    });
+    expect((await sendRetry({ ...retry, puzzleId: 'p1' })).status).toBe(409);
   });
 
   it('validates daily hanging answers, records completion once, and keeps answers server-side', async () => {

@@ -90,6 +90,7 @@ export const prepareReviewAttempt = (
   card: Row,
   parsed: ReviewAttemptInput,
   now: number,
+  attemptId: string = randomUUID(),
 ): { attemptId: string; schedule: ReviewSchedule; statements: SqlStatement[] } => {
   const schedule = nextSchedule(
     {
@@ -101,7 +102,6 @@ export const prepareReviewAttempt = (
     parsed.result,
     now,
   );
-  const attemptId = randomUUID();
   const statements: SqlStatement[] = [
     {
       sql: `INSERT INTO review_attempts (id, user_id, puzzle_id, started_at, duration_ms, result, moves_played, failed_at_move)

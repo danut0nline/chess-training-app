@@ -55,6 +55,7 @@ export class DailyPlanRunPage extends PuzzleRunCore {
   hangingLastMove?: [Key, Key];
   hangingDone = false;
   checkingVariationAnswer = false;
+  private retryId?: string;
 
   constructor(app: App) {
     super(app);
@@ -111,7 +112,10 @@ export class DailyPlanRunPage extends PuzzleRunCore {
         return;
       }
       if (next.done) this.stopTimer();
-      else this.beginPuzzle();
+      else {
+        this.retryId = undefined;
+        this.beginPuzzle();
+      }
     } catch (err) {
       if (!this.isActive) return;
       this.error = errorMessage(err);
@@ -413,6 +417,7 @@ export class DailyPlanRunPage extends PuzzleRunCore {
       result,
       movesPlayed: session.userMovesPlayed,
       moves: session.playedUserMoves(),
+      ...(this.retryId ? { retryId: this.retryId } : {}),
       ...(result === 'failed' ? { failedAtMove: session.userMovesPlayed + 1 } : {}),
     });
     if (!this.isActive) return;
@@ -422,6 +427,14 @@ export class DailyPlanRunPage extends PuzzleRunCore {
   protected fetchSubmissions = () => apiGet<LichessSubmissionSummary>('/submissions');
 
   protected retrySubmissionSync = () => apiPost<LichessSubmissionSummary>('/submissions/retry');
+
+  private retryMistake = () => {
+    if (this.paused || this.loading) return;
+    this.retryId = crypto.randomUUID();
+    this.beginPuzzle();
+    this.feedback = { kind: 'info', text: 'Tracked retry - this attempt updates your review schedule.' };
+    this.redraw();
+  };
 
   private hangingSolutionText = (ex: HangingExercise, answer?: HangingAnswer): string => {
     if (!answer) return 'Solution revealed.';
@@ -604,7 +617,11 @@ export class DailyPlanRunPage extends PuzzleRunCore {
       ]);
     if (this.phase === 'choice') {
       return h('div.d-flex.flex-wrap.gap-2', [
-        h('button.btn.btn-warning', { on: { click: this.retry } }, 'Retry'),
+        h(
+          'button.btn.btn-warning',
+          { on: { click: puzzle?.kind === 'reviewMistake' ? this.retryMistake : this.retry } },
+          puzzle?.kind === 'reviewMistake' ? 'Tracked retry' : 'Retry',
+        ),
         h('button.btn.btn-outline-secondary', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
         h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution'),
         analyze,
