@@ -144,6 +144,39 @@ describe('saveMistakePuzzles', () => {
     expect((await db.execute('SELECT id FROM puzzles')).rows).toHaveLength(1);
   });
 
+  it('keeps shared classification themes still used by another user', async () => {
+    const db = await createTestDb();
+    const source = { source: 'lichess' as const, sourceGameId: 'same', gameUrl: null };
+    const extract = (classification: 'mistake' | 'blunder') =>
+      extractMistakePuzzles(
+        source,
+        [
+          makeMove({
+            ply: 1,
+            san: 'e4',
+            uci: 'e2e4',
+            fenBefore: 'fen',
+            fenAfter: 'fen',
+            classification,
+            bestUci: 'd2d4',
+          }),
+        ],
+        'white',
+      );
+    const themes = async () =>
+      (
+        await db.execute({
+          sql: `SELECT theme FROM puzzle_themes WHERE puzzle_id = ? AND theme IN ('mistake', 'blunder') ORDER BY theme`,
+          args: [extract('mistake')[0]!.puzzleId],
+        })
+      ).rows.map(row => row.theme);
+    await saveMistakePuzzles(db, 'u1', extract('mistake'));
+    await saveMistakePuzzles(db, 'u2', extract('blunder'));
+    expect(await themes()).toEqual(['blunder', 'mistake']);
+    await saveMistakePuzzles(db, 'u2', extract('mistake'));
+    expect(await themes()).toEqual(['mistake']);
+  });
+
   it('inserts puzzle + review card idempotently', async () => {
     const db = await createTestDb();
     const moves: MoveAnalysis[] = [

@@ -30,6 +30,14 @@ const isMistake = (c: string): c is 'mistake' | 'blunder' => c === 'mistake' || 
 export const mistakePuzzleId = (source: MistakeSource, sourceGameId: string, ply: number): string =>
   `gm:${source}:${sourceGameId}:${ply}`;
 
+// Removes a game-mistake review card after its last plan use once reanalysis no longer derives it.
+export const orphanMistakeCardCleanupStatement = (userId: string, puzzleId: string) => ({
+  sql: `DELETE FROM review_cards
+        WHERE user_id = ? AND puzzle_id = ? AND puzzle_id LIKE 'gm:%'
+          AND NOT EXISTS (SELECT 1 FROM game_mistake_puzzles WHERE user_id = ? AND puzzle_id = ?)`,
+  args: [userId, puzzleId, userId, puzzleId],
+});
+
 export const chessComUserColor = (
   chessComUsername: string | null | undefined,
   whiteUsername: string,
@@ -106,10 +114,6 @@ export const saveMistakePuzzles = async (
       args: [p.puzzleId, 'gameMistake'],
     });
     statements.push({
-      sql: `DELETE FROM puzzle_themes WHERE puzzle_id = ? AND theme IN ('mistake', 'blunder')`,
-      args: [p.puzzleId],
-    });
-    statements.push({
       sql: `INSERT INTO puzzle_themes (puzzle_id, theme) VALUES (?, ?) ON CONFLICT DO NOTHING`,
       args: [p.puzzleId, p.classification],
     });
@@ -137,6 +141,16 @@ export const saveMistakePuzzles = async (
         p.puzzleId,
         now,
       ],
+    });
+    // puzzle_themes is global; keep a classification theme while any user's mistake row still uses it.
+    statements.push({
+      sql: `DELETE FROM puzzle_themes pt
+            WHERE pt.puzzle_id = ? AND pt.theme IN ('mistake', 'blunder')
+              AND NOT EXISTS (
+                SELECT 1 FROM game_mistake_puzzles gmp
+                WHERE gmp.puzzle_id = pt.puzzle_id AND gmp.classification = pt.theme
+              )`,
+      args: [p.puzzleId],
     });
     statements.push({
       sql: `INSERT INTO review_cards (user_id, puzzle_id, due_at, interval_days, ease, reps, lapses, last_result, created_at)
@@ -166,12 +180,32 @@ export const reconcileMistakePuzzles = async (
   const ids = puzzles.map(p => p.puzzleId);
   const retained = ids.length ? ` AND puzzle_id NOT IN (${ids.map(() => '?').join(', ')})` : '';
   const args = [userId, source.source, source.sourceGameId, ...ids];
+  const prefix = mistakePuzzleId(source.source, source.sourceGameId, 0).slice(0, -1);
+  const retainedCard = retained.replace('puzzle_id', 'rc.puzzle_id');
+  // Keep stale cards a daily plan can still attempt or retry; they are removed once solved
+  // (orphanMistakeCardCleanupStatement) or by a later reanalysis when no longer referenced.
   await tx.execute({
-    sql: `DELETE FROM review_cards WHERE user_id = ? AND puzzle_id IN (
-            SELECT puzzle_id FROM game_mistake_puzzles
-            WHERE user_id = ? AND source = ? AND source_game_id = ?${retained}
-          )`,
-    args: [userId, ...args],
+    sql: `DELETE FROM review_cards rc
+          WHERE rc.user_id = ?
+            AND (
+              rc.puzzle_id IN (
+                SELECT puzzle_id FROM game_mistake_puzzles
+                WHERE user_id = ? AND source = ? AND source_game_id = ?${retained}
+              )
+              OR (left(rc.puzzle_id, length(?)) = ?${retainedCard})
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM daily_plan_items i
+              WHERE i.user_id = rc.user_id AND i.puzzle_id = rc.puzzle_id
+                AND i.kind IN ('review', 'reviewMistake')
+                AND (
+                  i.completed_at IS NULL
+                  OR (
+                    i.kind = 'reviewMistake' AND i.result = 'failed' AND rc.last_result = 'failed'
+                  )
+                )
+            )`,
+    args: [userId, ...args, prefix, prefix, ...ids],
   });
   await tx.execute({
     sql: `DELETE FROM game_mistake_puzzles
