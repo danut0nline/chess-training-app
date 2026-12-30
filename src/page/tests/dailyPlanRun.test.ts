@@ -298,6 +298,61 @@ describe('DailyPlanRunPage', () => {
     expect(apiPost).not.toHaveBeenCalled();
   });
 
+  it('records each game-mistake retry without changing plan completion', async () => {
+    const failedPlan: DailyPlanSummary = {
+      ...summary,
+      counts: {
+        ...counts,
+        completed: 1,
+        failed: 1,
+        reviewMistakes: { total: 1, completed: 1, solved: 0, failed: 1 },
+      },
+    };
+    vi.mocked(apiPost).mockResolvedValue(failedPlan);
+    const page = await render({
+      ...nextReview,
+      puzzle: {
+        ...basePuzzle,
+        fen: '7k/5ppp/8/8/8/8/5PPP/4R1K1 w - - 1 2',
+        moves: 'e1e8',
+        kind: 'reviewMistake',
+        mode: 'normal',
+      },
+    });
+    page.onMove('e1' as Key, 'e7' as Key);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Tracked retry'));
+    expect(apiPost).toHaveBeenCalledWith(
+      '/attempts',
+      expect.objectContaining({ result: 'failed', puzzleId: 'p1' }),
+    );
+    const button = Array.from(document.querySelectorAll('button')).find(
+      candidate => candidate.textContent === 'Tracked retry',
+    )!;
+    button.click();
+    expect(document.body.textContent).toContain('Tracked retry - this attempt updates your review schedule.');
+    await vi.waitFor(() => expect(page.board?.state.movable.color).toBeTruthy());
+    page.onMove('e1' as Key, 'e7' as Key);
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalledTimes(2));
+    expect(apiPost).toHaveBeenLastCalledWith(
+      '/attempts',
+      expect.objectContaining({ result: 'failed', puzzleId: 'p1', retryId: expect.any(String) }),
+    );
+    const firstRetryId = (vi.mocked(apiPost).mock.calls[1][1] as { retryId: string }).retryId;
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Tracked retry'));
+    Array.from(document.querySelectorAll('button'))
+      .find(candidate => candidate.textContent === 'Tracked retry')!
+      .click();
+    await vi.waitFor(() => expect(page.board?.state.movable.color).toBeTruthy());
+    page.onMove('e1' as Key, 'e8' as Key);
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalledTimes(3));
+    expect(apiPost).toHaveBeenLastCalledWith(
+      '/attempts',
+      expect.objectContaining({ result: 'solved', puzzleId: 'p1', retryId: expect.any(String) }),
+    );
+    expect((vi.mocked(apiPost).mock.calls[2][1] as { retryId: string }).retryId).not.toBe(firstRetryId);
+    expect(page.next?.plan.counts).toEqual(failedPlan.counts);
+  });
+
   it('keeps the board orientation after solving and shows a loading overlay while the next puzzle loads', async () => {
     localStorage.setItem('puzzle-auto-next', 'true');
     vi.mocked(apiPost).mockResolvedValueOnce({

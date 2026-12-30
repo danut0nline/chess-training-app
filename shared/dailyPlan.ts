@@ -92,6 +92,7 @@ export interface DailyPlanNext {
 
 export interface DailyPlanAttemptInput extends PuzzleAttemptInput {
   date: string;
+  retryId?: string;
 }
 
 export const DAILY_PLAN_RANDOM_COUNT = 5;

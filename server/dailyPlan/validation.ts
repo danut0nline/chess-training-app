@@ -85,6 +85,12 @@ export const validateAttempt = (body: unknown): DailyPlanAttemptInput | { error:
   }
   const moves = parsePlayedMoves(b.moves);
   if (moves === undefined) return { error: 'moves must be a list of UCI moves' };
+  if (
+    b.retryId !== undefined &&
+    (typeof b.retryId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(b.retryId))
+  )
+    return { error: 'Invalid retryId' };
   return {
     date,
     puzzleId: b.puzzleId,
@@ -93,6 +99,7 @@ export const validateAttempt = (body: unknown): DailyPlanAttemptInput | { error:
     movesPlayed,
     ...(failedAtMove === undefined ? {} : { failedAtMove }),
     moves,
+    ...(typeof b.retryId === 'string' ? { retryId: b.retryId.toLowerCase() } : {}),
   };
 };
 
