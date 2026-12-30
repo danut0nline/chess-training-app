@@ -1,4 +1,5 @@
-import type { Db } from './db.ts';
+import { randomUUID } from 'node:crypto';
+import type { Db, Tx } from './db.ts';
 import type { MoveAnalysis } from '../shared/chesscomAnalysis.ts';
 
 export type MistakeSource = 'chesscom' | 'lichess';
@@ -86,7 +87,7 @@ export const extractMistakePuzzles = (
 };
 
 export const saveMistakePuzzles = async (
-  db: Db,
+  db: Pick<Db | Tx, 'batch'>,
   userId: string,
   puzzles: ExtractedMistakePuzzle[],
   now = Date.now(),
@@ -105,6 +106,10 @@ export const saveMistakePuzzles = async (
       args: [p.puzzleId, 'gameMistake'],
     });
     statements.push({
+      sql: `DELETE FROM puzzle_themes WHERE puzzle_id = ? AND theme IN ('mistake', 'blunder')`,
+      args: [p.puzzleId],
+    });
+    statements.push({
       sql: `INSERT INTO puzzle_themes (puzzle_id, theme) VALUES (?, ?) ON CONFLICT DO NOTHING`,
       args: [p.puzzleId, p.classification],
     });
@@ -112,9 +117,13 @@ export const saveMistakePuzzles = async (
       sql: `INSERT INTO game_mistake_puzzles
               (id, user_id, source, source_game_id, game_url, ply, classification, played_san, played_uci, best_uci, fen_before, puzzle_id, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id, source, source_game_id, ply) DO NOTHING`,
+            ON CONFLICT(user_id, source, source_game_id, ply) DO UPDATE SET
+              game_url = excluded.game_url, classification = excluded.classification,
+              played_san = excluded.played_san, played_uci = excluded.played_uci,
+              best_uci = excluded.best_uci, fen_before = excluded.fen_before,
+              puzzle_id = excluded.puzzle_id`,
       args: [
-        p.puzzleId,
+        randomUUID(),
         userId,
         p.source,
         p.sourceGameId,
@@ -145,4 +154,29 @@ export const saveMistakePuzzles = async (
     inserted += chunk.length;
   }
   return { inserted: puzzles.length };
+};
+
+export const reconcileMistakePuzzles = async (
+  tx: Tx,
+  userId: string,
+  source: GameMistakeSource,
+  puzzles: ExtractedMistakePuzzle[],
+  now: number,
+): Promise<void> => {
+  const ids = puzzles.map(p => p.puzzleId);
+  const retained = ids.length ? ` AND puzzle_id NOT IN (${ids.map(() => '?').join(', ')})` : '';
+  const args = [userId, source.source, source.sourceGameId, ...ids];
+  await tx.execute({
+    sql: `DELETE FROM review_cards WHERE user_id = ? AND puzzle_id IN (
+            SELECT puzzle_id FROM game_mistake_puzzles
+            WHERE user_id = ? AND source = ? AND source_game_id = ?${retained}
+          )`,
+    args: [userId, ...args],
+  });
+  await tx.execute({
+    sql: `DELETE FROM game_mistake_puzzles
+          WHERE user_id = ? AND source = ? AND source_game_id = ?${retained}`,
+    args,
+  });
+  await saveMistakePuzzles(tx, userId, puzzles, now);
 };

@@ -25,7 +25,11 @@ const parseBestMove = (line: string): string | null => {
 export class StockfishEngine {
   private worker: Worker;
   private ready: Promise<void>;
-  private current: { resolve: Resolver; score: Pick<EngineEval, 'cp' | 'mate'> | null } | null = null;
+  private current: {
+    resolve: Resolver;
+    reject: (error: Error) => void;
+    score: Pick<EngineEval, 'cp' | 'mate'> | null;
+  } | null = null;
   private waiters: Array<{
     test: (line: string) => boolean;
     resolve: () => void;
@@ -46,7 +50,7 @@ export class StockfishEngine {
     if (this.current) {
       const c = this.current;
       this.current = null;
-      c.resolve({ cp: c.score?.cp ?? null, mate: c.score?.mate ?? null, bestUci: null });
+      c.reject(err);
     }
     for (const w of this.waiters) w.reject(err);
     this.waiters = [];
@@ -99,8 +103,8 @@ export class StockfishEngine {
     this.send(`position fen ${fen}`);
     this.send('isready');
     await this.waitFor(l => l === 'readyok');
-    const result = new Promise<EngineEval>(resolve => {
-      this.current = { resolve, score: null };
+    const result = new Promise<EngineEval>((resolve, reject) => {
+      this.current = { resolve, reject, score: null };
     });
     this.send(`go depth ${depth}`);
     return result;

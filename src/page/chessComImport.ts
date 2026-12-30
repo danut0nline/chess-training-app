@@ -73,6 +73,11 @@ export class ChessComImportPage {
   private bgStopAfterCurrent = false;
   private bgFailedIds = new Set<string>();
   private bgSkipped = 0;
+  private forceQueue: ChessComImportedGame[] = [];
+  private forceTotal = 0;
+  private forceCompleted = 0;
+  private forceFailures: string[] = [];
+  private forceActive = false;
   private destroyed = false;
   private engine?: StockfishEngine;
 
@@ -204,6 +209,7 @@ export class ChessComImportPage {
     } finally {
       this.syncing = false;
       this.redraw();
+      void this.runBackgroundQueue();
     }
   };
 
@@ -237,10 +243,12 @@ export class ChessComImportPage {
     } finally {
       this.syncing = false;
       this.redraw();
+      void this.runBackgroundQueue();
     }
   };
 
-  private analyzeGame = async (game: ChessComImportedGame): Promise<boolean> => {
+  private analyzeGame = async (game: ChessComImportedGame, force = false): Promise<boolean> => {
+    const progress = force ? `Reanalysis ${this.forceCompleted + 1}/${this.forceTotal}: ` : '';
     this.bgStatus = `Analyzing ${game.whiteUsername} vs ${game.blackUsername}...`;
     this.redraw();
     const engine =
@@ -261,7 +269,7 @@ export class ChessComImportPage {
       const evals: EngineEval[] = [];
       const total = positions.length;
       for (let i = 0; i < total; i++) {
-        this.bgStatus = `Analyzing ${game.whiteUsername} vs ${game.blackUsername} (${i + 1}/${total})...`;
+        this.bgStatus = `${progress}Analyzing ${game.whiteUsername} vs ${game.blackUsername} (${i + 1}/${total})...`;
         this.redraw();
         const ev = await engine.evaluate(positions[i]!, DEFAULT_ANALYSIS_DEPTH);
         evals.push(ev);
@@ -273,6 +281,7 @@ export class ChessComImportPage {
         depth: DEFAULT_ANALYSIS_DEPTH,
         moves,
         summary,
+        ...(force ? { forceReanalysis: true } : {}),
       };
       const saveRes = await apiFetch(`/api/chesscom/games/${encodeURIComponent(game.id)}/analysis`, {
         method: 'POST',
@@ -293,24 +302,51 @@ export class ChessComImportPage {
     }
   };
 
+  forceReanalysis = () => {
+    if (this.destroyed || this.loading || this.syncing || this.forceActive || !this.games.length) return;
+    this.forceQueue = [...this.games];
+    this.forceTotal = this.forceQueue.length;
+    this.forceCompleted = 0;
+    this.forceFailures = [];
+    this.forceActive = true;
+    this.bgStatus = `Reanalysis queued: ${this.forceTotal} game(s). Keep this page open.`;
+    this.redraw();
+    void this.runBackgroundQueue();
+  };
+
   runBackgroundQueue = async () => {
     if (this.bgRunning || this.destroyed || this.syncing) return;
     const pending = () => this.games.find(g => !g.analyzedAt && g.pgn && !this.bgFailedIds.has(g.id));
-    if (!pending()) return;
+    if (!this.forceQueue.length && !pending()) return;
+    if (!this.forceActive) this.forceTotal = 0;
     this.bgRunning = true;
     this.bgStopAfterCurrent = false;
     this.error = undefined;
     this.redraw();
     try {
       while (!this.destroyed && !this.bgStopAfterCurrent) {
-        const next = pending();
+        const forced = this.forceQueue.length > 0;
+        const next = forced ? this.forceQueue.shift() : pending();
         if (!next) break;
         try {
-          await this.analyzeGame(next);
-        } catch {
-          // Skip games that cannot be analyzed and continue with the next one.
+          await this.analyzeGame(next, forced);
+          this.bgFailedIds.delete(next.id);
+        } catch (err) {
           this.bgFailedIds.add(next.id);
-          this.bgSkipped++;
+          this.engine?.destroy();
+          this.engine = undefined;
+          if (forced)
+            this.forceFailures.push(`${next.whiteUsername} vs ${next.blackUsername}: ${errorMessage(err)}`);
+          else this.bgSkipped++;
+        } finally {
+          if (forced) {
+            this.forceCompleted++;
+            if (!this.forceQueue.length) {
+              this.forceActive = false;
+              this.bgStatus = `Reanalysis complete: ${this.forceCompleted}/${this.forceTotal} processed, ${this.forceFailures.length} failed.`;
+              this.redraw();
+            }
+          }
         }
       }
     } finally {
@@ -320,13 +356,16 @@ export class ChessComImportPage {
       if (!this.destroyed) {
         const remaining = this.games.filter(g => !g.analyzedAt && !this.bgFailedIds.has(g.id)).length;
         const skipped = this.bgSkipped ? ` Skipped ${this.bgSkipped} game(s) with errors.` : '';
-        this.bgStatus = this.bgStopAfterCurrent
-          ? 'Background analysis paused.'
-          : remaining === 0
-            ? `Background analysis complete.${skipped}`
-            : skipped
-              ? `Background analysis paused.${skipped}`
-              : undefined;
+        this.bgStatus =
+          this.forceTotal && !this.forceActive
+            ? `Reanalysis complete: ${this.forceCompleted}/${this.forceTotal} processed, ${this.forceFailures.length} failed.`
+            : this.bgStopAfterCurrent
+              ? 'Background analysis paused.'
+              : remaining === 0
+                ? `Background analysis complete.${skipped}`
+                : skipped
+                  ? `Background analysis paused.${skipped}`
+                  : undefined;
         this.redraw();
       }
     }
@@ -380,6 +419,15 @@ export class ChessComImportPage {
           this.error ? h('div.alert.alert-danger.py-2', this.error) : undefined,
           this.status ? h('div.alert.alert-info.py-2', this.status) : undefined,
           this.bgStatus ? h('div.alert.alert-secondary.py-2', this.bgStatus) : undefined,
+          this.forceFailures.length
+            ? h('div.alert.alert-warning.py-2', [
+                h('p.mb-1', 'Reanalysis failures:'),
+                h(
+                  'ul.mb-0',
+                  this.forceFailures.map(failure => h('li', failure)),
+                ),
+              ])
+            : undefined,
 
           h('div.mb-3', [
             h(
@@ -417,7 +465,22 @@ export class ChessComImportPage {
               },
               this.loading ? 'Loading...' : 'Refresh list',
             ),
+            ' ',
+            h(
+              'button.btn.btn-outline-secondary.ms-2',
+              {
+                attrs: {
+                  type: 'button',
+                  ...(this.loading || this.syncing || this.forceActive || !this.games.length
+                    ? { disabled: 'disabled' }
+                    : {}),
+                },
+                on: { click: this.forceReanalysis },
+              },
+              'Force reanalysis of all games',
+            ),
           ]),
+          h('p.small.text-body-secondary', 'Reanalysis runs in this browser while this page stays open.'),
 
           this.loading
             ? h('p.text-body-secondary', 'Loading imported games...')

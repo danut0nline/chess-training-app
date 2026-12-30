@@ -5,6 +5,7 @@ import {
   chessComUserColor,
   mistakePuzzleId,
   saveMistakePuzzles,
+  reconcileMistakePuzzles,
 } from '../gameMistakes.ts';
 import { createTestDb } from './helpers/testDb.ts';
 import type { MoveAnalysis } from '../../shared/chesscomAnalysis.ts';
@@ -115,6 +116,34 @@ describe('game mistake extraction', () => {
 });
 
 describe('saveMistakePuzzles', () => {
+  it('reconciles one user without removing another user’s shared Lichess puzzle', async () => {
+    const db = await createTestDb();
+    const source = { source: 'lichess' as const, sourceGameId: 'same', gameUrl: 'https://lichess.org/same' };
+    const puzzles = extractMistakePuzzles(
+      source,
+      [
+        makeMove({
+          ply: 1,
+          san: 'e4',
+          uci: 'e2e4',
+          fenBefore: 'fen',
+          fenAfter: 'fen',
+          classification: 'mistake',
+          bestUci: 'd2d4',
+        }),
+      ],
+      'white',
+    );
+    await saveMistakePuzzles(db, 'u1', puzzles);
+    await saveMistakePuzzles(db, 'u2', puzzles);
+    await db.transaction(tx => reconcileMistakePuzzles(tx, 'u1', source, [], Date.now()));
+    const mistakes = await db.execute('SELECT user_id FROM game_mistake_puzzles');
+    const cards = await db.execute('SELECT user_id FROM review_cards');
+    expect(mistakes.rows).toEqual([{ user_id: 'u2' }]);
+    expect(cards.rows).toEqual([{ user_id: 'u2' }]);
+    expect((await db.execute('SELECT id FROM puzzles')).rows).toHaveLength(1);
+  });
+
   it('inserts puzzle + review card idempotently', async () => {
     const db = await createTestDb();
     const moves: MoveAnalysis[] = [
