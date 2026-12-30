@@ -2,20 +2,11 @@
 
 ## Token Efficiency (Required)
 
-Be mindful of token usage in all interactions. These defaults apply to every task and skill:
+Apply to every task and skill.
 
-- **RTK for shell commands**: prefix external commands with `rtk` (`rtk git status`, `rtk pnpm test`, `rtk tsc`, `rtk prettier --check .`, `rtk read <file>`, `rtk rg <pattern>`) and keep the prefix inside command chains (`rtk git add . && rtk git commit -m "msg"`). Do not prefix shell builtins or keywords (`cd`, `echo`, `export`, `test`, `[`, `read`, `printf`, `eval`, `source`). Programs without an RTK filter pass through unchanged, so prefixing is safe. If condensed output is unusable (empty when output was expected, garbled, or contradicts its exit code), rerun with `rtk bypass <cmd>`. The OpenCode RTK plugin also rewrites commands automatically; still prefer explicit `rtk` prefixes.
-- **Caveman for chat replies**: answer first, terse, no filler or narration. Use short sentences and bullets over prose; no greetings, recaps, or closers. Keep technical payload verbatim: code, commands, paths, numbers, errors. Never perform caveman ("me fix code"). Code, docs, issues, PRs, commits, and other persisted text stay clear, standard prose. Expand to plain sentences for security warnings, irreversible actions, or when compression could cause ambiguity; ask questions in full sentences.
-- **General discipline**: grep/glob before reading, read only needed file ranges, batch independent tool calls, and avoid repeating large outputs in chat.
-
-## Token & Context Efficiency
-
-- **Search before reading**: grep/search for symbols and line numbers first, then read only the relevant line range instead of whole files.
-- **Ignore noise**: never read lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`), build outputs (`dist/`, `build/`), minified files, or full logs unless explicitly requested.
-- **Targeted verification**: run only the specific test file or command relevant to the change during iteration; reserve the full suite for final verification.
-- **Output discipline**: do not echo back diffs, paste unchanged code, or summarize edits you just made. State only what changed and the verification result.
-- **Context hygiene**: batch independent tool calls in parallel. When delegating broad exploration to a sub-agent, return only a concise summary of findings and exact file:line references.
-- **Stop on drift**: if a command fails twice for the same reason, stop and report the exact error instead of retrying blindly.
+- **RTK for shell commands**: prefix external commands with `rtk` (`rtk git status`, `rtk pnpm test`, `rtk tsc`, `rtk prettier --check .`, `rtk read <file>`, `rtk rg <pattern>`) and keep the prefix inside chains (`rtk git add . && rtk git commit -m "msg"`). Do not prefix shell builtins/keywords (`cd`, `echo`, `export`, `test`, `[`, `read`, `printf`, `eval`, `source`). Programs without an RTK filter pass through unchanged. If condensed output is unusable (empty when output was expected, garbled, or contradicts its exit code), rerun with `rtk bypass <cmd>`. The OpenCode RTK plugin also rewrites commands automatically; still prefer explicit `rtk` prefixes.
+- **Caveman for chat replies**: answer first, terse, no filler/narration. Use short sentences/bullets; no greetings, recaps, or closers. Keep technical payload verbatim (code, commands, paths, numbers, errors). Never perform caveman ("me fix code"). Code, docs, issues, PRs, commits, and other persisted text stay clear, standard prose. Expand to plain sentences for security warnings, irreversible actions, or when compression could cause ambiguity; ask questions in full sentences.
+- **Context discipline**: grep/search for symbols and line numbers before reading; read only relevant ranges. Never read lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`), build outputs (`dist/`, `build/`), minified files, or full logs unless explicitly requested. During iteration run only the specific relevant test/command; reserve the full suite for final verification. Do not echo diffs, paste unchanged code, or summarize edits you just made—state only what changed and the verification result. Batch independent tool calls in parallel. When delegating broad exploration to a sub-agent, return only a concise summary and exact `file:line` references. If a command fails twice for the same reason, stop and report the exact error.
 
 ## Request-to-Issue Workflow
 
