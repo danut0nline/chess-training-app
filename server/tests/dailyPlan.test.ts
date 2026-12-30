@@ -1239,6 +1239,50 @@ describe('daily plan api', () => {
     expect(await cards('bob')).toEqual([unplanned]);
   });
 
+  it('keeps a stale game-mistake card until its last pending plan use is solved', async () => {
+    const { app, db, cookie } = await setup();
+    const now = Date.now();
+    const puzzleId = 'gm:chesscom:game-2:12';
+    const dates = [DATE, '2026-12-20'];
+    await addPuzzle(db, puzzleId, 1500, 'fork');
+    await addReviewCard(db, 'alice', puzzleId, now - 1000, now);
+    for (const date of dates) {
+      await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${date}`);
+      await db.execute({
+        sql: 'DELETE FROM daily_plan_items WHERE user_id = ? AND plan_date = ?',
+        args: ['alice', date],
+      });
+      await db.execute({
+        sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
+              VALUES (?, ?, 0, 'reviewMistake', ?)`,
+        args: ['alice', date, puzzleId],
+      });
+    }
+    const card = () =>
+      db.execute({
+        sql: 'SELECT 1 FROM review_cards WHERE user_id = ? AND puzzle_id = ?',
+        args: ['alice', puzzleId],
+      });
+    const solve = async (date: string) => {
+      await db.execute({
+        sql: 'UPDATE review_cards SET due_at = ? WHERE user_id = ? AND puzzle_id = ?',
+        args: [now - 1000, 'alice', puzzleId],
+      });
+      await postJson<DailyPlanSummary>(app, cookie, '/api/daily-plan/attempts', {
+        date,
+        puzzleId,
+        result: 'solved',
+        durationMs: 1000,
+        movesPlayed: 1,
+        moves: USER_MOVES,
+      });
+    };
+    await solve(dates[0]!);
+    expect((await card()).rows).toHaveLength(1);
+    await solve(dates[1]!);
+    expect((await card()).rows).toHaveLength(0);
+  });
+
   it('validates daily hanging answers, records completion once, and keeps answers server-side', async () => {
     const { app, db, cookie } = await setup();
     const plan = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);

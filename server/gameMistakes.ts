@@ -32,10 +32,21 @@ export const mistakePuzzleId = (source: MistakeSource, sourceGameId: string, ply
 
 // Removes a game-mistake review card after its last plan use once reanalysis no longer derives it.
 export const orphanMistakeCardCleanupStatement = (userId: string, puzzleId: string) => ({
-  sql: `DELETE FROM review_cards
-        WHERE user_id = ? AND puzzle_id = ? AND puzzle_id LIKE 'gm:%'
-          AND NOT EXISTS (SELECT 1 FROM game_mistake_puzzles WHERE user_id = ? AND puzzle_id = ?)`,
-  args: [userId, puzzleId, userId, puzzleId],
+  sql: `DELETE FROM review_cards rc
+        WHERE rc.user_id = ? AND rc.puzzle_id = ? AND rc.puzzle_id LIKE 'gm:%'
+          AND NOT EXISTS (
+            SELECT 1 FROM game_mistake_puzzles gmp WHERE gmp.user_id = rc.user_id AND gmp.puzzle_id = rc.puzzle_id
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM daily_plan_items i
+            WHERE i.user_id = rc.user_id AND i.puzzle_id = rc.puzzle_id
+              AND i.kind IN ('review', 'reviewMistake')
+              AND (
+                i.completed_at IS NULL
+                OR (i.kind = 'reviewMistake' AND i.result = 'failed' AND rc.last_result = 'failed')
+              )
+          )`,
+  args: [userId, puzzleId],
 });
 
 export const chessComUserColor = (
@@ -207,10 +218,23 @@ export const reconcileMistakePuzzles = async (
             )`,
     args: [userId, ...args, prefix, prefix, ...ids],
   });
-  await tx.execute({
+  const stale = await tx.execute<{ puzzle_id: string }>({
     sql: `DELETE FROM game_mistake_puzzles
-          WHERE user_id = ? AND source = ? AND source_game_id = ?${retained}`,
+          WHERE user_id = ? AND source = ? AND source_game_id = ?${retained}
+          RETURNING puzzle_id`,
     args,
   });
+  const staleIds = [...new Set(stale.rows.map(row => String(row.puzzle_id)))].filter(id =>
+    id.startsWith('gm:'),
+  );
+  // puzzle_themes is global; drop generated themes only once no user's mistake row references the puzzle.
+  if (staleIds.length)
+    await tx.execute({
+      sql: `DELETE FROM puzzle_themes pt
+            WHERE pt.puzzle_id IN (${staleIds.map(() => '?').join(', ')})
+              AND pt.theme IN ('gameMistake', 'mistake', 'blunder')
+              AND NOT EXISTS (SELECT 1 FROM game_mistake_puzzles gmp WHERE gmp.puzzle_id = pt.puzzle_id)`,
+      args: staleIds,
+    });
   await saveMistakePuzzles(tx, userId, puzzles, now);
 };

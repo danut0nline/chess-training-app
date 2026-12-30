@@ -177,6 +177,43 @@ describe('saveMistakePuzzles', () => {
     expect(await themes()).toEqual(['mistake']);
   });
 
+  it('removes generated themes from stale puzzles once no user references them', async () => {
+    const db = await createTestDb();
+    const source = { source: 'chesscom' as const, sourceGameId: 'shared', gameUrl: null };
+    const puzzles = extractMistakePuzzles(
+      source,
+      [
+        makeMove({
+          ply: 1,
+          san: 'e4',
+          uci: 'e2e4',
+          fenBefore: 'fen',
+          fenAfter: 'fen',
+          classification: 'blunder',
+          bestUci: 'd2d4',
+        }),
+      ],
+      'white',
+    );
+    const puzzleId = puzzles[0]!.puzzleId;
+    await saveMistakePuzzles(db, 'u1', puzzles);
+    await saveMistakePuzzles(db, 'u2', puzzles);
+    const themes = async () =>
+      (
+        await db.execute({
+          sql: 'SELECT theme FROM puzzle_themes WHERE puzzle_id = ? ORDER BY theme',
+          args: [puzzleId],
+        })
+      ).rows.map(row => row.theme);
+    await db.transaction(tx => reconcileMistakePuzzles(tx, 'u1', source, [], Date.now()));
+    expect(await themes()).toEqual(['blunder', 'gameMistake']);
+    await db.transaction(tx => reconcileMistakePuzzles(tx, 'u2', source, [], Date.now()));
+    expect(await themes()).toEqual([]);
+    expect(
+      (await db.execute({ sql: 'SELECT id FROM puzzles WHERE id = ?', args: [puzzleId] })).rows,
+    ).toHaveLength(1);
+  });
+
   it('inserts puzzle + review card idempotently', async () => {
     const db = await createTestDb();
     const moves: MoveAnalysis[] = [
