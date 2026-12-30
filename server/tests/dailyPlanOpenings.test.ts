@@ -35,6 +35,7 @@ const defaultSettings = (): DailyPlanSettings => ({
 
 async function setup(pgn = chapter('1. e4 {A current repertoire note.} e5 *')) {
   let unavailable = false;
+  let beforeStudyRead: (() => Promise<void>) | undefined;
   const db = await createTestDb();
   const config = loadConfig({ COOKIE_SECURE: 'false' });
   const token = 'daily-opening-token';
@@ -54,8 +55,10 @@ async function setup(pgn = chapter('1. e4 {A current repertoire note.} e5 *')) {
       return Response.json({
         [token]: { userId: 'alice', scopes: 'study:read,study:write' },
       });
-    if (url.pathname === '/api/study/study001.pgn')
+    if (url.pathname === '/api/study/study001.pgn') {
+      await beforeStudyRead?.();
       return unavailable ? new Response('unavailable', { status: 503 }) : new Response(pgn);
+    }
     throw new Error(`Unexpected remote path: ${url.pathname}`);
   };
   const app = createApp({ db, config, fetch: fetch as typeof globalThis.fetch });
@@ -76,6 +79,7 @@ async function setup(pgn = chapter('1. e4 {A current repertoire note.} e5 *')) {
     request,
     setPgn: (value: string) => (pgn = value),
     setUnavailable: () => (unavailable = true),
+    setStudyReadHook: (hook: () => Promise<void>) => (beforeStudyRead = hook),
   };
 }
 
@@ -85,6 +89,116 @@ const settingsRequest = (settings: Partial<DailyPlanSettings> = {}) => ({
 });
 
 describe('daily opening training', () => {
+  it('rejects grading a task after that task was skipped', async () => {
+    const { db, request } = await setup();
+    await request('/api/daily-plan/settings', 'POST', settingsRequest());
+    const next = (await request(`/api/daily-plan/next?date=${DATE}`).then(r => r.json())) as DailyPlanNext;
+    expect(
+      (
+        await request('/api/daily-plan/openings/skip', 'POST', {
+          date: DATE,
+          taskId: next.opening!.taskId,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await request(`/api/daily-plan/openings/${next.opening!.attemptId}/attempt`, 'POST', {
+          date: DATE,
+          uci: 'e2e4',
+        })
+      ).status,
+    ).toBe(409);
+    expect((await db.execute('SELECT * FROM repertoire_progress')).rows).toHaveLength(0);
+  });
+
+  it('serializes grading and a concurrent skip of the same captured task', async () => {
+    const { db, request, setStudyReadHook } = await setup();
+    await request('/api/daily-plan/settings', 'POST', settingsRequest());
+    const next = (await request(`/api/daily-plan/next?date=${DATE}`).then(r => r.json())) as DailyPlanNext;
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const reading = new Promise<void>(resolve => (entered = resolve));
+    setStudyReadHook(async () => {
+      entered();
+      await gate;
+    });
+    const grading = request(`/api/daily-plan/openings/${next.opening!.attemptId}/attempt`, 'POST', {
+      date: DATE,
+      uci: 'e2e4',
+    });
+    await reading;
+    const skipping = request('/api/daily-plan/openings/skip', 'POST', {
+      date: DATE,
+      taskId: next.opening!.taskId,
+    });
+    try {
+      expect(
+        await Promise.race([
+          skipping.then(() => 'finished'),
+          new Promise(resolve => setTimeout(() => resolve('blocked'), 100)),
+        ]),
+      ).toBe('blocked');
+    } finally {
+      release();
+    }
+    expect((await grading).status).toBe(200);
+    expect((await skipping).status).toBe(200);
+    expect((await db.execute('SELECT result FROM daily_plan_items WHERE position=0')).rows[0]?.result).toBe(
+      'solved',
+    );
+  });
+
+  it('replays a captured skip without consuming the next opening and rejects mismatched identity', async () => {
+    const { app, db, request, setPgn } = await setup(chapter('1. e4 e5 2. Nf3 Nc6 *'));
+    await request('/api/daily-plan/settings', 'POST', settingsRequest());
+    const rows = (await db.execute('SELECT task_id FROM daily_plan_openings ORDER BY position')).rows;
+    expect(rows).toHaveLength(2);
+    setPgn(chapter('1. d4 d5 *'));
+    const first = (await request(`/api/daily-plan/next?date=${DATE}`).then(r => r.json())) as DailyPlanNext;
+    const taskId = first.openingRecovery!.taskId;
+    expect(taskId).toBe(rows[0]!.task_id);
+    const trainer = (await request(`/api/daily-plan/openings/next?date=${DATE}`).then(r =>
+      r.json(),
+    )) as DailyPlanOpeningNext;
+    expect(trainer.openingRecovery?.taskId).toBe(taskId);
+    expect(
+      (await request('/api/daily-plan/openings/skip', 'POST', { date: '2026-12-29', taskId })).status,
+    ).toBe(409);
+    expect((await request('/api/daily-plan/openings/skip', 'POST', { date: DATE })).status).toBe(422);
+    await db.execute(
+      "INSERT INTO users (id, username, access_token, created_at, updated_at) VALUES ('bob', 'bob', '', 1, 1)",
+    );
+    const cookie = `liu_session=${await createSession(db, 'bob', 60_000)}`;
+    const other = await app.request('http://localhost/api/daily-plan/openings/skip', {
+      method: 'POST',
+      headers: { Cookie: cookie, 'X-Requested-With': 'fetch', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date: DATE, taskId }),
+    });
+    expect(other.status).toBe(409);
+    const [skip, replay] = await Promise.all([
+      request('/api/daily-plan/openings/skip', 'POST', { date: DATE, taskId }),
+      request('/api/daily-plan/openings/skip', 'POST', { date: DATE, taskId }),
+    ]);
+    expect(skip.status).toBe(200);
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject({ skipped: true });
+    const next = (await request(`/api/daily-plan/next?date=${DATE}`).then(r => r.json())) as DailyPlanNext;
+    expect(next.openingRecovery?.taskId).toBe(rows[1]!.task_id);
+    expect((await request('/api/daily-plan/openings/skip', 'POST', { date: DATE, taskId })).status).toBe(200);
+    const state = (
+      await db.execute('SELECT position, completed_at, result FROM daily_plan_items ORDER BY position')
+    ).rows;
+    expect(state[0]).toMatchObject({ result: 'skipped' });
+    expect(state[1]).toMatchObject({ completed_at: null, result: null });
+    await db.execute('DELETE FROM daily_plan_openings WHERE task_id=?', [taskId]);
+    expect((await request('/api/daily-plan/openings/skip', 'POST', { date: DATE, taskId })).status).toBe(409);
+    expect(
+      (await db.execute('SELECT completed_at FROM daily_plan_items WHERE position=1')).rows[0]?.completed_at,
+    ).toBeNull();
+  });
+
   it.each(['stale', 'unavailable'] as const)(
     'serves explicit recovery for an unstarted %s opening and permits the next unrelated task after skip',
     async failure => {
@@ -100,6 +214,7 @@ describe('daily opening training', () => {
         [DATE],
       );
       const before = (await db.execute('SELECT * FROM daily_plan_openings')).rows;
+      const taskId = String(before[0]!.task_id);
       if (failure === 'stale') setPgn(chapter('1. d4 d5 *'));
       else setUnavailable();
       for (let retry = 0; retry < 2; retry++) {
@@ -110,6 +225,7 @@ describe('daily opening training', () => {
           done: false,
           openingRecovery: {
             error: expect.stringMatching(failure === 'stale' ? /study changed/ : /request failed \(503\)/),
+            taskId,
           },
           plan: { counts: { total: 2, completed: 0 } },
         });
@@ -118,7 +234,7 @@ describe('daily opening training', () => {
       expect((await db.execute('SELECT * FROM daily_plan_openings')).rows).toEqual(before);
       expect((await db.execute('SELECT * FROM repertoire_training_attempts')).rows).toHaveLength(0);
       expect((await db.execute('SELECT * FROM repertoire_progress')).rows).toHaveLength(0);
-      const skip = await request('/api/daily-plan/openings/skip', 'POST', { date: DATE });
+      const skip = await request('/api/daily-plan/openings/skip', 'POST', { date: DATE, taskId });
       expect(skip.status).toBe(200);
       expect(await skip.json()).toMatchObject({ skipped: true });
       const next = (await request(`/api/daily-plan/next?date=${DATE}`).then(response =>
@@ -126,8 +242,8 @@ describe('daily opening training', () => {
       )) as DailyPlanNext;
       expect(next.puzzle).toMatchObject({ id: 'later', kind: 'rating' });
       expect(next.plan.counts).toMatchObject({ completed: 1, solved: 0, failed: 0 });
-      const repeated = await request('/api/daily-plan/openings/skip', 'POST', { date: DATE });
-      expect(repeated.status).toBe(409);
+      const repeated = await request('/api/daily-plan/openings/skip', 'POST', { date: DATE, taskId });
+      expect(repeated.status).toBe(200);
       expect(
         (await db.execute('SELECT completed_at FROM daily_plan_items WHERE position=1')).rows[0]
           ?.completed_at,
@@ -148,13 +264,24 @@ describe('daily opening training', () => {
     expect((await db.execute('SELECT study_revision FROM daily_plan_openings')).rows[0]?.study_revision).toBe(
       before,
     );
-    const refreshed = await request('/api/daily-plan/openings/refresh', 'POST', { date: DATE });
+    const refreshed = await request('/api/daily-plan/openings/refresh', 'POST', {
+      date: DATE,
+      taskId: stale.openingRecovery!.taskId,
+    });
     expect(refreshed.status).toBe(200);
     expect(await refreshed.json()).toMatchObject({ refreshed: true, skipped: false });
     const current = (await request(`/api/daily-plan/next?date=${DATE}`).then(response =>
       response.json(),
     )) as DailyPlanNext;
     expect(current.openingRecovery).toBeUndefined();
+    expect(
+      (
+        await request('/api/daily-plan/openings/skip', 'POST', {
+          date: DATE,
+          taskId: stale.openingRecovery!.taskId,
+        })
+      ).status,
+    ).toBe(409);
     expect(
       (await db.execute('SELECT study_revision FROM daily_plan_openings')).rows[0]?.study_revision,
     ).not.toBe(before);
@@ -168,6 +295,14 @@ describe('daily opening training', () => {
     });
     expect(graded.status).toBe(200);
     expect(await graded.json()).toMatchObject({ result: { outcome: 'correct' } });
+    const replay = await request('/api/daily-plan/openings/skip', 'POST', {
+      date: DATE,
+      taskId: current.opening!.taskId,
+    });
+    expect(replay.status).toBe(200);
+    expect((await db.execute('SELECT result FROM daily_plan_items WHERE position=0')).rows[0]?.result).toBe(
+      'failed',
+    );
   });
 
   it('defaults disabled at ten tasks, bounds the count, and requires a generated repertoire', async () => {
@@ -301,7 +436,10 @@ describe('daily opening training', () => {
     );
     expect(stale.status).toBe(409);
     expect(await stale.json()).toMatchObject({ code: 'conflict' });
-    const refresh = await request('/api/daily-plan/openings/refresh', 'POST', { date: DATE });
+    const refresh = await request('/api/daily-plan/openings/refresh', 'POST', {
+      date: DATE,
+      taskId: first.opening!.taskId,
+    });
     expect(refresh.status).toBe(200);
     expect(await refresh.json()).toMatchObject({ refreshed: true, skipped: false });
     const current = (await request(`/api/daily-plan/openings/next?date=${DATE}`).then(response =>

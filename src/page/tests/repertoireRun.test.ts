@@ -49,6 +49,26 @@ describe('opening training page', () => {
     vi.clearAllMocks();
   });
 
+  it('recovers the exact opening returned by the failing trainer request', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(
+      Response.json({ pending: 0, games: [], ineligible: 0, ineligibleGames: [] }),
+    );
+    vi.mocked(dailyPlanGet).mockResolvedValue({
+      task: null,
+      openingRecovery: { error: 'Study changed', taskId: 'original-task' },
+    } as never);
+    vi.mocked(dailyPlanPost).mockResolvedValue({ skipped: true } as never);
+    mount('2026-12-30', 'session-1');
+    await vi.waitFor(() => expect(button('Skip unavailable opening')).toBeTruthy());
+    button('Skip unavailable opening').click();
+    await vi.waitFor(() => expect(page).toHaveBeenCalledWith('/endpoint/daily-plan/run'));
+    expect(dailyPlanPost).toHaveBeenCalledWith('/openings/skip', {
+      date: '2026-12-30',
+      taskId: 'original-task',
+      sessionId: 'session-1',
+    });
+  });
+
   it('reveals escaped corrective notes after a legal incorrect move and only links HTTP URLs', async () => {
     vi.mocked(apiFetch).mockImplementation(async path => {
       if (path.endsWith('/status'))

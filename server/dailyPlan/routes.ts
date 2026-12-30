@@ -228,11 +228,12 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     const position = Number(row.position);
     if (kind === 'opening') {
       const task = await loadOpeningTask(userId, date, position, plan.counts.total);
+      if ('error' in task && !task.taskId) return c.json({ error: task.error }, 409);
       if ('error' in task)
         return c.json({
           done: false,
           plan,
-          openingRecovery: { error: task.error },
+          openingRecovery: { error: task.error!, taskId: task.taskId! },
         } satisfies DailyPlanNext);
       return c.json({ done: false, plan, opening: task });
     }
@@ -344,19 +345,33 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
         status: 409,
       };
     try {
-      const task = await withStudyService(db, config, fetchImpl, userId, service =>
-        openDailyPlanOpening(service, userId, openingReference(row), openingPosition(row), total),
-      );
-      await db.execute({
-        sql: `UPDATE daily_plan_openings SET attempt_id=?
-              WHERE user_id=? AND plan_date=? AND position=?`,
-        args: [task.attemptId, userId, date, position],
+      const task = await withStudyService(db, config, fetchImpl, userId, async service => {
+        const opened = await openDailyPlanOpening(
+          service,
+          userId,
+          openingReference(row),
+          openingPosition(row),
+          total,
+        );
+        const updated = await service.db.execute({
+          sql: `UPDATE daily_plan_openings SET attempt_id=?
+              WHERE user_id=? AND plan_date=? AND position=? AND task_id=?
+              AND EXISTS (SELECT 1 FROM daily_plan_items i WHERE i.user_id=? AND i.plan_date=?
+                          AND i.position=? AND i.completed_at IS NULL)`,
+          args: [opened.attemptId, userId, date, position, row.task_id, userId, date, position],
+        });
+        return updated.rowsAffected ? opened : null;
       });
-      return task;
+      if (!task) return { error: 'This opening task changed. Reload the daily plan.', status: 409 };
+      return { ...task, taskId: String(row.task_id) };
     } catch (error) {
       if (error instanceof StudyError)
-        return { error: error.message, code: error.code, status: error.status };
-      return { error: 'Opening training unavailable. Other daily sections remain available.', status: 502 };
+        return { error: error.message, code: error.code, status: error.status, taskId: String(row.task_id) };
+      return {
+        error: 'Opening training unavailable. Other daily sections remain available.',
+        status: 502,
+        taskId: String(row.task_id),
+      };
     }
   };
 
@@ -376,7 +391,13 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     const row = pending.rows[0];
     if (!row) return c.json({ task: null, plan } satisfies DailyPlanOpeningNext);
     const task = await loadOpeningTask(userId, date, Number(row.position), plan.counts.total);
-    if ('error' in task) return c.json(task, task.status as 409 | 502);
+    if ('error' in task && !task.taskId) return c.json({ error: task.error }, 409);
+    if ('error' in task)
+      return c.json({
+        task: null,
+        plan,
+        openingRecovery: { error: task.error!, taskId: task.taskId! },
+      } satisfies DailyPlanOpeningNext);
     return c.json({
       task,
       plan,
@@ -487,12 +508,14 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     const date = body?.date;
     if (typeof date !== 'string' || !isValidPlanDate(date))
       return c.json({ error: 'date must be YYYY-MM-DD' }, 422);
+    const taskId = body?.taskId;
+    if (typeof taskId !== 'string' || !taskId) return c.json({ error: 'taskId is required.' }, 422);
     const userId = c.get('user').id;
     const position = await db.execute({
-      sql: `SELECT position FROM daily_plan_items
-            WHERE user_id=? AND plan_date=? AND kind='opening' AND completed_at IS NULL
-            ORDER BY position LIMIT 1`,
-      args: [userId, date],
+      sql: `SELECT i.position FROM daily_plan_items i JOIN daily_plan_openings o
+            ON i.user_id=o.user_id AND i.plan_date=o.plan_date AND i.position=o.position
+            WHERE o.user_id=? AND o.plan_date=? AND o.task_id=? AND i.kind='opening' AND i.completed_at IS NULL`,
+      args: [userId, date, taskId],
     });
     if (!position.rows[0]) return c.json({ error: 'No pending daily opening task to refresh.' }, 409);
     try {
@@ -503,7 +526,10 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
         userId,
         date,
         Number(position.rows[0].position),
+        taskId,
       );
+      if (!refreshed.refreshed && !refreshed.skipped)
+        return c.json({ error: refreshed.error ?? 'This opening task changed.' }, 409);
       return c.json({ ...refreshed, plan: await loadFor(db, config, fetchImpl, userId, date) });
     } catch (error) {
       if (error instanceof StudyError)
@@ -524,16 +550,12 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     const date = body?.date;
     if (typeof date !== 'string' || !isValidPlanDate(date))
       return c.json({ error: 'date must be YYYY-MM-DD' }, 422);
+    const taskId = body?.taskId;
+    if (typeof taskId !== 'string' || !taskId) return c.json({ error: 'taskId is required.' }, 422);
     const userId = c.get('user').id;
-    const position = await db.execute({
-      sql: `SELECT position FROM daily_plan_items
-            WHERE user_id=? AND plan_date=? AND kind='opening' AND completed_at IS NULL
-            ORDER BY position LIMIT 1`,
-      args: [userId, date],
-    });
-    if (!position.rows[0]) return c.json({ error: 'No pending daily opening task to skip.' }, 409);
-    const skipped = await skipDailyPlanOpening(db, userId, date, Number(position.rows[0].position));
-    return c.json({ skipped, plan: await loadFor(db, config, fetchImpl, userId, date) });
+    const skipped = await skipDailyPlanOpening(db, userId, date, taskId);
+    if (skipped === 'missing') return c.json({ error: 'Daily opening task not found or changed.' }, 409);
+    return c.json({ skipped: true, plan: await loadFor(db, config, fetchImpl, userId, date) });
   });
 
   app.get('/puzzles/:puzzleId/game', async c => {

@@ -146,6 +146,7 @@ export class DailyPlanRunPage extends PuzzleRunCore {
         `/openings/${action}`,
         {
           date: this.planDate,
+          taskId: this.next.openingRecovery.taskId,
           ...(this.next.plan.sessionId ? { sessionId: this.next.plan.sessionId } : {}),
         },
       );

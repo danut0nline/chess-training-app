@@ -649,6 +649,9 @@ export const dailyPlanOpenings = pgTable(
     planDate: text('plan_date').notNull(),
     position: integer('position').notNull(),
     decisionKey: text('decision_key').notNull(),
+    taskId: text('task_id')
+      .notNull()
+      .default(sql`gen_random_uuid()::text`),
     color: text('color').notNull(),
     studyId: text('study_id').notNull(),
     chapterId: text('chapter_id').notNull(),
@@ -666,6 +669,7 @@ export const dailyPlanOpenings = pgTable(
       .onDelete('cascade')
       .onUpdate('cascade'),
     index('daily_plan_openings_decision').on(t.userId, t.decisionKey),
+    uniqueIndex('daily_plan_openings_task_id').on(t.taskId),
   ],
 );
 

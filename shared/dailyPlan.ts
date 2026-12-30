@@ -99,6 +99,7 @@ export interface DailyPlanOpeningReference {
 }
 
 export interface DailyPlanOpeningRun extends OpeningTask {
+  taskId: string;
   position: number;
   index: number;
   total: number;
@@ -107,6 +108,7 @@ export interface DailyPlanOpeningRun extends OpeningTask {
 export interface DailyPlanOpeningNext {
   task: DailyPlanOpeningRun | null;
   plan: DailyPlanSummary;
+  openingRecovery?: { error: string; taskId: string };
   error?: string;
   processingWarning?: string;
   unresolved?: OpeningSource[];
@@ -133,7 +135,7 @@ export interface DailyPlanNext {
   plan: DailyPlanSummary;
   puzzle?: DailyPlanRunPuzzle;
   opening?: DailyPlanOpeningRun;
-  openingRecovery?: { error: string };
+  openingRecovery?: { error: string; taskId: string };
   endgame?: {
     challengeId: string;
     position: number;

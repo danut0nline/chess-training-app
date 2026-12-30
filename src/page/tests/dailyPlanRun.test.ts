@@ -200,7 +200,10 @@ describe('DailyPlanRunPage', () => {
   const recovery: DailyPlanNext = {
     done: false,
     plan: { ...summary, sessionId: 'daily-session' },
-    openingRecovery: { error: 'The study changed. Refresh this daily-plan opening before continuing.' },
+    openingRecovery: {
+      error: 'The study changed. Refresh this daily-plan opening before continuing.',
+      taskId: 'stale-task',
+    },
   };
   const recoveryButton = (label: string) =>
     [...document.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === label)!;
@@ -222,6 +225,7 @@ describe('DailyPlanRunPage', () => {
     await vi.waitFor(() => expect(run.next?.puzzle?.id).toBe('r1'));
     expect(apiPost).toHaveBeenCalledExactlyOnceWith('/openings/skip', {
       date: run.planDate,
+      taskId: 'stale-task',
       sessionId: 'daily-session',
     });
     expect(document.body.textContent).not.toContain('The study changed');
@@ -266,6 +270,7 @@ describe('DailyPlanRunPage', () => {
     );
     expect(apiPost).toHaveBeenLastCalledWith('/openings/refresh', {
       date: run.planDate,
+      taskId: 'stale-task',
       sessionId: 'daily-session',
     });
   });
@@ -275,12 +280,27 @@ describe('DailyPlanRunPage', () => {
       if (path === '/submissions') return undefined as never;
       throw new Error('Puzzle missing from library');
     });
+
     new DailyPlanRunPage(app());
     await vi.waitFor(() => expect(document.body.textContent).toContain('Puzzle missing from library'));
     expect(recoveryButton('Refresh stale opening')).toBeUndefined();
     expect(recoveryButton('Skip unavailable opening')).toBeUndefined();
     expect(apiPost).not.toHaveBeenCalled();
     expect(page).not.toHaveBeenCalled();
+  });
+
+  it('keeps the captured recovery visible when a skip conflicts', async () => {
+    vi.mocked(apiGet).mockImplementation(
+      async path => (path === '/submissions' ? undefined : recovery) as never,
+    );
+    vi.mocked(apiPost).mockRejectedValue(new Error('Daily opening task not found or changed.'));
+    new DailyPlanRunPage(app());
+    await vi.waitFor(() => expect(recoveryButton('Skip unavailable opening')).toBeTruthy());
+    recoveryButton('Skip unavailable opening').click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('task not found or changed'));
+    expect(apiPost).toHaveBeenCalledWith('/openings/skip', expect.objectContaining({ taskId: 'stale-task' }));
+    expect(page).not.toHaveBeenCalled();
+    expect(recoveryButton('Skip unavailable opening').disabled).toBe(false);
   });
 
   it('records a solved review and advances to the summary', async () => {

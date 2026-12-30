@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { DailyPlanOpeningReference, DailyPlanOpeningRun } from '../../shared/dailyPlan.ts';
 import type { OpeningPriority } from '../../shared/repertoireTraining.ts';
 import type { Config } from '../config.ts';
@@ -219,7 +220,7 @@ export async function openDailyPlanOpening(
   position: number,
   total: number,
   now = Date.now(),
-): Promise<DailyPlanOpeningRun> {
+): Promise<Omit<DailyPlanOpeningRun, 'taskId'>> {
   const study = await service.read(reference.color);
   if (study.id !== reference.studyId || study.revision !== reference.studyRevision)
     throw new StudyError(
@@ -258,6 +259,7 @@ export async function refreshDailyPlanOpening(
   userId: string,
   planDate: string,
   position: number,
+  taskId: string,
 ): Promise<{ refreshed: boolean; skipped: boolean; error?: string }> {
   const currentRows = await db.execute<{
     decision_key: string;
@@ -266,8 +268,8 @@ export async function refreshDailyPlanOpening(
     sql: `SELECT o.decision_key, o.attempt_id
           FROM daily_plan_openings o
           JOIN daily_plan_items i ON i.user_id=o.user_id AND i.plan_date=o.plan_date AND i.position=o.position
-          WHERE o.user_id=? AND o.plan_date=? AND o.position=? AND i.kind='opening' AND i.completed_at IS NULL`,
-    args: [userId, planDate, position],
+          WHERE o.user_id=? AND o.plan_date=? AND o.position=? AND o.task_id=? AND i.kind='opening' AND i.completed_at IS NULL`,
+    args: [userId, planDate, position, taskId],
   });
   const current = currentRows.rows[0];
   if (!current) return { refreshed: false, skipped: false, error: 'This opening task is no longer pending.' };
@@ -281,19 +283,31 @@ export async function refreshDailyPlanOpening(
   const now = Date.now();
   if (!next) {
     if (result.errors.length) throw new StudyError(result.errors.join(' '), 'remote', 502);
-    await db.transaction('write', async tx => {
-      if (current.attempt_id)
+    const changed = await db.transaction('write', async tx => {
+      await tx.execute({ sql: 'SELECT pg_advisory_xact_lock(197, hashtext(?))', args: [userId] });
+      const locked = await tx.execute({
+        sql: `SELECT o.attempt_id FROM daily_plan_items i JOIN daily_plan_openings o
+              ON i.user_id=o.user_id AND i.plan_date=o.plan_date AND i.position=o.position
+              WHERE o.user_id=? AND o.plan_date=? AND o.position=? AND o.task_id=? AND i.completed_at IS NULL
+              FOR UPDATE OF i, o`,
+        args: [userId, planDate, position, taskId],
+      });
+      if (!locked.rows.length) return false;
+      if (locked.rows[0].attempt_id)
         await tx.execute({
           sql: `UPDATE repertoire_training_attempts SET superseded=1
                 WHERE user_id=? AND id=? AND outcome IS NULL`,
-          args: [userId, current.attempt_id],
+          args: [userId, locked.rows[0].attempt_id],
         });
       await tx.execute({
         sql: `UPDATE daily_plan_items SET completed_at=?, result='skipped'
               WHERE user_id=? AND plan_date=? AND position=? AND kind='opening' AND completed_at IS NULL`,
         args: [now, userId, planDate, position],
       });
+      return true;
     });
+    if (!changed)
+      return { refreshed: false, skipped: false, error: 'This opening task is no longer pending.' };
     return {
       refreshed: false,
       skipped: true,
@@ -302,12 +316,21 @@ export async function refreshDailyPlanOpening(
         : 'No current opening decisions are available; task skipped.',
     };
   }
-  await db.transaction('write', async tx => {
-    if (current.attempt_id)
+  const changed = await db.transaction('write', async tx => {
+    await tx.execute({ sql: 'SELECT pg_advisory_xact_lock(197, hashtext(?))', args: [userId] });
+    const locked = await tx.execute({
+      sql: `SELECT o.attempt_id FROM daily_plan_items i JOIN daily_plan_openings o
+            ON i.user_id=o.user_id AND i.plan_date=o.plan_date AND i.position=o.position
+            WHERE o.user_id=? AND o.plan_date=? AND o.position=? AND o.task_id=? AND i.completed_at IS NULL
+            FOR UPDATE OF i, o`,
+      args: [userId, planDate, position, taskId],
+    });
+    if (!locked.rows.length) return false;
+    if (locked.rows[0].attempt_id)
       await tx.execute({
         sql: `UPDATE repertoire_training_attempts SET superseded=1
               WHERE user_id=? AND id=? AND outcome IS NULL`,
-        args: [userId, current.attempt_id],
+        args: [userId, locked.rows[0].attempt_id],
       });
     await tx.execute({
       sql: `UPDATE daily_plan_items SET puzzle_id=?
@@ -316,7 +339,7 @@ export async function refreshDailyPlanOpening(
     });
     await tx.execute({
       sql: `UPDATE daily_plan_openings SET decision_key=?, color=?, study_id=?, chapter_id=?,
-              study_revision=?, decision_signature=?, priority=?, attempt_id=NULL
+              study_revision=?, decision_signature=?, priority=?, attempt_id=NULL, task_id=?
             WHERE user_id=? AND plan_date=? AND position=?`,
       args: [
         next.reference.decisionKey,
@@ -326,12 +349,15 @@ export async function refreshDailyPlanOpening(
         next.reference.studyRevision,
         next.reference.decisionSignature,
         next.reference.priority,
+        randomUUID(),
         userId,
         planDate,
         position,
       ],
     });
+    return true;
   });
+  if (!changed) return { refreshed: false, skipped: false, error: 'This opening task is no longer pending.' };
   return { refreshed: true, skipped: false };
 }
 
@@ -339,17 +365,21 @@ export async function skipDailyPlanOpening(
   db: Db,
   userId: string,
   planDate: string,
-  position: number,
-): Promise<boolean> {
-  const row = await db.execute<{ attempt_id: string | null }>({
-    sql: `SELECT o.attempt_id FROM daily_plan_openings o
+  taskId: string,
+): Promise<'skipped' | 'complete' | 'missing'> {
+  return db.transaction('write', async tx => {
+    await tx.execute({ sql: 'SELECT pg_advisory_xact_lock(197, hashtext(?))', args: [userId] });
+    const row = await tx.execute<{ attempt_id: string | null; position: number; completed_at: unknown }>({
+      sql: `SELECT o.attempt_id, i.position, i.completed_at FROM daily_plan_openings o
           JOIN daily_plan_items i ON i.user_id=o.user_id AND i.plan_date=o.plan_date AND i.position=o.position
-          WHERE o.user_id=? AND o.plan_date=? AND o.position=? AND i.kind='opening' AND i.completed_at IS NULL`,
-    args: [userId, planDate, position],
-  });
-  if (!row.rows[0]) return false;
-  await db.transaction('write', async tx => {
-    const attemptId = row.rows[0]!.attempt_id;
+          WHERE o.user_id=? AND o.plan_date=? AND o.task_id=? AND i.kind='opening'
+          FOR UPDATE OF i, o`,
+      args: [userId, planDate, taskId],
+    });
+    const item = row.rows[0];
+    if (!item) return 'missing';
+    if (item.completed_at != null) return 'complete';
+    const attemptId = item.attempt_id;
     if (attemptId)
       await tx.execute({
         sql: `UPDATE repertoire_training_attempts SET superseded=1
@@ -359,10 +389,10 @@ export async function skipDailyPlanOpening(
     await tx.execute({
       sql: `UPDATE daily_plan_items SET completed_at=?, result='skipped'
             WHERE user_id=? AND plan_date=? AND position=? AND kind='opening' AND completed_at IS NULL`,
-      args: [Date.now(), userId, planDate, position],
+      args: [Date.now(), userId, planDate, item.position],
     });
+    return 'skipped';
   });
-  return true;
 }
 
 export const openingReference = (row: Record<string, unknown>): DailyPlanOpeningReference => ({

@@ -6,6 +6,7 @@ import type { Dests, Key } from '@lichess-org/chessground/types';
 import { h, type VNode } from 'snabbdom';
 import page from 'page';
 import type { RepertoireColor } from '../../shared/repertoire';
+import type { DailyPlanOpeningNext } from '../../shared/dailyPlan';
 import type {
   OpeningHint,
   OpeningNext,
@@ -58,6 +59,7 @@ export class RepertoireRunPage {
   statusRequest = 0;
   dailyPlanDate?: string;
   dailyPlanSessionId?: string;
+  dailyOpeningTaskId?: string;
 
   constructor(app: App, dailyPlanDate?: string, dailyPlanSessionId?: string) {
     this.app = app;
@@ -121,6 +123,7 @@ export class RepertoireRunPage {
     this.result = undefined;
     this.pendingUci = undefined;
     this.promotion = undefined;
+    if (this.dailyPlanDate) this.dailyOpeningTaskId = undefined;
     this.syncBoard();
     this.redraw();
     try {
@@ -128,13 +131,13 @@ export class RepertoireRunPage {
       if (this.dailyPlanDate) {
         const query = new URLSearchParams({ date: this.dailyPlanDate });
         if (this.dailyPlanSessionId) query.set('sessionId', this.dailyPlanSessionId);
-        const next = await dailyPlanGet<{
-          task: OpeningTask | null;
-          error?: string;
-          processingWarning?: string;
-          unresolved?: OpeningSource[];
-        }>(`/openings/next?${query.toString()}`);
+        const next = await dailyPlanGet<DailyPlanOpeningNext>(`/openings/next?${query.toString()}`);
+        if (next.openingRecovery) {
+          this.dailyOpeningTaskId = next.openingRecovery.taskId;
+          throw new Error(next.openingRecovery.error);
+        }
         task = next.task;
+        this.dailyOpeningTaskId = next.task?.taskId;
         this.unresolved = next.unresolved ?? [];
         this.processingWarning = next.error ?? next.processingWarning ?? '';
         if (!task) {
@@ -281,15 +284,21 @@ export class RepertoireRunPage {
     );
 
   refreshDailyOpening = async () => {
-    if (!this.dailyPlanDate || this.busy) return;
+    if (!this.dailyPlanDate || !this.dailyOpeningTaskId || this.busy) return;
     this.busy = true;
     this.error = '';
     this.redraw();
     try {
-      await dailyPlanPost('/openings/refresh', {
-        date: this.dailyPlanDate,
-        ...(this.dailyPlanSessionId ? { sessionId: this.dailyPlanSessionId } : {}),
-      });
+      const result = await dailyPlanPost<{ refreshed?: boolean; skipped?: boolean; error?: string }>(
+        '/openings/refresh',
+        {
+          date: this.dailyPlanDate,
+          taskId: this.dailyOpeningTaskId,
+          ...(this.dailyPlanSessionId ? { sessionId: this.dailyPlanSessionId } : {}),
+        },
+      );
+      if (!result.refreshed && !result.skipped)
+        throw new Error(result.error ?? 'Opening refresh did not complete.');
       page('/endpoint/daily-plan/run');
     } catch (error) {
       this.error = error instanceof Error ? error.message : 'Could not refresh this opening.';
@@ -299,15 +308,17 @@ export class RepertoireRunPage {
   };
 
   skipDailyOpening = async () => {
-    if (!this.dailyPlanDate || this.busy) return;
+    if (!this.dailyPlanDate || !this.dailyOpeningTaskId || this.busy) return;
     this.busy = true;
     this.error = '';
     this.redraw();
     try {
-      await dailyPlanPost('/openings/skip', {
+      const result = await dailyPlanPost<{ skipped?: boolean }>('/openings/skip', {
         date: this.dailyPlanDate,
+        taskId: this.dailyOpeningTaskId,
         ...(this.dailyPlanSessionId ? { sessionId: this.dailyPlanSessionId } : {}),
       });
+      if (!result.skipped) throw new Error('Opening skip did not complete.');
       page('/endpoint/daily-plan/run');
     } catch (error) {
       this.error = error instanceof Error ? error.message : 'Could not skip this opening.';
@@ -414,7 +425,7 @@ export class RepertoireRunPage {
                 { attrs: { type: 'button', disabled: this.busy }, on: { click: () => void this.next() } },
                 'Refresh decision',
               ),
-              ...(this.dailyPlanDate
+              ...(this.dailyPlanDate && this.dailyOpeningTaskId
                 ? [
                     h(
                       'button.btn.btn-outline-primary.ms-2',
