@@ -133,6 +133,7 @@ export interface DailyPlanNext {
   plan: DailyPlanSummary;
   puzzle?: DailyPlanRunPuzzle;
   opening?: DailyPlanOpeningRun;
+  openingRecovery?: { error: string };
   endgame?: {
     challengeId: string;
     position: number;

@@ -34,6 +34,7 @@ const defaultSettings = (): DailyPlanSettings => ({
 });
 
 async function setup(pgn = chapter('1. e4 {A current repertoire note.} e5 *')) {
+  let unavailable = false;
   const db = await createTestDb();
   const config = loadConfig({ COOKIE_SECURE: 'false' });
   const token = 'daily-opening-token';
@@ -53,7 +54,8 @@ async function setup(pgn = chapter('1. e4 {A current repertoire note.} e5 *')) {
       return Response.json({
         [token]: { userId: 'alice', scopes: 'study:read,study:write' },
       });
-    if (url.pathname === '/api/study/study001.pgn') return new Response(pgn);
+    if (url.pathname === '/api/study/study001.pgn')
+      return unavailable ? new Response('unavailable', { status: 503 }) : new Response(pgn);
     throw new Error(`Unexpected remote path: ${url.pathname}`);
   };
   const app = createApp({ db, config, fetch: fetch as typeof globalThis.fetch });
@@ -68,7 +70,13 @@ async function setup(pgn = chapter('1. e4 {A current repertoire note.} e5 *')) {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-  return { app, db, request, setPgn: (value: string) => (pgn = value) };
+  return {
+    app,
+    db,
+    request,
+    setPgn: (value: string) => (pgn = value),
+    setUnavailable: () => (unavailable = true),
+  };
 }
 
 const settingsRequest = (settings: Partial<DailyPlanSettings> = {}) => ({
@@ -77,6 +85,91 @@ const settingsRequest = (settings: Partial<DailyPlanSettings> = {}) => ({
 });
 
 describe('daily opening training', () => {
+  it.each(['stale', 'unavailable'] as const)(
+    'serves explicit recovery for an unstarted %s opening and permits the next unrelated task after skip',
+    async failure => {
+      const { db, request, setPgn, setUnavailable } = await setup();
+      await request('/api/daily-plan/settings', 'POST', settingsRequest());
+      await db.execute(
+        `INSERT INTO puzzles (id, fen, moves, rating, game_url)
+         VALUES ('later','6k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1','g8h8 e1e8',1500,'https://lichess.org/abc12345')`,
+      );
+      await db.execute(
+        `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
+         VALUES ('alice', ?, 1, 'rating', 'later')`,
+        [DATE],
+      );
+      const before = (await db.execute('SELECT * FROM daily_plan_openings')).rows;
+      if (failure === 'stale') setPgn(chapter('1. d4 d5 *'));
+      else setUnavailable();
+      for (let retry = 0; retry < 2; retry++) {
+        const response = await request(`/api/daily-plan/next?date=${DATE}`);
+        expect(response.status).toBe(200);
+        const next = (await response.json()) as DailyPlanNext;
+        expect(next).toMatchObject({
+          done: false,
+          openingRecovery: {
+            error: expect.stringMatching(failure === 'stale' ? /study changed/ : /request failed \(503\)/),
+          },
+          plan: { counts: { total: 2, completed: 0 } },
+        });
+        expect(next.opening).toBeUndefined();
+      }
+      expect((await db.execute('SELECT * FROM daily_plan_openings')).rows).toEqual(before);
+      expect((await db.execute('SELECT * FROM repertoire_training_attempts')).rows).toHaveLength(0);
+      expect((await db.execute('SELECT * FROM repertoire_progress')).rows).toHaveLength(0);
+      const skip = await request('/api/daily-plan/openings/skip', 'POST', { date: DATE });
+      expect(skip.status).toBe(200);
+      expect(await skip.json()).toMatchObject({ skipped: true });
+      const next = (await request(`/api/daily-plan/next?date=${DATE}`).then(response =>
+        response.json(),
+      )) as DailyPlanNext;
+      expect(next.puzzle).toMatchObject({ id: 'later', kind: 'rating' });
+      expect(next.plan.counts).toMatchObject({ completed: 1, solved: 0, failed: 0 });
+      const repeated = await request('/api/daily-plan/openings/skip', 'POST', { date: DATE });
+      expect(repeated.status).toBe(409);
+      expect(
+        (await db.execute('SELECT completed_at FROM daily_plan_items WHERE position=1')).rows[0]
+          ?.completed_at,
+      ).toBeNull();
+    },
+  );
+
+  it('refreshes a stale unstarted reference only on request and hints and grades current study data', async () => {
+    const { db, request, setPgn } = await setup();
+    await request('/api/daily-plan/settings', 'POST', settingsRequest());
+    const before = (await db.execute('SELECT study_revision FROM daily_plan_openings')).rows[0]
+      ?.study_revision;
+    setPgn(chapter('1. d4 {Current d4 note.} d5 *'));
+    const stale = (await request(`/api/daily-plan/next?date=${DATE}`).then(response =>
+      response.json(),
+    )) as DailyPlanNext;
+    expect(stale.openingRecovery?.error).toContain('study changed');
+    expect((await db.execute('SELECT study_revision FROM daily_plan_openings')).rows[0]?.study_revision).toBe(
+      before,
+    );
+    const refreshed = await request('/api/daily-plan/openings/refresh', 'POST', { date: DATE });
+    expect(refreshed.status).toBe(200);
+    expect(await refreshed.json()).toMatchObject({ refreshed: true, skipped: false });
+    const current = (await request(`/api/daily-plan/next?date=${DATE}`).then(response =>
+      response.json(),
+    )) as DailyPlanNext;
+    expect(current.openingRecovery).toBeUndefined();
+    expect(
+      (await db.execute('SELECT study_revision FROM daily_plan_openings')).rows[0]?.study_revision,
+    ).not.toBe(before);
+    const hint = await request(`/api/daily-plan/openings/${current.opening!.attemptId}/hint`, 'POST', {
+      date: DATE,
+    });
+    expect(await hint.json()).toMatchObject({ moves: [{ san: 'd4', notes: ['Current d4 note.'] }] });
+    const graded = await request(`/api/daily-plan/openings/${current.opening!.attemptId}/attempt`, 'POST', {
+      date: DATE,
+      uci: 'd2d4',
+    });
+    expect(graded.status).toBe(200);
+    expect(await graded.json()).toMatchObject({ result: { outcome: 'correct' } });
+  });
+
   it('defaults disabled at ten tasks, bounds the count, and requires a generated repertoire', async () => {
     const db = await createTestDb();
     expect(await getSettings(db, 'alice')).toMatchObject({ openingEnabled: false, openingCount: 10 });

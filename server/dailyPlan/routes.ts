@@ -228,7 +228,12 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     const position = Number(row.position);
     if (kind === 'opening') {
       const task = await loadOpeningTask(userId, date, position, plan.counts.total);
-      if ('error' in task) return c.json(task, task.status as 409 | 502);
+      if ('error' in task)
+        return c.json({
+          done: false,
+          plan,
+          openingRecovery: { error: task.error },
+        } satisfies DailyPlanNext);
       return c.json({ done: false, plan, opening: task });
     }
     if (kind === 'hanging') {

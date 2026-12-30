@@ -39,8 +39,11 @@
       <li>
         Daily opening items store study/chapter/decision/revision references only. The trainer reads current
         Lichess study content when you begin; a direct study edit or deletion makes the task stale rather than
-        grading an old move. Choose <strong>Refresh stale opening</strong> explicitly to replace it, or skip
-        it if current study content is unavailable.
+        grading an old move. If the task is stale or unavailable before training starts, the Daily plan runner
+        displays the error and recovery controls without handing off to the trainer. Choose
+        <strong>Refresh stale opening</strong> explicitly to load the current study reference, or
+        <strong>Skip unavailable opening</strong> to continue with the next pending daily task. Neither action
+        marks an opening as solved; failed refreshes keep the error visible.
       </li>
       <li>
         Opening training uses the existing server-graded review schedule and does not submit a Lichess puzzle

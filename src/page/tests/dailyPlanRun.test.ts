@@ -197,6 +197,92 @@ describe('DailyPlanRunPage', () => {
     vi.restoreAllMocks();
   });
 
+  const recovery: DailyPlanNext = {
+    done: false,
+    plan: { ...summary, sessionId: 'daily-session' },
+    openingRecovery: { error: 'The study changed. Refresh this daily-plan opening before continuing.' },
+  };
+  const recoveryButton = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === label)!;
+
+  it('shows stale opening recovery in the normal daily UI and skips to an unrelated puzzle', async () => {
+    vi.mocked(apiGet).mockImplementation(
+      async path => (path === '/submissions' ? undefined : recovery) as never,
+    );
+    vi.mocked(apiPost).mockResolvedValue({ skipped: true } as never);
+    const run = new DailyPlanRunPage(app());
+    await vi.waitFor(() => expect(recoveryButton('Skip unavailable opening')).toBeTruthy());
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('The study changed');
+    expect(recoveryButton('Refresh stale opening')).toBeTruthy();
+    expect(page).not.toHaveBeenCalled();
+    expect(apiPost).not.toHaveBeenCalled();
+    expect(run.session).toBeUndefined();
+    vi.mocked(apiGet).mockResolvedValue(nextRating as never);
+    recoveryButton('Skip unavailable opening').click();
+    await vi.waitFor(() => expect(run.next?.puzzle?.id).toBe('r1'));
+    expect(apiPost).toHaveBeenCalledExactlyOnceWith('/openings/skip', {
+      date: run.planDate,
+      sessionId: 'daily-session',
+    });
+    expect(document.body.textContent).not.toContain('The study changed');
+    expect(document.querySelector('.cg-wrap')).toBeTruthy();
+  });
+
+  it('keeps recovery errors visible after a failed explicit refresh, then hands off current data', async () => {
+    vi.mocked(apiGet).mockImplementation(
+      async path => (path === '/submissions' ? undefined : recovery) as never,
+    );
+    vi.mocked(apiPost)
+      .mockRejectedValueOnce(new Error('Study unavailable; try again.'))
+      .mockResolvedValueOnce({
+        refreshed: false,
+        skipped: false,
+        error: 'This opening task is no longer pending.',
+      } as never);
+    const run = new DailyPlanRunPage(app());
+    await vi.waitFor(() => expect(recoveryButton('Refresh stale opening')).toBeTruthy());
+    recoveryButton('Refresh stale opening').click();
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain('Study unavailable'),
+    );
+    expect(recoveryButton('Skip unavailable opening').disabled).toBe(false);
+    expect(page).not.toHaveBeenCalled();
+    recoveryButton('Refresh stale opening').click();
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain('no longer pending'),
+    );
+    expect(page).not.toHaveBeenCalled();
+    vi.mocked(apiPost).mockResolvedValue({ refreshed: true } as never);
+    vi.mocked(apiGet).mockResolvedValue({
+      done: false,
+      plan: recovery.plan,
+      opening: { attemptId: 'current-attempt' },
+    } as never);
+    recoveryButton('Refresh stale opening').click();
+    await vi.waitFor(() =>
+      expect(page).toHaveBeenCalledWith(
+        `/endpoint/repertoire/run?dailyPlanDate=${run.planDate}&sessionId=daily-session`,
+      ),
+    );
+    expect(apiPost).toHaveBeenLastCalledWith('/openings/refresh', {
+      date: run.planDate,
+      sessionId: 'daily-session',
+    });
+  });
+
+  it('does not offer opening recovery for unrelated daily API errors', async () => {
+    vi.mocked(apiGet).mockImplementation(async path => {
+      if (path === '/submissions') return undefined as never;
+      throw new Error('Puzzle missing from library');
+    });
+    new DailyPlanRunPage(app());
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Puzzle missing from library'));
+    expect(recoveryButton('Refresh stale opening')).toBeUndefined();
+    expect(recoveryButton('Skip unavailable opening')).toBeUndefined();
+    expect(apiPost).not.toHaveBeenCalled();
+    expect(page).not.toHaveBeenCalled();
+  });
+
   it('records a solved review and advances to the summary', async () => {
     localStorage.setItem('puzzle-auto-next', 'true');
     const after: DailyPlanSummary = {
