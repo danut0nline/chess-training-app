@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Daily plan sessions</title>
+    <style>
+      body {
+        max-width: 48rem;
+        margin: 2rem auto;
+        padding: 0 1rem;
+        font-family: sans-serif;
+        line-height: 1.5;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Daily plan sessions</h1>
+    <p>
+      After finishing a daily plan, choose <strong>New session</strong> to generate another plan for the same
+      local day using your current settings and game-weakness recommendations.
+    </p>
+    <ul>
+      <li>Finish all current tasks first. An unfinished plan is never discarded.</li>
+      <li>
+        Previous session results remain available under <strong>Session history</strong>. Attempt records and
+        generated hanging exercises are preserved.
+      </li>
+      <li>
+        A fresh session may include the same puzzles when the available due-review or puzzle pool is limited.
+      </li>
+      <li>The weekly endgame retains its existing weekly completion behavior.</li>
+      <li>
+        A runner from an older session cannot submit results to the new session. Return to Daily plan and
+        refresh when a session-change message appears.
+      </li>
+    </ul>
+    <h2>Deployment</h2>
+    <p>Apply migration <code>0014_daily_plan_sessions</code> before using this feature.</p>
+  </body>
+</html>

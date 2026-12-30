@@ -21,11 +21,51 @@ import { getEndgameChallenge } from '../endgameRepository.ts';
 import { resetUnattemptedWeeklyEndgame } from './endgame.ts';
 import { selectPlanReviews } from './reviews.ts';
 import type { PlanError } from './types.ts';
+import { dailyPlanSessionRoutes } from './sessions.ts';
 
 export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fetch }): Hono<Env> {
   const { db, config, fetch: fetchImpl } = deps;
   const app = new Hono<Env>();
   app.use('*', requireUser(db));
+  app.use('*', async (c, next) => {
+    const mutable =
+      c.req.method === 'POST' &&
+      ['/attempts', '/hanging-attempts', '/settings'].some(path => c.req.path.endsWith(path));
+    const readingNext = c.req.method === 'GET' && c.req.path.endsWith('/next');
+    if (mutable || readingNext) {
+      let date: unknown = c.req.query('date');
+      let sessionId: unknown = c.req.query('sessionId');
+      if (mutable) {
+        const guard = requireFetchHeader(c);
+        if (guard) return guard;
+        const json = await readJsonBody(c);
+        if ('response' in json) return json.response;
+        if (json.body && typeof json.body === 'object' && !Array.isArray(json.body)) {
+          const body = json.body as Record<string, unknown>;
+          date = body.date;
+          sessionId = body.sessionId;
+        }
+      }
+      if (typeof date === 'string' && isValidPlanDate(date)) {
+        const result = await db.execute({
+          sql: `SELECT session_id, EXISTS (
+                  SELECT 1 FROM daily_plan_session_history h
+                  WHERE h.user_id = p.user_id AND h.plan_date = p.plan_date
+                ) AS has_history FROM daily_plans p WHERE user_id = ? AND plan_date = ?`,
+          args: [c.get('user').id, date],
+        });
+        const plan = result.rows[0];
+        if (
+          plan &&
+          ((sessionId !== undefined && sessionId !== plan.session_id) ||
+            (mutable && sessionId === undefined && plan.has_history))
+        )
+          return c.json({ error: 'Daily plan session changed. Return to Daily plan and refresh.' }, 409);
+      }
+    }
+    await next();
+  });
+  app.route('/sessions', dailyPlanSessionRoutes(deps));
 
   const attemptDeps: AttemptDeps = {
     db,

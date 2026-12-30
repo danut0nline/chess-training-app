@@ -99,6 +99,13 @@
       "when": 1798340183000,
       "tag": "0013_daily_plan_mistake_explanation",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798617600000,
+      "tag": "0014_daily_plan_sessions",
+      "breakpoints": true
     }
   ]
 }

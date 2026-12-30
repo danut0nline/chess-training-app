@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
   doublePrecision,
@@ -318,6 +319,9 @@ export const dailyPlans = pgTable(
     userId: text('user_id').notNull(),
     planDate: text('plan_date').notNull(),
     puzzleRating: integer('puzzle_rating'),
+    sessionId: text('session_id')
+      .notNull()
+      .default(sql`gen_random_uuid()::text`),
     ratingMin: integer('rating_min'),
     ratingMax: integer('rating_max'),
     hangingReady: integer('hanging_ready').notNull().default(0),
@@ -328,6 +332,19 @@ export const dailyPlans = pgTable(
     updatedAt: epochMs('updated_at').notNull(),
   },
   t => [primaryKey({ columns: [t.userId, t.planDate] })],
+);
+
+export const dailyPlanSessionHistory = pgTable(
+  'daily_plan_session_history',
+  {
+    userId: text('user_id').notNull(),
+    planDate: text('plan_date').notNull(),
+    sessionId: text('session_id').notNull(),
+    planJson: text('plan_json').notNull(),
+    hangingJson: text('hanging_json').notNull(),
+    archivedAt: epochMs('archived_at').notNull(),
+  },
+  t => [primaryKey({ columns: [t.userId, t.planDate, t.sessionId] })],
 );
 
 export const dailyPlanSettings = pgTable('daily_plan_settings', {

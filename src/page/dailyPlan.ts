@@ -12,6 +12,7 @@ import {
   localPlanDate,
   type DailyPlan,
   type DailyPlanSettings,
+  type DailyPlanSessionHistory,
 } from '../../shared/dailyPlan';
 import { ENDGAME_GENERATED_MATERIAL_FAMILIES, formatEndgameMaterialFamily } from '../../shared/endgame';
 
@@ -41,6 +42,11 @@ export class DailyPlanPage {
   settings?: DailyPlanSettings;
   settingsOpen = false;
   savingSettings = false;
+  startingSession = false;
+  sessionRequestId?: string;
+  history?: DailyPlan[];
+  historyOpen = false;
+  historyHasMore = false;
 
   constructor(app: App) {
     this.app = app;
@@ -54,6 +60,7 @@ export class DailyPlanPage {
     this.date = localPlanDate();
     try {
       this.plan = await apiGet<DailyPlan>(`/overview?date=${encodeURIComponent(this.date)}`);
+      this.sessionRequestId = undefined;
       this.settings = this.plan.settings;
     } catch (err) {
       this.error = errorMessage(err);
@@ -62,6 +69,49 @@ export class DailyPlanPage {
   };
 
   start = () => page('/endpoint/daily-plan/run');
+
+  startNewSession = async () => {
+    if (!this.plan || this.startingSession) return;
+    this.startingSession = true;
+    this.error = undefined;
+    this.sessionRequestId ??= crypto.randomUUID();
+    this.redraw();
+    try {
+      this.plan = await apiPost<DailyPlan>('/sessions', {
+        date: this.plan.date,
+        sessionId: this.plan.sessionId,
+        requestId: this.sessionRequestId,
+      });
+      this.settings = this.plan.settings;
+      this.sessionRequestId = undefined;
+      if (this.historyOpen) await this.loadHistory();
+    } catch (err) {
+      this.error = errorMessage(err);
+    } finally {
+      this.startingSession = false;
+      this.redraw();
+    }
+  };
+
+  loadHistory = async (append = false) => {
+    try {
+      const offset = append ? (this.history?.length ?? 0) : 0;
+      const result = await apiGet<DailyPlanSessionHistory>(
+        `/sessions?date=${encodeURIComponent(this.plan?.date ?? this.date)}&offset=${offset}`,
+      );
+      this.history = append ? [...(this.history ?? []), ...result.sessions] : result.sessions;
+      this.historyHasMore = result.hasMore;
+    } catch (err) {
+      this.error = errorMessage(err);
+    }
+    this.redraw();
+  };
+
+  toggleHistory = async () => {
+    this.historyOpen = !this.historyOpen;
+    if (this.historyOpen) await this.loadHistory();
+    this.redraw();
+  };
 
   toggleSettings = () => {
     this.settingsOpen = !this.settingsOpen;
@@ -110,6 +160,7 @@ export class DailyPlanPage {
     try {
       const result = await apiPost<{ plan: DailyPlan; appliedToCurrentPlan: boolean }>('/settings', {
         date: this.plan.date,
+        ...(this.plan.sessionId ? { sessionId: this.plan.sessionId } : {}),
         settings: this.settings,
       });
       this.plan = result.plan;
@@ -230,6 +281,27 @@ export class DailyPlanPage {
               'Refresh',
             ),
             h(
+              'button.btn.btn-outline-primary',
+              {
+                attrs: {
+                  type: 'button',
+                  ...(pending || !counts.total || plan.randomError || this.startingSession || !plan.sessionId
+                    ? { disabled: 'disabled' }
+                    : {}),
+                },
+                on: { click: this.startNewSession },
+              },
+              this.startingSession ? 'Starting new session...' : 'New session',
+            ),
+            h(
+              'button.btn.btn-outline-secondary',
+              {
+                attrs: { type: 'button', 'aria-expanded': this.historyOpen ? 'true' : 'false' },
+                on: { click: this.toggleHistory },
+              },
+              this.historyOpen ? 'Hide sessions' : 'Session history',
+            ),
+            h(
               'button.btn.btn-outline-secondary',
               {
                 attrs: {
@@ -245,9 +317,51 @@ export class DailyPlanPage {
               ],
             ),
           ]),
+          h(
+            'p.small.text-body-secondary.mt-2.mb-0',
+            'Finish the current plan to start a fresh session. Previous sessions and attempts are preserved; some due puzzles may appear again.',
+          ),
         ]),
       ]),
       this.settingsOpen ? this.renderSettings(plan) : undefined,
+      this.historyOpen
+        ? h('section.card.mb-4', [
+            h('div.card-body', [
+              h('h2.h5', 'Previous sessions'),
+              this.history
+                ? this.history.length
+                  ? h(
+                      'div',
+                      this.history.map(session =>
+                        h('details.mb-2', { key: session.sessionId }, [
+                          h(
+                            'summary',
+                            `${new Date(session.createdAt).toLocaleTimeString()}: ${session.counts.completed}/${session.counts.total} complete, ${session.counts.solved} solved, ${session.counts.failed} failed`,
+                          ),
+                          h(
+                            'ul',
+                            session.items.map(item =>
+                              h('li', `${item.kind}: ${item.puzzleId} (${item.result ?? 'unfinished'})`),
+                            ),
+                          ),
+                        ]),
+                      ),
+                    )
+                  : h('p', 'No previous sessions for today.')
+                : h('p', { attrs: { role: 'status' } }, 'Loading sessions...'),
+              this.historyHasMore
+                ? h(
+                    'button.btn.btn-outline-secondary',
+                    {
+                      attrs: { type: 'button' },
+                      on: { click: () => this.loadHistory(true) },
+                    },
+                    'Load older sessions',
+                  )
+                : undefined,
+            ]),
+          ])
+        : undefined,
     ]);
   };
 

@@ -153,6 +153,7 @@ const summaryFromRow = (
   error: PlanError,
 ): DailyPlanSummary => ({
   date: planDate,
+  sessionId: String(plan.session_id),
   createdAt: Number(plan.created_at),
   ...(plan.puzzle_rating == null ? {} : { puzzleRating: Number(plan.puzzle_rating) }),
   ...(plan.rating_min == null ? {} : { ratingMin: Number(plan.rating_min) }),
@@ -164,6 +165,7 @@ const summaryFromRow = (
 
 export const summaryOf = (plan: DailyPlan): DailyPlanSummary => ({
   date: plan.date,
+  ...(plan.sessionId ? { sessionId: plan.sessionId } : {}),
   createdAt: plan.createdAt,
   ...(plan.puzzleRating === undefined ? {} : { puzzleRating: plan.puzzleRating }),
   ...(plan.ratingMin === undefined ? {} : { ratingMin: plan.ratingMin }),
