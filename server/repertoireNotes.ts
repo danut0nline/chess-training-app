@@ -20,6 +20,7 @@ export function visibleNote(comment: string): string {
 }
 
 const centralSquares: Square[] = ['d4', 'e4', 'd5', 'e5'];
+const squares = [...'abcdefgh'].flatMap(file => [...'12345678'].map(rank => `${file}${rank}` as Square));
 const initialFen = new Chess().fen();
 const homeMinorPieceSquares = {
   w: { n: ['b1', 'g1'], b: ['c1', 'f1'] },
@@ -76,8 +77,24 @@ function describe(rootFen: string, parent: RepertoireNode, child: RepertoireNode
     if (attackedEnemyPieces.length)
       facts.push(`the moved piece attacks the opposing ${attackedEnemyPieces.join(' and ')}`);
   }
+  if (!facts.length) {
+    const controlled = squares.filter(square =>
+      board.attackers(square, move.color).includes(move.to as Square),
+    );
+    if (controlled.length)
+      facts.push(
+        `controls ${controlled.length === 1 ? 'square' : 'squares'} ${controlled.slice(0, 4).join(', ')} with the ${pieces[move.piece]}`,
+      );
+  }
   return facts.length
     ? `Best-effort strategic observations: ${side} ${facts.join('; ')}. These position facts do not prove this is the best move.`
+    : undefined;
+}
+
+export function incompleteNoteMessage(summary: { moves: number; annotated: number }): string | undefined {
+  const missing = summary.moves - summary.annotated;
+  return missing
+    ? `No useful grounded explanation is available for ${missing} move${missing === 1 ? '' : 's'}.`
     : undefined;
 }
 
@@ -110,7 +127,7 @@ export function annotateMoves(
         child.comments.push(generated);
         changed = true;
       }
-      if (human || (generated && child.comments.includes(generated))) annotated++;
+      if ((!generatedTree && human) || (generated && child.comments.includes(generated))) annotated++;
       visit(child);
     }
   };
@@ -118,8 +135,11 @@ export function annotateMoves(
   return { changed, moves, annotated };
 }
 
-export function annotateGeneratedMove(parent: RepertoireNode, child: RepertoireNode): void {
-  annotateMoves({ ...parent, children: [child] }, true);
+export function annotateGeneratedMove(
+  parent: RepertoireNode,
+  child: RepertoireNode,
+): ReturnType<typeof annotateMoves> {
+  return annotateMoves({ ...parent, children: [child] }, true);
 }
 
 /** Bounded explicit maintenance; publication remains governed by study receipts. */
@@ -179,10 +199,7 @@ export async function maintainNotes(service: StudyService): Promise<RepertoireNo
       }
     }
   }
-  if (unsupportedMoves)
-    result.errors.push(
-      `No useful grounded explanation is available for ${unsupportedMoves} move${unsupportedMoves === 1 ? '' : 's'}.`,
-    );
+  if (unsupportedMoves) result.errors.push(incompleteNoteMessage({ moves: unsupportedMoves, annotated: 0 })!);
   result.complete =
     display.studies.length > 0 && result.remainingChapters === 0 && !blocked && unsupportedMoves === 0;
   if (!display.studies.length) result.errors.push('No repertoire studies are connected.');

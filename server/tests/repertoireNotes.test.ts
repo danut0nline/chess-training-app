@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import { Chess } from 'chess.js';
 import { annotateMoves, maintainNotes, visibleNote } from '../repertoireNotes.ts';
 import { parsePgn, writePgn } from '../repertoirePgn.ts';
 import type { StudyService } from '../repertoireStudies.ts';
@@ -39,6 +40,18 @@ describe('study move notes', () => {
       'develops the knight from its original g8 square to f6',
     );
     expect(visibleNote(blackVariation.comments[0]!)).toContain('attacks central squares e4, d5');
+  });
+
+  it('explains quiet edge pawns for both colors in main lines and variations', () => {
+    const game = parsePgn('1. a3 (1. h3 h6) a6 (1... h6) *')[0]!;
+    expect(annotateMoves(game.root)).toEqual({ changed: true, moves: 5, annotated: 5 });
+    const a3 = game.root.children[0]!;
+    const h3 = game.root.children[1]!;
+    expect(visibleNote(a3.comments[0]!)).toContain('controls square b4 with the pawn');
+    expect(visibleNote(a3.children[0]!.comments[0]!)).toContain('controls square b5 with the pawn');
+    expect(visibleNote(a3.children[1]!.comments[0]!)).toContain('controls square g5 with the pawn');
+    expect(visibleNote(h3.comments[0]!)).toContain('controls square g4 with the pawn');
+    expect(visibleNote(h3.children[0]!.comments[0]!)).toContain('controls square g5 with the pawn');
   });
 
   it('refreshes intact generated notes for a changed move but not edited prose', () => {
@@ -141,25 +154,30 @@ describe('study move notes', () => {
   });
 
   it('reports incomplete maintenance when no useful grounded explanation is available', async () => {
-    const game = parsePgn('1. a3 *')[0]!;
-    expect(annotateMoves(game.root)).toEqual({ changed: false, moves: 1, annotated: 0 });
-    const study = {
-      id: 'study001',
-      name: 'Test',
-      color: 'white',
-      revision: 'r',
-      chapters: [{ ...game, pgn: writePgn(game), id: 'chapter1', name: 'Test' }],
-    } as RepertoireStudy;
-    const updateChapter = vi.fn();
-    const service = {
-      display: async () => ({ studies: [study] }),
-      db: { execute: async () => ({ rows: [] }) },
-      userId: 'alice',
-      updateChapter,
-    } as unknown as StudyService;
-    const result = await maintainNotes(service);
-    expect(result.complete).toBe(false);
-    expect(result.errors.join(' ')).toContain('No useful grounded explanation is available for 1 move');
-    expect(updateChapter).not.toHaveBeenCalled();
+    const attackers = vi.spyOn(Chess.prototype, 'attackers').mockReturnValue([]);
+    try {
+      const game = parsePgn('1. a3 *')[0]!;
+      expect(annotateMoves(game.root)).toEqual({ changed: false, moves: 1, annotated: 0 });
+      const study = {
+        id: 'study001',
+        name: 'Test',
+        color: 'white',
+        revision: 'r',
+        chapters: [{ ...game, pgn: writePgn(game), id: 'chapter1', name: 'Test' }],
+      } as RepertoireStudy;
+      const updateChapter = vi.fn();
+      const service = {
+        display: async () => ({ studies: [study] }),
+        db: { execute: async () => ({ rows: [] }) },
+        userId: 'alice',
+        updateChapter,
+      } as unknown as StudyService;
+      const result = await maintainNotes(service);
+      expect(result.complete).toBe(false);
+      expect(result.errors.join(' ')).toContain('No useful grounded explanation is available for 1 move');
+      expect(updateChapter).not.toHaveBeenCalled();
+    } finally {
+      attackers.mockRestore();
+    }
   });
 });

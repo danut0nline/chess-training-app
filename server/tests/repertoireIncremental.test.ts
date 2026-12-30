@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { Chess } from 'chess.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createTestDb } from './helpers/testDb.ts';
 import { loadConfig } from '../config.ts';
 import { encrypt } from '../crypto.ts';
@@ -12,6 +12,7 @@ import { repertoireIncrementalRoutes, resumeOpeningGames } from '../repertoireIn
 import { Hono } from 'hono';
 import type { Env } from '../middleware.ts';
 import { parsePgn, writePgn } from '../repertoirePgn.ts';
+import * as notes from '../repertoireNotes.ts';
 import { gameColor, type AnalyzedGame } from '../repertoireEvidence.ts';
 import {
   detectOpeningOccurrences,
@@ -497,6 +498,23 @@ describe('incremental opening evidence', () => {
       expect(parsePgn(remotePgn)[0]!.root.children[0]!.san).toBe('e4');
       remotePgn = pgn;
       await queueAnalysisReceipt(db, 'alice', 'first', 'first-version');
+      const missingNote = vi
+        .spyOn(notes, 'annotateGeneratedMove')
+        .mockReturnValue({ changed: false, moves: 1, annotated: 0 });
+      try {
+        expect(await processPendingOpeningGames(db, config, remote as typeof fetch, 'alice')).toEqual({
+          processed: 0,
+          failed: 1,
+        });
+        const status = await db.execute<{ error: string }>({
+          sql: `SELECT error FROM repertoire_analysis_receipts
+                WHERE user_id = 'alice' AND game_id = 'first' AND analysis_version = 'first-version'`,
+        });
+        expect(status.rows[0]!.error).toContain('No useful grounded explanation is available for 1 move');
+        expect(parsePgn(remotePgn)[0]!.root.children[0]!.san).toBe('e4');
+      } finally {
+        missingNote.mockRestore();
+      }
       expect(await processPendingOpeningGames(db, config, remote as typeof fetch, 'alice')).toEqual({
         processed: 0,
         failed: 1,
@@ -510,10 +528,15 @@ describe('incremental opening evidence', () => {
       });
       const operation = (
         await db.execute<{ id: string; state: string }>({
-          sql: `SELECT id,state FROM repertoire_operations WHERE user_id = 'alice' AND kind = 'update'`,
+          sql: `SELECT o.id,o.state FROM repertoire_operations o
+                JOIN repertoire_analysis_repairs r ON r.user_id = o.user_id AND r.operation_id = o.id
+                WHERE r.user_id = 'alice' AND r.game_id = 'first'
+                  AND r.analysis_version = 'first-version'`,
         })
       ).rows[0]!;
+      expect(operation.id).not.toBe(annotationUpdate.id);
       expect(operation.state).toBe('verified');
+      expect(parsePgn(remotePgn)[0]!.root.children[0]!.san).toBe('d4');
       expect(
         (
           await withStudyService(db, config, remote as typeof fetch, 'alice', s =>

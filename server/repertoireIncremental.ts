@@ -1,5 +1,6 @@
 import { Chess } from 'chess.js';
-import { annotateGeneratedMove, annotateMoves } from './repertoireNotes.ts';
+import { annotateGeneratedMove, annotateMoves, incompleteNoteMessage } from './repertoireNotes.ts';
+
 import type { RepertoireColor, RepertoireNode, RepertoireStudy } from '../shared/repertoire.ts';
 import type { Config } from './config.ts';
 import type { Db, Tx } from './db.ts';
@@ -9,6 +10,8 @@ import { RepertoireExplorer } from './repertoireExplorer.ts';
 import { annotationOnlyUndoOperations, StudyService } from './repertoireStudies.ts';
 import { StudyRemote } from './repertoireRemote.ts';
 import { getLichessToken } from './lichess.ts';
+
+class IncompleteNotesError extends Error {}
 
 type Executor = Pick<Tx, 'execute'>;
 type Kind = 'mistake' | 'off_repertoire' | 'missing_opponent_branch';
@@ -571,6 +574,11 @@ async function repairEligible(
     if (!pristine || revision !== chapter.revision) continue;
     const parsed = parsePgn(chapter.pgn)[0]!;
     let changed = false;
+    let incompleteGenerated = 0;
+    const noteGenerated = (parent: RepertoireNode, child: RepertoireNode) => {
+      const summary = annotateGeneratedMove(parent, child);
+      incompleteGenerated += summary.moves - summary.annotated;
+    };
     const visit = (node: RepertoireNode) => {
       if (node.ply >= depth * 2) return;
       for (const child of [...node.children]) {
@@ -602,7 +610,7 @@ async function repairEligible(
               nags: [],
               children: [],
             };
-            annotateGeneratedMove(node, node.children[index]!);
+            noteGenerated(node, node.children[index]!);
             node.children[index]!.comments.push(
               'Stored analysis recommended this move instead of a verified mistake or blunder.',
             );
@@ -704,7 +712,7 @@ async function repairEligible(
           nags: [],
           children: [response],
         };
-        annotateGeneratedMove(parent, replyNode);
+        noteGenerated(parent, replyNode);
         replyNode.comments.push(
           'Explorer frequency met the configured threshold; popularity is not engine analysis.',
         );
@@ -714,7 +722,10 @@ async function repairEligible(
       }
     }
     if (changed) {
-      annotateMoves(parsed.root);
+      const noteWarning =
+        incompleteNoteMessage({ moves: incompleteGenerated, annotated: 0 }) ??
+        incompleteNoteMessage(annotateMoves(parsed.root));
+      if (noteWarning) throw new IncompleteNotesError(noteWarning);
       if (writes >= 1) {
         deferred = true;
         break;
@@ -899,13 +910,15 @@ export async function processPendingOpeningGames(
               continue;
             if (deferred) failed++;
             else processed++;
-          } catch {
+          } catch (error) {
             failed++;
             await service.db.execute({
               sql: `UPDATE repertoire_analysis_receipts SET error = ?, created_at = ?
                 WHERE user_id = ? AND game_id = ? AND analysis_version = ? AND state = 'pending'`,
               args: [
-                'Opening processing needs study access, identity, or reconciliation.',
+                error instanceof IncompleteNotesError
+                  ? error.message
+                  : 'Opening processing needs study access, identity, or reconciliation.',
                 Date.now(),
                 userId,
                 row.game_id,

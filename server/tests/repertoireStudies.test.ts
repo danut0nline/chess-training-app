@@ -196,6 +196,53 @@ describe('study-backed repertoire', () => {
     expect(await response.json()).toMatchObject({ complete: true, moves: 2, annotated: 2 });
   });
 
+  it('retains incomplete note coverage in the initial publication and saved generation status', async () => {
+    const { app, init, run, db } = await setup();
+    await run(s => s.create('white', 'create001'));
+    await run(s => s.saveSettings({ ...DEFAULT_REPERTOIRE_SETTINGS, depthFullMoves: 1 }));
+    const board = new Chess();
+    const fenBefore = board.fen();
+    const move = board.move('a3');
+    await db.execute({
+      sql: `INSERT INTO chesscom_games
+        (id, user_id, game_url, pgn, end_time, time_class, white_username, white_result, black_username, black_result, imported_at, analyzed_at)
+        VALUES ('quiet001', 'alice', 'https://lichess.org/quiet001', ?, 1, 'rapid', 'alice', 'draw', 'bob', 'draw', 1, 1)`,
+      args: [board.pgn()],
+    });
+    await db.execute({
+      sql: `INSERT INTO chesscom_analyses (user_id, game_id, analysis_json, engine, depth, analyzed_at)
+        VALUES ('alice', 'quiet001', ?, 'test', 1, 1)`,
+      args: [
+        JSON.stringify({
+          moves: [
+            {
+              ply: 1,
+              san: move.san,
+              uci: move.from + move.to,
+              fenBefore,
+              fenAfter: board.fen(),
+              classification: 'good',
+              bestUci: null,
+            },
+          ],
+        }),
+      ],
+    });
+    const attackers = vi.spyOn(Chess.prototype, 'attackers').mockReturnValue([]);
+    try {
+      const response = await app.request('/api/repertoire/generate', init({ operationId: 'generatequiet' }));
+      const result = await generation(response);
+      expect(result.coverage[0]!.publication!.state).toBe('verified');
+      expect(result.coverage[0]!.unresolved.join(' ')).toContain(
+        'No useful grounded explanation is available for 1 move.',
+      );
+      const saved = await generation(await app.request('/api/repertoire/generation', init()));
+      expect(saved.coverage[0]!.unresolved).toEqual(result.coverage[0]!.unresolved);
+    } finally {
+      attackers.mockRestore();
+    }
+  });
+
   it('publishes generated games through authenticated routes and preserves manual edits and undo on regeneration', async () => {
     const { app, init, run, studies, db, remote } = await setup();
     await run(s => s.create('white', 'create001'));

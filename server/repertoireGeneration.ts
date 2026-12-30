@@ -16,7 +16,7 @@ import type { ValidatedOccurrence } from './repertoireEvidence.ts';
 import { RepertoireExplorer } from './repertoireExplorer.ts';
 import type { ExplorerPosition } from './repertoireExplorer.ts';
 import { parsePgn, positionKey, writePgn } from './repertoirePgn.ts';
-import { annotateGeneratedMove, annotateMoves } from './repertoireNotes.ts';
+import { annotateGeneratedMove, annotateMoves, incompleteNoteMessage } from './repertoireNotes.ts';
 import { StudyError } from './repertoireRemote.ts';
 import { annotationOnlyUndoOperations, getStudyReceipt, type StudyService } from './repertoireStudies.ts';
 
@@ -208,7 +208,8 @@ export async function buildRepertoire(
       queue.push(child);
     }
   }
-  annotateMoves(root, true);
+  const noteWarning = incompleteNoteMessage(annotateMoves(root, true));
+  if (noteWarning) coverage.unresolved.push(noteWarning);
   return { root, coverage, occurrences };
 }
 
@@ -384,6 +385,8 @@ export async function generateRepertoire(
           : built;
         if (baseline !== built) {
           built.coverage.explorerLookups += baseline.coverage.explorerLookups;
+          const noteWarning = incompleteNoteMessage(annotateMoves(baseline.root, true));
+          if (noteWarning) built.coverage.unresolved.push(`Undo baseline: ${noteWarning}`);
           if (baseline.coverage.unresolved.length)
             built.coverage.unresolved.push('The original-move undo baseline has incomplete coverage.');
           if (!baseline.root.children.length) {
@@ -416,6 +419,8 @@ export async function generateRepertoire(
             built.coverage.unresolved.push('Conflicting stored analysis prevented an automatic replacement.');
           const additions = mergeGenerated(initial.root, built.root);
           const notes = annotateMoves(initial.root);
+          const noteWarning = incompleteNoteMessage(notes);
+          if (noteWarning) built.coverage.unresolved.push(noteWarning);
           if (repairs.changed || additions || notes.changed)
             built.coverage.publication = await service.updateChapter(
               color,
@@ -458,6 +463,8 @@ export async function generateRepertoire(
         );
       const additions = mergeGenerated(game.root, built.root);
       const notes = annotateMoves(game.root);
+      const noteWarning = incompleteNoteMessage(notes);
+      if (noteWarning) built.coverage.unresolved.push(noteWarning);
       if (repairs.changed || additions || notes.changed)
         built.coverage.publication = await service.updateChapter(
           color,
