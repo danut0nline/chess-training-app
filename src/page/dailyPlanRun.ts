@@ -102,7 +102,10 @@ export class DailyPlanRunPage extends PuzzleRunCore {
     this.loading = true;
     if (showLoading) this.redraw();
     try {
-      const next = await apiGet<DailyPlanNext>(`/next?date=${encodeURIComponent(this.planDate)}`);
+      const session = this.next?.plan.sessionId;
+      const next = await apiGet<DailyPlanNext>(
+        `/next?date=${encodeURIComponent(this.planDate)}${session ? `&sessionId=${encodeURIComponent(session)}` : ''}`,
+      );
       if (!this.isActive) return;
       this.next = next;
       if (next.endgame) {
@@ -360,6 +363,7 @@ export class DailyPlanRunPage extends PuzzleRunCore {
     try {
       const result = await apiPost<{ correct: boolean; plan?: DailyPlanSummary }>('/hanging-attempts', {
         date: this.planDate,
+        ...(this.next?.plan.sessionId ? { sessionId: this.next.plan.sessionId } : {}),
         exerciseId: exercise.id,
         answer,
       });
@@ -412,6 +416,7 @@ export class DailyPlanRunPage extends PuzzleRunCore {
     const session = this.session!;
     const plan = await apiPost<DailyPlanSummary>('/attempts', {
       date: this.planDate,
+      ...(this.next?.plan.sessionId ? { sessionId: this.next.plan.sessionId } : {}),
       puzzleId: puzzle.id,
       durationMs,
       result,
@@ -460,7 +465,12 @@ export class DailyPlanRunPage extends PuzzleRunCore {
         gaveUp?: boolean;
         answer?: HangingAnswer;
         plan: DailyPlanSummary;
-      }>('/hanging-attempts', { date: this.planDate, exerciseId: ex.id, giveUp: true });
+      }>('/hanging-attempts', {
+        date: this.planDate,
+        ...(this.next?.plan.sessionId ? { sessionId: this.next.plan.sessionId } : {}),
+        exerciseId: ex.id,
+        giveUp: true,
+      });
       if (!this.isActive) return;
       if (this.next) this.next.plan = res.plan;
       this.hangingDone = true;

@@ -117,6 +117,50 @@ describe('DailyPlanPage', () => {
     redraw(h('div'));
   });
 
+  it('starts a fresh completed-plan session and displays preserved history', async () => {
+    const completed: DailyPlan = {
+      ...plan,
+      sessionId: '11111111-1111-4111-8111-111111111111',
+      counts: { ...plan.counts, completed: 17 },
+    };
+    vi.mocked(apiGet).mockResolvedValueOnce(completed);
+    const screen = new DailyPlanPage(app());
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Plan complete'));
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...plan, sessionId: '22222222-2222-4222-8222-222222222222' });
+    const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      b => b.textContent === 'New session',
+    )!;
+    expect(button.disabled).toBe(false);
+    button.click();
+    await vi.waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith('/sessions', {
+        date: completed.date,
+        sessionId: completed.sessionId,
+        requestId: expect.any(String),
+      }),
+    );
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Continue plan'));
+    vi.mocked(apiGet).mockResolvedValueOnce({ sessions: [completed] });
+    await screen.toggleHistory();
+    expect(document.body.textContent).toContain('Previous sessions');
+    expect(document.body.textContent).toContain('17/17 complete');
+    expect(document.body.textContent).toContain('p1 (solved)');
+  });
+
+  it('keeps unfinished plans intact and surfaces new-session errors', async () => {
+    vi.mocked(apiGet).mockResolvedValueOnce({ ...plan, sessionId: '11111111-1111-4111-8111-111111111111' });
+    const screen = new DailyPlanPage(app());
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Continue plan'));
+    const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      b => b.textContent === 'New session',
+    )!;
+    expect(button.disabled).toBe(true);
+    vi.mocked(apiPost).mockRejectedValueOnce(new Error('Finish the current daily plan'));
+    await screen.startNewSession();
+    expect(document.body.textContent).toContain('Finish the current daily plan');
+    expect(screen.plan?.counts.completed).toBe(1);
+  });
+
   it('explains the saved selection and evidence limits', async () => {
     vi.mocked(apiGet).mockResolvedValueOnce({
       ...plan,

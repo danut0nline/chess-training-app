@@ -42,6 +42,7 @@ export interface DailyPlanSettings {
 
 export interface DailyPlanSummary {
   date: string;
+  sessionId?: string;
   createdAt: number;
   puzzleRating?: number;
   ratingMin?: number;
@@ -108,7 +109,13 @@ export interface DailyPlanNext {
 
 export interface DailyPlanAttemptInput extends PuzzleAttemptInput {
   date: string;
+  sessionId?: string;
   retryId?: string;
+}
+
+export interface DailyPlanSessionHistory {
+  sessions: DailyPlan[];
+  hasMore: boolean;
 }
 
 export const DAILY_PLAN_RANDOM_COUNT = 5;
