@@ -13,6 +13,7 @@ import { completeWeeklyEndgame } from '../dailyPlan/endgame.ts';
 import { validateSettingsUpdate } from '../dailyPlan/validation.ts';
 import { fetchPuzzleBatch } from '../lichessPuzzleBatch.ts';
 import { waitForPendingSubmissionFlushes } from '../submissions.ts';
+import { selectPlanReviews } from '../dailyPlan/reviews.ts';
 
 vi.mock('../hangingExercises.ts', () => {
   let generated = 0;
@@ -93,6 +94,11 @@ vi.mock('../hangingExercises.ts', () => {
 vi.mock('../weaknesses.ts', async importOriginal => {
   const actual = await importOriginal<typeof import('../weaknesses.ts')>();
   return { ...actual, rankUserWeaknesses: vi.fn(actual.rankUserWeaknesses) };
+});
+
+vi.mock('../dailyPlan/reviews.ts', async importOriginal => {
+  const actual = await importOriginal<typeof import('../dailyPlan/reviews.ts')>();
+  return { ...actual, selectPlanReviews: vi.fn(actual.selectPlanReviews) };
 });
 
 vi.mock('../lichessPuzzleBatch.ts', async importOriginal => {
@@ -474,6 +480,169 @@ describe('daily plan api', () => {
     expect(deferred.plan.settingsAppliedToCurrentPlan).toBe(false);
     expect(deferred.plan.settings.rating).toBe(3);
     expect(deferred.plan.counts.rating.total).toBe(1);
+  });
+
+  it('rebuilds both review sections and the explanation when unstarted settings change', async () => {
+    const { app, db, cookie } = await setup();
+    const now = Date.now();
+    for (const [index, puzzleId] of ['mistake-a', 'mistake-b'].entries()) {
+      await addPuzzle(db, puzzleId, 1500);
+      await db.execute({
+        sql: `INSERT INTO game_mistake_puzzles
+                (id, user_id, source, source_game_id, ply, classification, played_san, played_uci, best_uci, fen_before, puzzle_id, created_at)
+              VALUES (?, 'alice', 'lichess', ?, ?, 'blunder', 'e4', 'e2e4', 'd2d4', 'fen', ?, ?)`,
+        args: [`gmp-${index}`, `game-${index}`, 21 + index, puzzleId, now],
+      });
+      await addReviewCard(db, 'alice', puzzleId, now - 1000 + index);
+    }
+    await addReviewCard(db, 'alice', 'p1', now - 1000);
+    await addReviewCard(db, 'alice', 'p2', now - 999);
+    const settings = {
+      review: 1,
+      reviewMistakes: 1,
+      rating: 0,
+      calculation: 0,
+      blind: 0,
+      hanging: 0,
+      endgameEnabled: false,
+    };
+    const first = await postJson<{ plan: DailyPlan }>(app, cookie, '/api/daily-plan/settings', {
+      date: DATE,
+      settings,
+    });
+    expect(first.plan.counts).toMatchObject({ review: { total: 1 }, reviewMistakes: { total: 1 } });
+    const updated = await postJson<{ plan: DailyPlan; appliedToCurrentPlan: boolean }>(
+      app,
+      cookie,
+      '/api/daily-plan/settings',
+      { date: DATE, settings: { ...settings, review: 2, reviewMistakes: 2 } },
+    );
+    expect(updated.appliedToCurrentPlan).toBe(true);
+    expect(updated.plan.counts).toMatchObject({ review: { total: 2 }, reviewMistakes: { total: 2 } });
+    expect(updated.plan.items.map(item => item.puzzleId)).toEqual(['mistake-a', 'mistake-b', 'p1', 'p2']);
+    expect(updated.plan.mistakeExplanation).toMatchObject({
+      status: 'prioritized',
+      limit: 2,
+      selected: 2,
+      prioritized: 2,
+      areas: [{ startMove: 11, games: 2, selected: 2 }],
+    });
+    const reloaded = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    expect(reloaded.items).toEqual(updated.plan.items);
+    expect(reloaded.mistakeExplanation).toEqual(updated.plan.mistakeExplanation);
+
+    const disabled = await postJson<{ plan: DailyPlan }>(app, cookie, '/api/daily-plan/settings', {
+      date: DATE,
+      settings: { ...settings, review: 1, reviewMistakes: 0 },
+    });
+    expect(disabled.plan.items.map(item => item.puzzleId)).toEqual(['p1']);
+    expect(disabled.plan.mistakeExplanation).toMatchObject({ status: 'disabled', selected: 0 });
+
+    await db.execute({
+      sql: `UPDATE daily_plan_items SET completed_at = ?, result = 'solved'
+            WHERE user_id = 'alice' AND plan_date = ? AND puzzle_id = 'p1'`,
+      args: [now + 1, DATE],
+    });
+    const completed = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    const deferred = await postJson<{ plan: DailyPlan; appliedToCurrentPlan: boolean }>(
+      app,
+      cookie,
+      '/api/daily-plan/settings',
+      { date: DATE, settings: { ...settings, review: 0, reviewMistakes: 0 } },
+    );
+    expect(deferred.appliedToCurrentPlan).toBe(false);
+    expect(deferred.plan.items).toEqual(completed.items);
+    expect(deferred.plan.mistakeExplanation).toEqual(completed.mistakeExplanation);
+  });
+
+  it('shares an in-progress settings reset with concurrent plan loads', async () => {
+    const { app, db, cookie } = await setup();
+    await addReviewCard(db, 'alice', 'p1', Date.now() - 1000);
+    const settings = {
+      review: 1,
+      reviewMistakes: 0,
+      rating: 0,
+      calculation: 0,
+      blind: 0,
+      hanging: 0,
+      endgameEnabled: false,
+    };
+    await postJson(app, cookie, '/api/daily-plan/settings', { date: DATE, settings });
+    const gate = deferred();
+    const entered = deferred();
+    const select = vi.mocked(selectPlanReviews).getMockImplementation()!;
+    vi.mocked(selectPlanReviews).mockImplementationOnce(async (...args) => {
+      entered.resolve();
+      await gate.promise;
+      return select(...args);
+    });
+    const update = postJson<{ plan: DailyPlan }>(app, cookie, '/api/daily-plan/settings', {
+      date: DATE,
+      settings: { ...settings, review: 0 },
+    });
+    await withTimeout(entered.promise, 5000);
+    let overviewFinished = false;
+    const overview = getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`).then(plan => {
+      overviewFinished = true;
+      return plan;
+    });
+    try {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(overviewFinished).toBe(false);
+    } finally {
+      gate.resolve();
+    }
+    const [updated, loaded] = await Promise.all([update, overview]);
+    expect(updated.plan.items).toEqual([]);
+    expect(loaded.items).toEqual([]);
+    expect(loaded.mistakeExplanation).toEqual(updated.plan.mistakeExplanation);
+  });
+
+  it('preserves a legacy plan completed while its settings reset is being prepared', async () => {
+    const { app, db, cookie } = await setup();
+    await addReviewCard(db, 'alice', 'p1', Date.now() - 1000);
+    const settings = {
+      review: 1,
+      reviewMistakes: 0,
+      rating: 0,
+      calculation: 0,
+      blind: 0,
+      hanging: 0,
+      endgameEnabled: false,
+    };
+    await postJson(app, cookie, '/api/daily-plan/settings', { date: DATE, settings });
+    await db.execute({
+      sql: 'UPDATE daily_plans SET mistake_explanation = NULL WHERE user_id = ? AND plan_date = ?',
+      args: ['alice', DATE],
+    });
+    const gate = deferred();
+    const entered = deferred();
+    const select = vi.mocked(selectPlanReviews).getMockImplementation()!;
+    vi.mocked(selectPlanReviews).mockImplementationOnce(async (...args) => {
+      entered.resolve();
+      await gate.promise;
+      return select(...args);
+    });
+    const update = postJson<{ plan: DailyPlan; appliedToCurrentPlan: boolean }>(
+      app,
+      cookie,
+      '/api/daily-plan/settings',
+      { date: DATE, settings: { ...settings, review: 0 } },
+    );
+    try {
+      await withTimeout(entered.promise, 5000);
+      await db.execute({
+        sql: `UPDATE daily_plan_items SET completed_at = ?, result = 'solved'
+              WHERE user_id = ? AND plan_date = ? AND puzzle_id = ?`,
+        args: [Date.now(), 'alice', DATE, 'p1'],
+      });
+    } finally {
+      gate.resolve();
+    }
+    const result = await update;
+    expect(result.appliedToCurrentPlan).toBe(false);
+    expect(result.plan.items).toMatchObject([{ puzzleId: 'p1', completed: true, result: 'solved' }]);
+    expect(result.plan.mistakeExplanation).toBeUndefined();
   });
 
   it('rejects invalid daily plan counts', async () => {
