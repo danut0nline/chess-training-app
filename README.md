@@ -6,20 +6,62 @@ A Woodpecker-style puzzle trainer built on the [Lichess puzzle database](https:/
 
 Create sets by theme and rating, solve them in repeated cycles, and get a per-theme evaluation of your weak areas after each run.
 
-## Run it on your machine
+## Run it on your machine (Docker Compose)
 
-Requirements: Node 24 and pnpm.
+Prerequisites: Docker Desktop with Docker Compose v2.24+ (or Docker Engine with the Compose v2.24+ plugin), Git, and a checkout of this repository. No host Node.js or PostgreSQL installation is needed.
+
+### Configure local settings
+
+From the repository root, create the ignored local environment file:
 
 ```bash
-pnpm install
-cp .env.example .env   # set TOKEN_ENCRYPTION_KEY and OAUTH_REDIRECT_URL
-pnpm migrate          # create the SQLite schema
+# Windows PowerShell
+Copy-Item .env.example .env
+
+# macOS/Linux
+cp .env.example .env
 ```
 
-Run the frontend and API together on one server:
+Edit `.env` and set `OAUTH_CLIENT_ID` to your registered Lichess OAuth application's client ID. Register this exact redirect URL with Lichess and keep `OAUTH_REDIRECT_URL=http://localhost:8080/api/auth/callback`. The default `APP_URL=http://localhost:8080` is used to construct that callback when the redirect variable is omitted. Lichess authentication uses the configured client ID and PKCE; do not add or commit real credentials. `.env` is ignored by Git.
+
+The example file includes a development-only encryption fallback. You may set `TOKEN_ENCRYPTION_KEY` to a private 32-byte base64 value in `.env`; never reuse a development key in production. Do not change `DATABASE_URL` for Compose: the app service automatically overrides it with the internal PostgreSQL address `postgresql://postgres:postgres@postgres:5432/woodpecker`.
+
+If host port `5432` is already in use, set `POSTGRES_PORT=15432` in `.env`; the app still connects to PostgreSQL over the Compose network.
+
+### Start and develop
 
 ```bash
-pnpm dev # Hono + Vite on http://localhost:8080
+docker compose up --build
+```
+
+Compose waits for PostgreSQL's health check before starting the app. The development server applies database migrations on startup and serves the app at http://localhost:8080. The repository is bind-mounted into the app container: Vite hot-reloads browser code; a server watcher polls TypeScript files under `server/` and `shared/` and restarts the development process when they change.
+
+Run checks from another terminal while Compose is running:
+
+```bash
+docker compose exec app pnpm tsc
+docker compose exec app pnpm test
+docker compose exec app pnpm build
+```
+
+View startup output and errors:
+
+```bash
+docker compose logs -f app
+```
+
+### Stop and preserve data
+
+Press `Ctrl+C` to stop a foreground `docker compose up` run; its containers stop but are not removed. To stop and remove the containers while retaining the named `woodpecker_pgdata` volume:
+
+```bash
+docker compose down
+```
+
+To intentionally discard the local database too (deletes all data in the Compose PostgreSQL volume):
+
+```bash
+docker compose down --volumes
 ```
 
 ### Build and run the production server
