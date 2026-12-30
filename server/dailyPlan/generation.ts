@@ -12,6 +12,7 @@ import { DAILY_PLAN_BAND } from '../../shared/dailyPlan.ts';
 import { HANG_PATTERN, type HangingExerciseType } from '../../shared/hanging.ts';
 import { getPlan, getSettings } from './store.ts';
 import { ensureDailyPlanEndgame } from './endgame.ts';
+import { selectPlanReviews } from './reviews.ts';
 import type { EnsureOutcome, PickedBand, PlanError } from './types.ts';
 
 const MAX_RATING = 4000;
@@ -673,47 +674,15 @@ const runEnsurePlan = async (
   const querySyzygy = createSyzygyClient(fetchImpl);
   const existing = await getPlan(db, userId, planDate);
   if (!existing) {
-    const dueMistakes = await db.execute({
-      sql: `SELECT c.puzzle_id
-            FROM review_cards c
-            JOIN puzzles p ON p.id = c.puzzle_id
-            JOIN game_mistake_puzzles gmp ON gmp.user_id = c.user_id AND gmp.puzzle_id = c.puzzle_id
-            WHERE c.user_id = ? AND c.due_at <= ?
-            ORDER BY c.due_at, c.puzzle_id LIMIT ?`,
-      args: [userId, now, settings.reviewMistakes],
-    });
-    const due = await db.execute({
-      sql: `SELECT c.puzzle_id
-            FROM review_cards c JOIN puzzles p ON p.id = c.puzzle_id
-            WHERE c.user_id = ? AND c.due_at <= ?
-              AND NOT EXISTS (SELECT 1 FROM game_mistake_puzzles gmp WHERE gmp.user_id = c.user_id AND gmp.puzzle_id = c.puzzle_id)
-            ORDER BY c.due_at, c.puzzle_id LIMIT ?`,
-      args: [userId, now, settings.review],
-    });
+    const reviews = await selectPlanReviews(db, userId, planDate, now, settings);
     const inserted = await db.execute({
-      sql: `INSERT INTO daily_plans (user_id, plan_date, created_at, updated_at)
-            VALUES (?, ?, ?, ?)
+      sql: `INSERT INTO daily_plans (user_id, plan_date, created_at, updated_at, mistake_explanation)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT (user_id, plan_date) DO NOTHING`,
-      args: [userId, planDate, now, now],
+      args: [userId, planDate, now, now, JSON.stringify(reviews.explanation)],
     });
     if (inserted.rowsAffected > 0) {
-      const mistakeIds = dueMistakes.rows.map(row => String(row.puzzle_id));
-      const dueIds = due.rows.map(row => String(row.puzzle_id));
-      const statements = [
-        ...mistakeIds.map((puzzleId, position) => ({
-          sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
-                VALUES (?, ?, ?, 'reviewMistake', ?)
-                ON CONFLICT DO NOTHING`,
-          args: [userId, planDate, position, puzzleId],
-        })),
-        ...dueIds.map((puzzleId, index) => ({
-          sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
-                VALUES (?, ?, ?, 'review', ?)
-                ON CONFLICT DO NOTHING`,
-          args: [userId, planDate, mistakeIds.length + index, puzzleId],
-        })),
-      ];
-      if (statements.length) await db.batch(statements, 'write');
+      if (reviews.statements.length) await db.batch(reviews.statements, 'write');
     }
   }
 
@@ -962,12 +931,11 @@ const planKey = (userId: string, planDate: string): string => `${userId}\u0000${
 export const isPlanGenerationInFlight = (db: Db, userId: string, planDate: string): boolean =>
   inFlightPlans.get(db)?.has(planKey(userId, planDate)) ?? false;
 
-export const ensurePlan = (
+const withPlanGeneration = (
   db: Db,
-  config: Config,
-  fetchImpl: typeof fetch,
   userId: string,
   planDate: string,
+  generate: () => Promise<PlanError>,
 ): Promise<PlanError> => {
   let byPlan = inFlightPlans.get(db);
   if (!byPlan) {
@@ -978,9 +946,31 @@ export const ensurePlan = (
   const running = byPlan.get(key);
   if (running) return running;
   let promise: Promise<PlanError>;
-  promise = runEnsurePlan(db, config, fetchImpl, userId, planDate).finally(() => {
+  promise = generate().finally(() => {
     if (byPlan.get(key) === promise) byPlan.delete(key);
   });
   byPlan.set(key, promise);
   return promise;
 };
+
+export const ensurePlan = (
+  db: Db,
+  config: Config,
+  fetchImpl: typeof fetch,
+  userId: string,
+  planDate: string,
+): Promise<PlanError> =>
+  withPlanGeneration(db, userId, planDate, () => runEnsurePlan(db, config, fetchImpl, userId, planDate));
+
+export const regeneratePlan = (
+  db: Db,
+  config: Config,
+  fetchImpl: typeof fetch,
+  userId: string,
+  planDate: string,
+  reset: () => Promise<boolean>,
+): Promise<PlanError> =>
+  withPlanGeneration(db, userId, planDate, async () => {
+    if (!(await reset())) return { needsReconnect: false };
+    return runEnsurePlan(db, config, fetchImpl, userId, planDate);
+  });

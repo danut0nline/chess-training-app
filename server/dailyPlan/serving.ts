@@ -13,6 +13,7 @@ import type {
   DailyPlanResult,
   DailyPlanSectionCount,
   DailyPlanSummary,
+  MistakePlanExplanation,
 } from '../../shared/dailyPlan.ts';
 import { parseHangType } from '../internal.ts';
 import { ensurePlan } from './generation.ts';
@@ -223,6 +224,9 @@ export const loadPlan = async (
   });
   return {
     ...summaryFromRow(plan, planDate, countItems(items), error),
+    ...(plan.mistake_explanation == null
+      ? {}
+      : { mistakeExplanation: JSON.parse(String(plan.mistake_explanation)) as MistakePlanExplanation }),
     settings,
     settingsAppliedToCurrentPlan: Number(plan.settings_applied ?? 1) !== 0,
     items,

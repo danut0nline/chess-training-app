@@ -117,6 +117,25 @@ describe('DailyPlanPage', () => {
     redraw(h('div'));
   });
 
+  it('explains the saved selection and evidence limits', async () => {
+    vi.mocked(apiGet).mockResolvedValueOnce({
+      ...plan,
+      mistakeExplanation: {
+        status: 'prioritized',
+        limit: 5,
+        selected: 2,
+        prioritized: 1,
+        areas: [{ startMove: 11, endMove: 20, mistakes: 2, blunders: 1, games: 2, selected: 1 }],
+      },
+    });
+    new DailyPlanPage(app());
+    await vi.waitFor(() => expect(document.body.textContent).toContain('1 of 2 due game mistakes'));
+    expect(document.body.textContent).toContain(
+      'moves 11–20 (2 mistakes, 1 blunder, 2 affected games, 1 selected)',
+    );
+    expect(document.body.textContent).toContain('counts are not rates');
+  });
+
   it('opens configuration from Setup without exposing the puzzle lists', async () => {
     vi.mocked(apiGet).mockResolvedValueOnce(plan);
     new DailyPlanPage(app());

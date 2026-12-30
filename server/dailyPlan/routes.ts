@@ -12,13 +12,15 @@ import { parsePuzzlePayload } from '../lichessPuzzleBatch.ts';
 import { flushPendingSubmissions, submissionSummary } from '../submissions.ts';
 import { isValidPlanDate, type DailyPlanNext } from '../../shared/dailyPlan.ts';
 import type { HangingExercise } from '../../shared/hanging.ts';
-import { ensurePlan, isPlanGenerationInFlight } from './generation.ts';
+import { ensurePlan, isPlanGenerationInFlight, regeneratePlan } from './generation.ts';
 import { loadFor, loadPlan, loadSummaryFor, parseKind } from './serving.ts';
 import { getPlan, saveSettings } from './store.ts';
 import { validateSettingsUpdate } from './validation.ts';
 import { handleHangingAttempt, handlePlanAttempt, type AttemptDeps } from './attempts.ts';
 import { getEndgameChallenge } from '../endgameRepository.ts';
 import { resetUnattemptedWeeklyEndgame } from './endgame.ts';
+import { selectPlanReviews } from './reviews.ts';
+import type { PlanError } from './types.ts';
 
 export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fetch }): Hono<Env> {
   const { db, config, fetch: fetchImpl } = deps;
@@ -55,6 +57,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     const existingRow = await getPlan(db, userId, parsed.date);
     const existing = isPlanGenerationInFlight(db, userId, parsed.date) ? undefined : existingRow;
     let appliedToCurrentPlan = true;
+    let generationError: PlanError | undefined;
     if (existing) {
       const completed = await db.execute({
         sql: `SELECT COUNT(*) AS n FROM daily_plan_items
@@ -70,26 +73,44 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
 
     if (existing) {
       if (appliedToCurrentPlan) {
-        await db.batch(
-          [
-            {
-              sql: 'DELETE FROM daily_plan_hanging_exercises WHERE user_id = ? AND plan_date = ?',
+        generationError = await regeneratePlan(db, config, fetchImpl, userId, parsed.date, async () => {
+          const now = Date.now();
+          const reviews = await selectPlanReviews(db, userId, parsed.date, now, parsed.settings);
+          return db.transaction('write', async tx => {
+            const items = await tx.execute({
+              sql: `SELECT completed_at FROM daily_plan_items
+                    WHERE user_id = ? AND plan_date = ? FOR UPDATE`,
               args: [userId, parsed.date],
-            },
-            {
-              sql: 'DELETE FROM daily_plan_items WHERE user_id = ? AND plan_date = ?',
-              args: [userId, parsed.date],
-            },
-            {
-              sql: `UPDATE daily_plans
+            });
+            if (items.rows.some(item => item.completed_at != null)) {
+              appliedToCurrentPlan = false;
+              await tx.execute({
+                sql: 'UPDATE daily_plans SET settings_applied = 0, updated_at = ? WHERE user_id = ? AND plan_date = ?',
+                args: [now, userId, parsed.date],
+              });
+              return false;
+            }
+            await tx.batch([
+              {
+                sql: 'DELETE FROM daily_plan_hanging_exercises WHERE user_id = ? AND plan_date = ?',
+                args: [userId, parsed.date],
+              },
+              {
+                sql: 'DELETE FROM daily_plan_items WHERE user_id = ? AND plan_date = ?',
+                args: [userId, parsed.date],
+              },
+              {
+                sql: `UPDATE daily_plans
                     SET puzzle_rating = NULL, rating_min = NULL, rating_max = NULL,
-                        hanging_ready = 0, blind_ready = 0, settings_applied = 1, updated_at = ?
+                        hanging_ready = 0, blind_ready = 0, settings_applied = 1, mistake_explanation = ?, updated_at = ?
                     WHERE user_id = ? AND plan_date = ?`,
-              args: [Date.now(), userId, parsed.date],
-            },
-          ],
-          'write',
-        );
+                args: [JSON.stringify(reviews.explanation), now, userId, parsed.date],
+              },
+              ...reviews.statements,
+            ]);
+            return true;
+          });
+        });
       } else {
         await db.execute({
           sql: 'UPDATE daily_plans SET settings_applied = 0, updated_at = ? WHERE user_id = ? AND plan_date = ?',
@@ -99,7 +120,9 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     }
 
     return c.json({
-      plan: await loadFor(db, config, fetchImpl, userId, parsed.date),
+      plan: generationError
+        ? await loadPlan(db, userId, parsed.date, generationError)
+        : await loadFor(db, config, fetchImpl, userId, parsed.date),
       appliedToCurrentPlan,
     });
   });
