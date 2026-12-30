@@ -325,12 +325,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     return c.json({ error: 'Puzzle missing from library' }, 500);
   });
 
-  const loadOpeningTask = async (
-    userId: string,
-    date: string,
-    position: number,
-    total: number,
-  ) => {
+  const loadOpeningTask = async (userId: string, date: string, position: number, total: number) => {
     const refResult = await db.execute({
       sql: `SELECT o.*, i.position FROM daily_plan_openings o
             JOIN daily_plan_items i ON i.user_id=o.user_id AND i.plan_date=o.plan_date AND i.position=o.position
@@ -407,7 +402,8 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
         c.json(await hintOpeningTask(service, c.req.param('attemptId'))),
       );
     } catch (error) {
-      if (error instanceof StudyError) return c.json({ error: error.message, code: error.code }, error.status);
+      if (error instanceof StudyError)
+        return c.json({ error: error.message, code: error.code }, error.status);
       return c.json({ error: 'Opening hint unavailable. Other daily sections remain available.' }, 502);
     }
   });
@@ -471,7 +467,8 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
       });
       return c.json({ result, plan: await loadSummaryFor(db, config, fetchImpl, userId, date) });
     } catch (error) {
-      if (error instanceof StudyError) return c.json({ error: error.message, code: error.code }, error.status);
+      if (error instanceof StudyError)
+        return c.json({ error: error.message, code: error.code }, error.status);
       return c.json({ error: 'Opening attempt unavailable. Other daily sections remain available.' }, 502);
     }
   });
@@ -504,8 +501,12 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
       );
       return c.json({ ...refreshed, plan: await loadFor(db, config, fetchImpl, userId, date) });
     } catch (error) {
-      if (error instanceof StudyError) return c.json({ error: error.message, code: error.code }, error.status);
-      return c.json({ error: 'Could not refresh the opening reference. Other daily sections remain available.' }, 502);
+      if (error instanceof StudyError)
+        return c.json({ error: error.message, code: error.code }, error.status);
+      return c.json(
+        { error: 'Could not refresh the opening reference. Other daily sections remain available.' },
+        502,
+      );
     }
   });
 

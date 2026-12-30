@@ -232,18 +232,11 @@ export class RepertoireRunPage {
     this.redraw();
     try {
       this.hint = this.dailyPlanDate
-        ? await dailyPlanPost<OpeningHint>(
-            `/openings/${encodeURIComponent(this.task.attemptId)}/hint`,
-            {
-              date: this.dailyPlanDate,
-              ...(this.dailyPlanSessionId ? { sessionId: this.dailyPlanSessionId } : {}),
-            },
-          )
-        : await openingRequest<OpeningHint>(
-            `/${this.task.attemptId}/hint`,
-            {},
-            this.controller.signal,
-          );
+        ? await dailyPlanPost<OpeningHint>(`/openings/${encodeURIComponent(this.task.attemptId)}/hint`, {
+            date: this.dailyPlanDate,
+            ...(this.dailyPlanSessionId ? { sessionId: this.dailyPlanSessionId } : {}),
+          })
+        : await openingRequest<OpeningHint>(`/${this.task.attemptId}/hint`, {}, this.controller.signal);
     } catch (error) {
       if (this.controller.signal.aborted) return;
       this.error = error instanceof Error ? error.message : 'Could not load the hint.';

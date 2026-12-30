@@ -41,9 +41,7 @@ export const validateSettingsUpdate = (body: unknown): DailyPlanSettingsUpdate |
     blind: toInt(raw.blind, 0),
     hanging: toInt(raw.hanging, 0),
     openingCount:
-      raw.openingCount === undefined
-        ? DEFAULT_DAILY_PLAN_SETTINGS.openingCount
-        : toInt(raw.openingCount, 0),
+      raw.openingCount === undefined ? DEFAULT_DAILY_PLAN_SETTINGS.openingCount : toInt(raw.openingCount, 0),
   };
   if (Object.values(values).some(value => value === undefined || value > MAX_PLAN_PUZZLES))
     return { error: `Puzzle counts must be between 0 and ${MAX_PLAN_PUZZLES}` };

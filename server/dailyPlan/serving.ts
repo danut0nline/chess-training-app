@@ -39,7 +39,7 @@ export const parseKind = (value: unknown): DailyPlanKind =>
               ? 'endgame'
               : value === 'opening'
                 ? 'opening'
-              : 'rating';
+                : 'rating';
 
 const parseResult = (value: unknown): DailyPlanResult =>
   value === 'solved' ? 'solved' : value === 'skipped' ? 'skipped' : 'failed';
@@ -182,7 +182,8 @@ const summaryFromRow = (
   needsReconnect: error.needsReconnect,
   openingAvailable,
   openingIncluded: Number(plan.opening_enabled ?? 0) !== 0,
-  ...((error.openingError ?? (plan.opening_error == null ? undefined : String(plan.opening_error))) === undefined
+  ...((error.openingError ?? (plan.opening_error == null ? undefined : String(plan.opening_error))) ===
+  undefined
     ? {}
     : {
         openingError: error.openingError ?? String(plan.opening_error),

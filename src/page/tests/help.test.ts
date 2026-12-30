@@ -43,9 +43,7 @@ describe('Help page', () => {
     const heading = [...document.querySelectorAll('h2')].find(
       item => item.textContent === 'Opening repertoire',
     );
-    expect(heading?.closest('.card')?.querySelector('a')?.getAttribute('href')).toBe(
-      '/endpoint/repertoire',
-    );
+    expect(heading?.closest('.card')?.querySelector('a')?.getAttribute('href')).toBe('/endpoint/repertoire');
     expect(document.body.textContent).toContain('default to 10');
     expect(document.body.textContent).toContain('latest 100 analyzed imported games');
     expect(document.body.textContent).toContain('study:read and study:write');

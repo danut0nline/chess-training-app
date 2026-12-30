@@ -24,7 +24,11 @@ const SETTINGS_ROWS: { key: keyof DailyPlanSettings; label: string; help: string
   { key: 'calculation', label: 'Full calculation', help: 'Puzzles with the complete-calculation timer.' },
   { key: 'blind', label: 'Blind tactics', help: 'Game-backed puzzles with hidden moves.' },
   { key: 'hanging', label: 'Hanging pieces', help: 'Exercises to spot and punish hanging pieces.' },
-  { key: 'openingCount', label: 'Daily opening tasks', help: 'Maximum current mistakes, due reviews, then unstudied decisions (0–50).' },
+  {
+    key: 'openingCount',
+    label: 'Daily opening tasks',
+    help: 'Maximum current mistakes, due reviews, then unstudied decisions (0–50).',
+  },
 ];
 
 const ENDGAME_FAMILY_GROUPS = [3, 4, 5, 6, 7].map(pieceCount => ({

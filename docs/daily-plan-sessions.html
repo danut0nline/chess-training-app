@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -33,8 +33,8 @@
       <li>
         Optional opening repertoire training is off by default. After generating a repertoire, enable it in
         <strong>Plan settings</strong>. It selects up to 10 current tasks by default, bounded from 0 to 50:
-        analyzed game mistakes, due reviews, then unstudied decisions. Standalone opening training still
-        works through its full backlog.
+        analyzed game mistakes, due reviews, then unstudied decisions. Standalone opening training still works
+        through its full backlog.
       </li>
       <li>
         Daily opening items store study/chapter/decision/revision references only. The trainer reads current
@@ -56,8 +56,8 @@
     <p>
       Generate the opening repertoire from the latest 100 analyzed games already imported across Lichess and
       Chess.com. Generation is bounded to 400 nodes and eight branches per color, 40 public explorer lookups
-      shared across both colors, and a 25-second generation deadline. The study service also enforces a
-      512 KiB PGN limit and Lichess's 64-chapter limit. Stored engine analysis, not popularity, must prove a
+      shared across both colors, and a 25-second generation deadline. The study service also enforces a 512
+      KiB PGN limit and Lichess's 64-chapter limit. Stored engine analysis, not popularity, must prove a
       player-move repair; sparse or unsupported positions remain unresolved.
     </p>
     <p>
@@ -68,9 +68,9 @@
     </p>
     <p>
       Study access is requested only after the player chooses to connect/reconnect and grant
-      <code>study:read</code> and <code>study:write</code>. Tokens stay encrypted on the server. Generated move
-      notes are best-effort factual explanations, not engine evaluations; annotation maintenance may report
-      incomplete chapters. No private study content is sent to commentary services.
+      <code>study:read</code> and <code>study:write</code>. Tokens stay encrypted on the server. Generated
+      move notes are best-effort factual explanations, not engine evaluations; annotation maintenance may
+      report incomplete chapters. No private study content is sent to commentary services.
     </p>
     <h2>Deployment</h2>
     <p>
