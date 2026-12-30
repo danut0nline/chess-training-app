@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
-import type { GameMistakeListResponse, GameMistakePuzzle } from '../shared/mistakes.ts';
+import type { GameMistakeListResponse, GameMistakePuzzle, GameMistakeReport } from '../shared/mistakes.ts';
 
 const MAX_LIST = 200;
 
@@ -9,6 +9,53 @@ export function mistakeRoutes(deps: { db: Db }): Hono<Env> {
   const { db } = deps;
   const app = new Hono<Env>();
   app.use('*', requireUser(db));
+
+  app.get('/report', async c => {
+    const res = await db.execute({
+      sql: `WITH saved AS (
+              SELECT *, ((ply - 1) / 20) * 10 + 1 AS start_move
+              FROM game_mistake_puzzles
+              WHERE user_id = ? AND ply > 0 AND classification IN ('mistake', 'blunder')
+            ), totals AS (
+              SELECT COUNT(*) AS total, COUNT(DISTINCT (source, source_game_id)) AS games FROM saved
+            ), areas AS (
+              SELECT start_move, COUNT(*) FILTER (WHERE classification = 'mistake') AS mistakes,
+                     COUNT(*) FILTER (WHERE classification = 'blunder') AS blunders,
+                     COUNT(DISTINCT (source, source_game_id)) AS games
+              FROM saved GROUP BY start_move
+            ), examples AS (
+              SELECT DISTINCT ON (start_move) start_move, source, game_url, ply, played_san, best_uci, classification
+              FROM saved
+              ORDER BY start_move, CASE WHEN classification = 'blunder' THEN 0 ELSE 1 END, created_at DESC, id
+            )
+            SELECT areas.*, totals.total, totals.games AS total_games,
+                   examples.source, examples.game_url, examples.ply, examples.played_san,
+                   examples.best_uci, examples.classification
+            FROM areas JOIN examples USING (start_move) CROSS JOIN totals
+            ORDER BY (areas.mistakes + areas.blunders) DESC, areas.blunders DESC, areas.start_move`,
+      args: [c.get('user').id],
+    });
+    const areas: GameMistakeReport['areas'] = res.rows.map(row => ({
+      startMove: Number(row.start_move),
+      endMove: Number(row.start_move) + 9,
+      mistakes: Number(row.mistakes),
+      blunders: Number(row.blunders),
+      games: Number(row.games),
+      example: {
+        source: row.source as GameMistakePuzzle['source'],
+        gameUrl: row.game_url == null ? null : String(row.game_url),
+        ply: Number(row.ply),
+        playedSan: String(row.played_san),
+        bestUci: row.best_uci == null ? null : String(row.best_uci),
+        classification: row.classification as GameMistakePuzzle['classification'],
+      },
+    }));
+    return c.json({
+      total: Number(res.rows[0]?.total ?? 0),
+      games: Number(res.rows[0]?.total_games ?? 0),
+      areas,
+    } satisfies GameMistakeReport);
+  });
 
   app.get('/', async c => {
     const userId = c.get('user').id;

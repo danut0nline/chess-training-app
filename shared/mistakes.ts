@@ -17,3 +17,18 @@ export interface GameMistakePuzzle {
 export interface GameMistakeListResponse {
   items: GameMistakePuzzle[];
 }
+
+export interface GameMistakeReportArea {
+  startMove: number;
+  endMove: number;
+  mistakes: number;
+  blunders: number;
+  games: number;
+  example: Pick<GameMistakePuzzle, 'source' | 'gameUrl' | 'ply' | 'playedSan' | 'bestUci' | 'classification'>;
+}
+
+export interface GameMistakeReport {
+  total: number;
+  games: number;
+  areas: GameMistakeReportArea[];
+}
