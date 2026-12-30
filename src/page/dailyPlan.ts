@@ -191,7 +191,7 @@ export class DailyPlanPage {
                   : undefined,
                 h(
                   'p.mb-0.text-body-secondary',
-                  'Supported ranges have saved mistakes or blunders from at least two affected games. Games without saved mistakes, unanalyzed moves and inaccuracies are excluded; counts are not rates and move ranges are not chess phases.',
+                  'Supported ranges have saved mistakes or blunders from at least two affected games within your latest 100 analyzed games at most, ordered by game date. Games without saved mistakes count toward this window; older games, unanalyzed moves and inaccuracies are excluded. Counts are not rates and move ranges are not chess phases.',
                 ),
               ])
             : undefined,

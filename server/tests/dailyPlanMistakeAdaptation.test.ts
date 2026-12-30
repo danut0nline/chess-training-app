@@ -37,6 +37,13 @@ async function add(
   classification = 'mistake',
 ) {
   await db.execute({
+    sql: `INSERT INTO chesscom_games
+          (id, user_id, game_url, pgn, end_time, time_class, white_username, white_result, black_username, black_result, imported_at, analyzed_at)
+          VALUES (?, ?, ?, '', ?, 'rapid', ?, 'win', 'Opponent', 'resigned', 1, 1)
+          ON CONFLICT DO NOTHING`,
+    args: [`${user}-${game}`, user, `https://lichess.org/${game}`, Date.now(), user],
+  });
+  await db.execute({
     sql: "INSERT INTO puzzles (id, fen, moves, rating) VALUES (?, 'fen', 'a1a2', 1500)",
     args: [id],
   });
@@ -74,14 +81,39 @@ describe('adaptive game mistake review', () => {
       SELECT 'saved' || i, 'alice', 'lichess', 'game' || i, 41, 'blunder',
              'e4', 'e2e4', 'd2d4', 'fen', 'saved-puzzle' || i, i
       FROM generate_series(1, 205) AS i`);
+    await db.execute(`INSERT INTO chesscom_games
+      (id, user_id, game_url, pgn, end_time, time_class, white_username, white_result, black_username, black_result, imported_at, analyzed_at)
+      SELECT 'saved-game' || i, 'alice', 'https://lichess.org/game' || i, '', 0, 'rapid',
+             'alice', 'win', 'Opponent', 'resigned', i, 1
+      FROM generate_series(1, 205) AS i`);
     const plan = await loadFor(db, config, noFetch, 'alice', date);
     expect(plan.items.map(item => item.puzzleId)).toEqual(['due-top', 'due-other']);
     expect(plan.mistakeExplanation).toMatchObject({
       status: 'prioritized',
       selected: 2,
       prioritized: 1,
-      areas: [{ startMove: 21, mistakes: 1, blunders: 205, games: 206, selected: 1 }],
+      areas: [{ startMove: 21, mistakes: 1, blunders: 98, games: 99, selected: 1 }],
     });
+  });
+
+  it('uses only the latest 100 analyzed games to prioritize daily-plan review areas', async () => {
+    const db = await setup(1);
+    await add(db, 'alice', 'old1', 'old1', 1, 1, 'blunder');
+    await add(db, 'alice', 'old2', 'old2', 2, 2, 'blunder');
+    await add(db, 'alice', 'recent1', 'recent1', 21, 3);
+    await add(db, 'alice', 'recent2', 'recent2', 22, 4);
+    await db.execute(`UPDATE chesscom_games SET end_time = CASE WHEN id LIKE 'alice-old%' THEN 1 ELSE 2 END`);
+    await db.execute(`INSERT INTO chesscom_games
+      (id, user_id, game_url, pgn, end_time, time_class, white_username, white_result, black_username, black_result, imported_at, analyzed_at)
+      SELECT 'clean' || i, 'alice', 'https://lichess.org/clean' || i, '', 3, 'rapid',
+             'alice', 'win', 'Opponent', 'resigned', i, 1
+      FROM generate_series(1, 98) AS i`);
+    const report = await getGameMistakeReport(db, 'alice');
+    expect(report.analyzedGames).toBe(100);
+    expect(report.total).toBe(2);
+    const plan = await loadFor(db, config, noFetch, 'alice', date);
+    expect(plan.items.map(item => item.puzzleId)).toEqual(['recent1']);
+    expect(plan.mistakeExplanation?.areas).toMatchObject([{ startMove: 11, games: 2, selected: 1 }]);
   });
 
   it('uses the report tie breaks for supported ranges', async () => {

@@ -163,7 +163,7 @@ export class ReviewMistakesPage {
         h('h2.h4', 'Game mistake report'),
         h(
           'p.text-body-secondary',
-          'Based only on saved mistakes and blunders with a best move from your analyzed Chess.com and Lichess games. Games without saved mistakes, unanalyzed moves and inaccuracies are not counted. Counts are not mistake rates; move ranges are not chess phases.',
+          'Based on saved mistakes and blunders with a best move from your latest 100 analyzed Chess.com and Lichess games at most, ordered by game date. Games without saved mistakes count toward this window; older games, unanalyzed moves and inaccuracies are excluded. Counts are not mistake rates; move ranges are not chess phases.',
         ),
         this.reportLoading
           ? h('p', { attrs: { role: 'status' } }, 'Loading report…')
@@ -186,7 +186,10 @@ export class ReviewMistakesPage {
     const top = report.areas[0]!;
     const blunders = report.areas.reduce((sum, area) => sum + area.blunders, 0);
     return h('div', [
-      h('p', `${report.total} saved mistakes and blunders across ${report.games} affected games.`),
+      h(
+        'p',
+        `${report.total} saved mistakes and blunders across ${report.games} affected games in your latest ${report.analyzedGames} analyzed games (100 at most).`,
+      ),
       report.games < 2
         ? h('p', 'Only one affected game is represented; findings are preliminary, not recurring patterns.')
         : undefined,
