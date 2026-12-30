@@ -946,6 +946,7 @@ describe('daily plan api', () => {
     expect(Number(card.rows[0].reps)).toBe(1);
     expect(Number(card.rows[0].lapses)).toBe(2);
     expect(card.rows[0].last_result).toBe('solved');
+    expect((await sendRetry({ ...retry, retryId: '44f9d152-278e-4ab8-bde8-23b91c62332c' })).status).toBe(409);
     const attempts = await db.execute(
       `SELECT id, result FROM review_attempts WHERE user_id = 'alice' AND puzzle_id = 'mistake-p1'`,
     );

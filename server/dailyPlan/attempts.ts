@@ -72,8 +72,11 @@ const handleMistakeRetry = async (
       sql: 'SELECT * FROM review_cards WHERE user_id = ? AND puzzle_id = ? FOR UPDATE',
       args: [userId, parsed.puzzleId],
     });
-    if (!cardRes.rows[0]) return { status: 404 as const, error: 'Review card not found' };
-    const prepared = prepareReviewAttempt(userId, cardRes.rows[0], parsed, Date.now(), retryId);
+    const card = cardRes.rows[0];
+    if (!card) return { status: 404 as const, error: 'Review card not found' };
+    if (card.last_result !== 'failed')
+      return { status: 409 as const, error: 'Only failed review attempts can be retried' };
+    const prepared = prepareReviewAttempt(userId, card, parsed, Date.now(), retryId);
     await tx.batch(prepared.statements, 'write');
     return { status: 200 as const };
   });
