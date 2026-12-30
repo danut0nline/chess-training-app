@@ -488,6 +488,12 @@ describe('daily plan api', () => {
     for (const [index, puzzleId] of ['mistake-a', 'mistake-b'].entries()) {
       await addPuzzle(db, puzzleId, 1500);
       await db.execute({
+        sql: `INSERT INTO chesscom_games
+                (id, user_id, game_url, pgn, end_time, time_class, white_username, white_result, black_username, black_result, imported_at, analyzed_at)
+              VALUES (?, 'alice', ?, '', ?, 'rapid', 'alice', 'win', 'Opponent', 'resigned', ?, ?)`,
+        args: [`game-${index}`, `https://lichess.org/game-${index}`, now, now, now],
+      });
+      await db.execute({
         sql: `INSERT INTO game_mistake_puzzles
                 (id, user_id, source, source_game_id, ply, classification, played_san, played_uci, best_uci, fen_before, puzzle_id, created_at)
               VALUES (?, 'alice', 'lichess', ?, ?, 'blunder', 'e4', 'e2e4', 'd2d4', 'fen', ?, ?)`,
