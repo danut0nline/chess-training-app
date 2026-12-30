@@ -18,28 +18,68 @@ Apply to every task and skill.
 - After confirmation, use the `parallel-issue-fanout` skill to implement the planned issue or sub-issues, following its documented prerequisites and merge gates. If its prerequisites do not fit the work, ask before choosing another execution approach.
 - After a PR is confirmed merged, delete its feature branch locally and remotely if it still exists, and remove every local worktree used for that PR. First ensure each worktree has no uncommitted work that must be preserved; never remove the primary checkout, unrelated worktrees or branches, or branches/worktrees belonging to unmerged work.
 
+## Development and verification environment (required)
+
+Use the Docker Compose `app` service for all local app development and verification. It runs Node 24 with pnpm 10.17.1 and connects to the Compose PostgreSQL 16 `postgres` service. The app is bind-mounted from the repository, starts the development watcher, and runs migrations on startup; open the dev UI/API at `http://localhost:8080`.
+
+Host Git commands, editing files, and Docker Compose commands are allowed. Run all app/runtime, package-manager, build, test, typecheck, and formatting commands inside `app`, not on host Node or pnpm. If Docker is unavailable, stop and ask for help; do not fall back to host Node or pnpm.
+
+From the repository root, start the development environment:
+
+```sh
+rtk docker compose up --build -d
+```
+
+Compose publishes PostgreSQL on `127.0.0.1:5432` by default. If that host port is occupied, set `POSTGRES_PORT` to a free port in your shell before starting (for example, `$env:POSTGRES_PORT = '15432'` in PowerShell or `export POSTGRES_PORT=15432` in POSIX shells), then prefix the Docker command with `rtk`. The app still connects to the Compose database on `postgres:5432`.
+
+Run commands in the running app container from the repository root, for example:
+
+```sh
+rtk docker compose exec app pnpm test src/page/tests/woodpeckerRun.test.ts
+rtk docker compose exec app pnpm test -t "promotion"
+```
+
+Stop the containers when finished. This preserves the `woodpecker_pgdata` database volume; do not use `down -v`:
+
+```sh
+rtk docker compose down
+```
+
 ## Commands
 
-Uses `pnpm` (`pnpm@10.17.1`, Node 24 in CI; run via `corepack pnpm` if `pnpm` is not on `PATH`).
+The commands below run in the `app` service for local development. CI is intentionally unchanged and continues to run the same underlying `pnpm` commands directly in its runner, as configured in `.github/workflows/ci.yml`.
 
-CI runs all four checks in `.github/workflows/ci.yml`:
+Run all checks from the repository root:
+
+```sh
+rtk docker compose exec app pnpm tsc
+rtk docker compose exec app pnpm check-format
+rtk docker compose exec app pnpm test
+rtk docker compose exec app pnpm build
+```
 
 - `pnpm tsc` — typecheck the frontend (`tsc --noEmit`) **and** the server (`tsc --noEmit -p tsconfig.server.json`)
-- `pnpm check-format` — `prettier --check .` across the **entire repo** (only `/pnpm-lock.yaml` is ignored, so Markdown, HTML, SCSS, JSON, and TS are all checked; fix with `pnpm format`)
+- `pnpm check-format` — `prettier --check .` across the **entire repo** (only `/pnpm-lock.yaml` is ignored, so Markdown, HTML, SCSS, JSON, and TS are all checked; fix with `rtk docker compose exec app pnpm format`)
 - `pnpm test` — run Vitest once (`vitest run`; frontend tests in `jsdom`, server tests declare `// @vitest-environment node`)
 - `pnpm build` — `tsc && vite build`
 
-Dev and data scripts:
+The Compose `app` service already runs the development watcher; do not start a second `pnpm dev` process. Run data scripts inside `app`:
 
-- `pnpm dev` — Hono + Vite UI and API on `localhost:8080` (Node 24 runs the TypeScript directly)
-- `pnpm start` — serve the built UI and API together from `dist/`
-- `pnpm migrate` — apply Drizzle migrations to `DATABASE_URL` (local Postgres / Neon)
-- `pnpm import-puzzles` — import the Lichess puzzle dump (supports `--file`, `--limit`, `--db`)
+- `rtk docker compose exec app pnpm migrate` — apply Drizzle migrations to `DATABASE_URL` (local Postgres / Neon)
+- `rtk docker compose exec app pnpm import-puzzles` — import the Lichess puzzle dump (supports `--file`, `--limit`, `--db`)
 
-Focused test runs (always run from the repository root):
+To run the production server instead of the development watcher, build it, stop the watcher to free port 8080, and run a one-off app container with its port published:
 
-- Single file: `pnpm test src/page/tests/woodpeckerRun.test.ts`
-- Single test by name: `pnpm test -t "promotion"`
+```sh
+rtk docker compose exec app pnpm build
+rtk docker compose stop app
+rtk docker compose run --rm --service-ports app pnpm start
+```
+
+Focused test runs (always from the repository root, inside `app`):
+
+- Single file: `rtk docker compose exec app pnpm test src/page/tests/woodpeckerRun.test.ts`
+- Single test by name: `rtk docker compose exec app pnpm test -t "promotion"`
 
 ## UI Design Rules (#145)
 
