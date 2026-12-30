@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Incremental opening-game processing</title>
+    <style>
+      body {
+        font:
+          16px system-ui,
+          sans-serif;
+        line-height: 1.5;
+        max-width: 60rem;
+        margin: 2rem auto;
+        padding: 0 1rem;
+      }
+      code,
+      pre {
+        font-family: monospace;
+        overflow-wrap: anywhere;
+      }
+      pre {
+        background: #eee;
+        padding: 1rem;
+        overflow: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Incremental opening-game processing</h1>
+    <p>
+      Each successful game-analysis save records a user, game and analysis-version receipt in the same
+      transaction. The version is a digest of the saved analysis, engine and depth; repeated identical saves
+      retain the same identity. Analysis saves do not contact Lichess. Every later analyzed game is eligible,
+      regardless of the initial generation's latest-100 selection.
+    </p>
+    <p>
+      Same-origin repertoire reads and enabled Daily plan overview reads resume pending work. Each request
+      processes at most one game by default, with bounded explorer lookups and one chapter update per game;
+      remaining work resumes on another request. A failed study or explorer request leaves a receipt pending.
+      Saved evidence is retained when a publication outcome is uncertain.
+    </p>
+    <p>
+      If the player's side cannot be identified, processing marks the receipt ineligible instead of retrying
+      forever. The status endpoint reports the affected game and reason. Correct the username in Settings and
+      save the analysis again to retry; transient study or explorer failures remain pending.
+    </p>
+    <h2>Occurrence contract</h2>
+    <p>
+      <code>GET /api/repertoire-incremental/occurrences</code> returns only the authenticated user's source
+      occurrences. <code>GET /api/repertoire-incremental/status</code> returns a bounded pending summary, and
+      <code>POST /api/repertoire-incremental/process</code> explicitly resumes work. Mutating requests require
+      the normal CSRF header.
+    </p>
+    <p>
+      Group occurrences by <code>decisionKey</code>, formed as <code>color + "|" + positionKey</code>. The
+      position key comprises the first four FEN fields, including side to move, castling rights and en
+      passant. Each occurrence supplies <code>gameId</code>, <code>analysisVersion</code>,
+      <code>platform</code>, <code>ply</code>, <code>kind</code>, <code>studyId</code>,
+      <code>chapterId</code> and <code>revision</code>. The JSON string <code>evidence</code> includes
+      <code>gameUrl</code>, <code>playedUci</code>, <code>san</code>, <code>classification</code> and
+      <code>bestUci</code>. An acknowledged task should retain its precise game and analysis-version
+      references; a subsequent changed analysis is new evidence.
+    </p>
+    <p>
+      Kinds are <code>mistake</code>, <code>off_repertoire</code> and <code>missing_opponent_branch</code>. A
+      move outside the repertoire is not necessarily a chess mistake. An opponent-branch occurrence can refer
+      to the following player decision when a response was safely added; its evidence then retains
+      <code>encounteredPositionKey</code>. Positions without a current player decision or legal recommendation
+      are unresolved and must not be graded as training tasks.
+    </p>
+    <h2>Publication and safety</h2>
+    <p>
+      PGN and variations are fetched from the live private study; no local active repertoire tree is
+      maintained. A legal stored recommendation may replace a verified mistake in an unchanged generated
+      chapter. A missing opponent reply may be added when public explorer frequency meets the configured
+      threshold with a sample of at least 20 and stored analysis supplies a legal player response. Sparse data
+      or a missing recommendation cannot establish a fix. Existing manual changes and verified undo operations
+      prevent automatic changes to the affected chapter.
+    </p>
+    <p>
+      Updates use the existing study service's revision preflight, operation receipts, readback and undo
+      history. Unknown remote outcomes are reconciled rather than blindly repeated. If reanalysis supersedes
+      an in-flight write, a later request verifies and safely restores its pre-write snapshot before other
+      repairs; conflicting manual edits require reconciliation. Lichess does not provide a conditional chapter
+      write, so concurrent direct edits cannot be made completely race-free.
+    </p>
+  </body>
+</html>

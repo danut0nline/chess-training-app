@@ -60,7 +60,7 @@ export async function latestAnalyzedGames(db: Db, userId: string): Promise<Analy
 }
 
 export function gameColor(
-  game: AnalyzedGame,
+  game: Pick<AnalyzedGame, 'url' | 'white' | 'black'>,
   lichessUsername: string,
   chessComUsername: string | null,
 ): RepertoireColor | null {
