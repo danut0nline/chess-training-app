@@ -333,7 +333,8 @@ export function endgameRoutes({ db, fetch }: EndgameRouteDeps): Hono<Env> {
       return c.json(
         {
           error: 'invalid-request',
-          message: `Submit an attempt ID, challenge ID, up to ${ENDGAME_MAX_ATTEMPT_MOVES} UCI moves, a duration, and an abandoned flag.`,
+          message:
+            'Submit an attempt ID, challenge ID, UCI moves, a duration, and an abandoned flag (move list exceeds safety limit).',
         },
         422,
       );

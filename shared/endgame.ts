@@ -1,7 +1,8 @@
 import { Chess, validateFen, type Square } from 'chess.js';
 
 export const ENDGAME_MAX_PIECES = 7;
-export const ENDGAME_MAX_ATTEMPT_MOVES = 32;
+// Generous safety bound for submitted/replayed lines (plies). No product-facing move cap.
+export const ENDGAME_MAX_ATTEMPT_MOVES = 512;
 export type MaterialFamily = string;
 export type GeneratedMaterialFamily = MaterialFamily;
 

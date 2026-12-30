@@ -10,7 +10,6 @@ import type {
   EndgamePositionEvaluation,
   SyzygyWdl,
 } from '../../shared/endgame';
-import { ENDGAME_MAX_ATTEMPT_MOVES } from '../../shared/endgame';
 import {
   EndgameApiError,
   evaluateEndgamePosition,
@@ -128,13 +127,7 @@ export class EndgameRunPage extends BoardSettingsCore {
   boardConfig = (): Config => {
     const game = this.chess!;
     const userTurn = game.turn() === (this.challenge?.sideToTrain === 'white' ? 'w' : 'b');
-    const canMove =
-      userTurn &&
-      game.history().length < ENDGAME_MAX_ATTEMPT_MOVES &&
-      !this.busy &&
-      !this.pendingStep &&
-      !this.result &&
-      !this.error;
+    const canMove = userTurn && !this.busy && !this.pendingStep && !this.result && !this.error;
     const history = game.history({ verbose: true });
     const lastMove = history.at(-1);
     return {
@@ -164,15 +157,6 @@ export class EndgameRunPage extends BoardSettingsCore {
     const game = this.chess;
     if (!game || this.busy || this.pendingStep || this.pendingPromotion || this.result || this.error) return;
     if (game.turn() !== (this.challenge?.sideToTrain === 'white' ? 'w' : 'b')) return;
-    if (game.history().length >= ENDGAME_MAX_ATTEMPT_MOVES) {
-      this.feedback = {
-        kind: 'info',
-        text: `This attempt reached the ${ENDGAME_MAX_ATTEMPT_MOVES}-move limit. Give up to save it, or restart.`,
-      };
-      this.syncBoard();
-      this.redraw();
-      return;
-    }
 
     const needsPromotion = game
       .moves({ verbose: true })
@@ -731,13 +715,7 @@ export class EndgameRunPage extends BoardSettingsCore {
                     ),
                   ])
                 : undefined,
-              this.chess && this.chess.history().length >= ENDGAME_MAX_ATTEMPT_MOVES && !this.result
-                ? h(
-                    'div.alert.alert-warning',
-                    { attrs: { role: 'status' } },
-                    `This attempt reached the ${ENDGAME_MAX_ATTEMPT_MOVES}-move limit. Give up to save it, or restart.`,
-                  )
-                : undefined,
+              undefined,
               h('div.d-flex.flex-wrap.gap-4.align-items-start.mt-3', [
                 h('div', { attrs: { style: 'max-width: 100%;' } }, [
                   this.chess && !this.result
