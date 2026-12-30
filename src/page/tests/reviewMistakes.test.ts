@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { attributesModule, classModule, eventListenersModule, init } from 'snabbdom';
 import { describe, expect, it, vi } from 'vitest';
 import type { App } from '../../app';

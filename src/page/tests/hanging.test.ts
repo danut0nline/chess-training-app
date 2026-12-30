@@ -175,7 +175,7 @@ describe("Don't hang your pieces", () => {
       new HangingPage(app(), true).redraw();
 
       expect(document.body.textContent).toContain('Blunder prevention');
-      expect(document.body.textContent).toContain("opponent’s strongest reply");
+      expect(document.body.textContent).toContain('opponent’s strongest reply');
       expect(document.body.textContent).toContain("Don't hang your pieces");
       expect(document.body.textContent).not.toContain('Personal bests');
       [...document.querySelectorAll<HTMLButtonElement>('button')]
