@@ -19,12 +19,6 @@ export class TrainingRoom {
   }
 
   readonly app: App;
-  showMore = false;
-
-  toggleMore = () => {
-    this.showMore = !this.showMore;
-    this.redraw();
-  };
 
   render = () => {
     const primary = trainingGroups.flatMap(group => group.paths).filter(path => PRIMARY_PATHS.has(path));
@@ -35,7 +29,7 @@ export class TrainingRoom {
         breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Training Room' }]),
         h('header.training-room-header', [
           h('h1', 'Training Room'),
-          h('p.lead', 'Start with the essentials. Open more training modes when you need them.'),
+          h('p.lead', 'Start with the essentials or choose another training mode.'),
         ]),
         h('section.training-room-section', [
           h('h2.h4', 'Start here'),
@@ -45,27 +39,15 @@ export class TrainingRoom {
           ),
         ]),
         h('section.training-room-section', [
-          h('div.d-flex.align-items-center.justify-content-between.gap-2.flex-wrap', [
-            h('h2.h4.mb-0', 'More training'),
-            h(
-              'button.btn.btn-outline-secondary.btn-sm',
-              {
-                attrs: { type: 'button', 'aria-expanded': this.showMore ? 'true' : 'false' },
-                on: { click: this.toggleMore },
-              },
-              this.showMore ? 'Hide' : `Show (${advanced.length})`,
-            ),
-          ]),
+          h('h2.h4.mb-0', 'More training'),
           h(
             'p.text-body-secondary.mt-2.mb-0',
             'Extra practice modes and specialized tools. Your main routine stays in Daily plan.',
           ),
-          this.showMore
-            ? h(
-                'div.training-room-grid.mt-3',
-                advanced.map(path => this.renderCard(path)),
-              )
-            : undefined,
+          h(
+            'div.training-room-grid.mt-3',
+            advanced.map(path => this.renderCard(path)),
+          ),
         ]),
       ]),
     );

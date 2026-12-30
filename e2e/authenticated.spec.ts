@@ -30,8 +30,9 @@ test('seeded session shows authenticated shell and protected endpoint page', asy
 
   await page.getByRole('link', { name: 'Training room' }).first().click();
   await expect(page.getByRole('heading', { name: 'Training room' })).toBeVisible();
-  await page.getByRole('button', { name: /Show \(\d+\)/ }).click();
-  await page.getByRole('link', { name: 'Woodpecker training' }).first().click();
+  const woodpeckerLink = page.getByRole('link', { name: 'Woodpecker training' }).first();
+  await expect(woodpeckerLink).toBeVisible();
+  await woodpeckerLink.click();
 
   await expect(page.getByRole('heading', { name: 'Woodpecker training' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Your sets' })).toBeVisible();

@@ -2,6 +2,7 @@
 import { attributesModule, classModule, eventListenersModule, init } from 'snabbdom';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { App } from '../../app';
+import { endpoints } from '../../endpoints';
 import { url } from '../../view/util';
 import { TrainingRoom } from '../trainingRoom';
 
@@ -16,33 +17,13 @@ describe('Training Room', () => {
     const root = document.getElementById('app')!;
     const app = { auth: { me: { username: 'User' } } } as unknown as App;
     const page = new TrainingRoom(app);
-    page.redraw = () => {
-      vnode = patch(vnode, page.render());
-    };
-    let vnode = patch(root, page.render());
+    patch(root, page.render());
 
     const main = () => document.querySelector('main.training-room')!;
     expect(main().querySelector('h1')?.textContent).toBe('Training Room');
     expect([...main().querySelectorAll('.training-room-section h2')].map(h => h.textContent?.trim())).toEqual(
       ['Start here', 'More training'],
     );
-
-    const primaryLinks = [...main().querySelectorAll<HTMLAnchorElement>('.training-room-grid a')];
-    expect(primaryLinks.map(link => link.getAttribute('href'))).toEqual(
-      [
-        '/endpoint/daily-plan',
-        '/endpoint/solve',
-        '/endpoint/review',
-        '/endpoint/review-mistakes',
-        '/endpoint/games',
-      ].map(url),
-    );
-
-    const toggle = [...main().querySelectorAll<HTMLButtonElement>('button')].find(b =>
-      b.textContent?.includes('Show'),
-    )!;
-    toggle.click();
-    vnode = patch(vnode, page.render());
 
     const links = [...main().querySelectorAll<HTMLAnchorElement>('.training-room-grid a')];
     expect(links.map(link => link.getAttribute('href'))).toEqual(
@@ -62,11 +43,13 @@ describe('Training Room', () => {
         '/endpoint/endgame',
       ].map(url),
     );
-    expect(links.every(link => !!link.querySelector('strong') && !!link.querySelector('span'))).toBe(true);
-    expect(
-      links.find(link => link.getAttribute('href') === url('/endpoint/visualization'))?.textContent,
-    ).toContain('Visualization practice');
-    links[0].focus();
-    expect(document.activeElement).toBe(links[0]);
+    expect(main().querySelector('button')).toBeNull();
+    for (const link of links) {
+      const endpoint = endpoints.find(entry => url(entry.path) === link.getAttribute('href'))!;
+      expect(link.querySelector('strong')?.textContent).toBe(endpoint.name);
+      expect(link.querySelector('span')?.textContent).toBe(endpoint.desc);
+      link.focus();
+      expect(document.activeElement).toBe(link);
+    }
   });
 });
