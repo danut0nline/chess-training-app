@@ -28,6 +28,7 @@ const patch = init([classModule, attributesModule, eventListenersModule]);
 const report = {
   total: 3,
   games: 2,
+  analyzedGames: 100,
   areas: [
     {
       startMove: 1,
@@ -72,6 +73,7 @@ describe('ReviewMistakesPage', () => {
     expect(html).toContain('/endpoint/review/run');
     expect(html).toContain('Moves 1–10: 1 mistake, 2 blunders in 2 affected games');
     expect(html).toContain('Games without saved mistakes');
+    expect(html).toContain('latest 100 analyzed games');
     expect(html).toContain('Suggested actions');
   });
 

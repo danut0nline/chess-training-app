@@ -30,5 +30,6 @@ export interface GameMistakeReportArea {
 export interface GameMistakeReport {
   total: number;
   games: number;
+  analyzedGames: number;
   areas: GameMistakeReportArea[];
 }
