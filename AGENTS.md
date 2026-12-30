@@ -45,6 +45,16 @@ Stop the containers when finished. This preserves the `woodpecker_pgdata` databa
 rtk docker compose down
 ```
 
+### Docker cleanup
+
+After completing a task, identify disposable Docker images and build artifacts created by that task and confirmed disposable builds from completed issue worktrees. Docker may use a shared daemon: a worktree name, an unused or untagged image, or an inactive cache entry alone does not establish ownership or make a resource safe to delete.
+
+- Positively verify each resource's provenance, ownership, references, and disposable status before cleanup. Preserve resources used or referenced by other work, active worktrees, unmerged PRs, or shared services. Preserve persistent data and volumes, including the Compose PostgreSQL volume; never use `down -v`.
+- Automatically delete only individually identified, verified disposable resources when higher-level permissions allow it. Ask before deleting any other resources; do not override permission requirements. If ownership, references, or disposable status cannot be established, stop and ask.
+- For images, inspect image IDs, tags, and container references, and use targeted removal only after verifying that all affected tags and references are disposable. Do not force removal or remove an image used or referenced by other work.
+- For build cache, delete only individually identified entries when their ownership and disposable status are proven and the builder supports selective deletion without affecting other entries. Otherwise stop and ask; do not infer safety from cache age or unused status.
+- Never run blanket image, builder, system, or volume prune commands on the shared daemon.
+
 ## Commands
 
 The commands below run in the `app` service for local development. CI is intentionally unchanged and continues to run the same underlying `pnpm` commands directly in its runner, as configured in `.github/workflows/ci.yml`.
