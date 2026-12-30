@@ -41,7 +41,50 @@ const button = (label: string) =>
 describe('opening training page', () => {
   afterEach(() => {
     document.body.innerHTML = '';
+    ground.config = undefined;
     vi.clearAllMocks();
+  });
+
+  it('reveals escaped corrective notes after a legal incorrect move and only links HTTP URLs', async () => {
+    vi.mocked(apiFetch).mockImplementation(async path => {
+      if (path.endsWith('/status'))
+        return Response.json({ pending: 0, games: [], ineligible: 0, ineligibleGames: [] });
+      if (path.endsWith('/next'))
+        return Response.json({
+          task: {
+            attemptId: 'attempt1',
+            color: 'white',
+            fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+            studyId: 'study001',
+            chapterId: 'chapter1',
+            priority: 'new',
+            remaining: 1,
+            sources: [],
+          },
+          unresolved: [],
+        });
+      return Response.json({
+        outcome: 'off-repertoire',
+        usedHint: false,
+        dueAt: 100,
+        fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        opponentSan: null,
+        moves: [
+          { san: 'e4', notes: ['<img src=x onerror=alert(1)> javascript:alert(1) https://example.org/note'] },
+        ],
+      });
+    });
+    mount();
+    button('Train White').click();
+    await vi.waitFor(() => expect(ground.config?.orientation).toBe('white'));
+    expect(document.body.textContent).not.toContain('example.org/note');
+    ground.config!.movable!.events!.after!('g1', 'f3', {} as never);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('outside your saved repertoire'));
+    expect(document.querySelector('main img')).toBeNull();
+    expect(document.querySelector('a[href^="javascript:"]')).toBeNull();
+    expect(document.querySelector('a[href="https://example.org/note"]')?.getAttribute('rel')).toContain(
+      'noopener',
+    );
   });
 
   it('orients black, hides notes until hint, resets them, and destroys the board on exit', async () => {

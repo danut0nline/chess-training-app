@@ -45,6 +45,27 @@
       repertoire screen in Training Room to read those edits immediately. There is no local PGN editor, import
       step, or active line-tree mirror.
     </p>
+    <h2>Move notes and training</h2>
+    <p>
+      Generated and repaired moves receive best-effort notes based on legal move facts, including captures,
+      castling, checks, promotions, and central squares where applicable. These facts are not a claim that the
+      move is strategically best. Existing human prose is preserved; clock or evaluation directives alone do
+      not count as an explanation. Existing verified game-analysis and explorer evidence remains separately
+      identified. No private study content or game history is sent to a commentary service.
+    </p>
+    <p>
+      Refresh from Lichess also fills missing notes in at most two chapters per request. Repeat refresh if the
+      status reports remaining chapters. Generated notes carry a marker in the authoritative study so intact
+      app-owned notes can be updated after a move changes; edited human text is never replaced. Each write
+      requires preflight and complete readback. A pending, failed, or conflicting publication is reported as
+      incomplete; inspect or reconcile the operation before retrying. Notes are not kept in a local mirror.
+    </p>
+    <p>
+      In opening training, notes are hidden until a hint or an incorrect legal move. Saved alternatives are
+      accepted, invalid interactions do not count as attempts, and notes reset for each decision. Direct
+      changes to moves or comments invalidate stale attempts; refresh the decision to read the current study.
+      Comments render as text and only HTTP(S) references are linked.
+    </p>
     <h2>Connection and privacy</h2>
     <ol>
       <li>

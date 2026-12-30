@@ -8,8 +8,9 @@ import { encrypt } from '../crypto.ts';
 import { createSession } from '../sessions.ts';
 import { withStudyService, type StudyService } from '../repertoireStudies.ts';
 import { parsePgn, writePgn } from '../repertoirePgn.ts';
+import { annotateMoves, maintainNotes } from '../repertoireNotes.ts';
 import { STUDY_USER_AGENT } from '../repertoireRemote.ts';
-import { DEFAULT_REPERTOIRE_SETTINGS } from '../../shared/repertoire.ts';
+import { DEFAULT_REPERTOIRE_SETTINGS, REPERTOIRE_MAX_PGN_BYTES } from '../../shared/repertoire.ts';
 import type { RepertoireGeneration } from '../../shared/repertoire.ts';
 
 const generation = async (response: Response) => (await response.json()) as RepertoireGeneration;
@@ -140,6 +141,108 @@ async function setup() {
 }
 
 describe('study-backed repertoire', () => {
+  it('maintains missing notes through verified study writes without replacing direct human edits', async () => {
+    const { run, studies } = await setup();
+    await run(s => s.create('white', 'create001'));
+    const remote = studies.get('study001')!;
+    remote.chapters[0] = chapterPgn(
+      'study001',
+      'initial1',
+      '1. e4 { My own idea } (1. d4 { [%eval 0.3] } d5) e5 *',
+    );
+    const first = await run(maintainNotes);
+    expect(first.complete).toBe(true);
+    expect(first.receipts[0]!.state).toBe('verified');
+    let game = parsePgn(remote.chapters[0]!)[0]!;
+    expect(game.root.children[0]!.comments).toEqual(['My own idea']);
+    expect(game.root.children[1]!.comments.join(' ')).toContain('places a pawn on the central square d4');
+    expect((await run(maintainNotes)).receipts).toHaveLength(0);
+    game.root.children[1]!.comments = ['Edited directly'];
+    game.root.children[0]!.children[0]!.comments = [];
+    remote.chapters[0] = writePgn(game);
+    expect((await run(maintainNotes)).complete).toBe(true);
+    game = parsePgn(remote.chapters[0]!)[0]!;
+    expect(game.root.children[1]!.comments).toEqual(['Edited directly']);
+    expect(game.root.children[0]!.children[0]!.comments.join(' ')).toContain(
+      'places a pawn on the central square e5',
+    );
+  });
+
+  it('does not claim coverage when remote note readback loses comments', async () => {
+    const { run, studies, remote } = await setup();
+    await run(s => s.create('white', 'create001'));
+    studies.get('study001')!.chapters[0] = chapterPgn('study001', 'initial1', '1. e4 e5 *');
+    remote.dropComments = true;
+    const result = await run(maintainNotes);
+    expect(result.complete).toBe(false);
+    expect(result.remainingChapters).toBe(1);
+    expect(result.receipts[0]!.state).not.toBe('verified');
+  });
+
+  it('requires authentication and reports note maintenance through the API', async () => {
+    const { app, init, run, studies } = await setup();
+    await run(s => s.create('black', 'create001'));
+    studies.get('study001')!.chapters[0] = chapterPgn('study001', 'initial1', '1. e4 e5 *');
+    expect(
+      (
+        await app.request('/api/repertoire/notes/refresh', {
+          method: 'POST',
+          headers: { 'X-Requested-With': 'fetch' },
+        })
+      ).status,
+    ).toBe(401);
+    const response = await app.request('/api/repertoire/notes/refresh', init({}));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ complete: true, moves: 2, annotated: 2 });
+  });
+
+  it('retains incomplete note coverage in the initial publication and saved generation status', async () => {
+    const { app, init, run, db } = await setup();
+    await run(s => s.create('white', 'create001'));
+    await run(s => s.saveSettings({ ...DEFAULT_REPERTOIRE_SETTINGS, depthFullMoves: 1 }));
+    const board = new Chess();
+    const fenBefore = board.fen();
+    const move = board.move('a3');
+    await db.execute({
+      sql: `INSERT INTO chesscom_games
+        (id, user_id, game_url, pgn, end_time, time_class, white_username, white_result, black_username, black_result, imported_at, analyzed_at)
+        VALUES ('quiet001', 'alice', 'https://lichess.org/quiet001', ?, 1, 'rapid', 'alice', 'draw', 'bob', 'draw', 1, 1)`,
+      args: [board.pgn()],
+    });
+    await db.execute({
+      sql: `INSERT INTO chesscom_analyses (user_id, game_id, analysis_json, engine, depth, analyzed_at)
+        VALUES ('alice', 'quiet001', ?, 'test', 1, 1)`,
+      args: [
+        JSON.stringify({
+          moves: [
+            {
+              ply: 1,
+              san: move.san,
+              uci: move.from + move.to,
+              fenBefore,
+              fenAfter: board.fen(),
+              classification: 'good',
+              bestUci: null,
+            },
+          ],
+        }),
+      ],
+    });
+    const attackers = vi.spyOn(Chess.prototype, 'attackers').mockReturnValue([]);
+    try {
+      const response = await app.request('/api/repertoire/generate', init({ operationId: 'generatequiet' }));
+      const result = await generation(response);
+      expect(result.coverage[0]!.publication!.state).toBe('verified');
+      expect(result.coverage[0]!.unresolved.join(' ')).toContain(
+        'No useful grounded explanation is available for 1 move.',
+      );
+      const saved = await generation(await app.request('/api/repertoire/generation', init()));
+      expect(saved.coverage[0]!.unresolved).toEqual(result.coverage[0]!.unresolved);
+    } finally {
+      attackers.mockRestore();
+    }
+  });
+
   it('publishes generated games through authenticated routes and preserves manual edits and undo on regeneration', async () => {
     const { app, init, run, studies, db, remote } = await setup();
     await run(s => s.create('white', 'create001'));
@@ -272,6 +375,22 @@ describe('study-backed repertoire', () => {
       init({ operationId: 'generate101' }),
     );
     expect((await generation(initial)).coverage[0]!.publication!.state).toBe('verified');
+    const generatedChapter = (await run(s => s.read('white'))).chapters.find(
+      chapter => chapter.root.children.length > 0,
+    )!;
+    const annotation = parsePgn(generatedChapter.pgn)[0]!;
+    annotation.root.children[0]!.comments.push('A human explanation for this move.');
+    const annotationUpdate = await run(s =>
+      s.updateChapter(
+        'white',
+        'noteedit1',
+        generatedChapter.id,
+        generatedChapter.revision,
+        writePgn(annotation),
+      ),
+    );
+    expect(annotationUpdate.state).toBe('verified');
+    expect((await run(s => s.undo(annotationUpdate.id, 'noteundo1'))).state).toBe('verified');
     await db.execute(`UPDATE chesscom_analyses
       SET analysis_json = jsonb_set(jsonb_set(analysis_json::jsonb, '{moves,0,classification}', '"blunder"'), '{moves,0,bestUci}', '"d2d4"')::text
       WHERE user_id = 'alice' AND game_id = 'game0001'`);
@@ -464,6 +583,64 @@ describe('study-backed repertoire', () => {
       'failed',
     );
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/import-pgn'))).toBe(false);
+  });
+
+  it('budgets note writes against the exact whole-study export size across chapters', async () => {
+    const { run, studies, fetchMock } = await setup();
+    await run(s => s.create('white', 'create001'));
+    const study = await run(s => s.read('white'));
+    const first = parsePgn(chapterPgn(study.id, 'initial1', '1. e4 *'))[0]!;
+    const secondPgn = parsePgn(chapterPgn(study.id, 'chapter2', '1. d4 *'))[0]!.pgn;
+    const candidateForPadding = parsePgn(writePgn(first))[0]!;
+    annotateMoves(candidateForPadding.root);
+    const targetChapterBytes =
+      REPERTOIRE_MAX_PGN_BYTES -
+      1024 -
+      Buffer.byteLength(secondPgn, 'utf8') -
+      Buffer.byteLength('\n\n\n', 'utf8');
+    const oneBytePadding = parsePgn(writePgn(first))[0]!;
+    oneBytePadding.root.comments.push('x');
+    annotateMoves(oneBytePadding.root);
+    const padding =
+      1 +
+      targetChapterBytes -
+      Buffer.byteLength(writePgn(candidateForPadding), 'utf8') -
+      (Buffer.byteLength(writePgn(oneBytePadding), 'utf8') -
+        Buffer.byteLength(writePgn(candidateForPadding), 'utf8'));
+    expect(padding).toBeGreaterThan(0);
+    first.root.comments.push('x'.repeat(padding));
+    const firstPgn = writePgn(first);
+    const chapters = studies.get(study.id)!.chapters;
+    chapters[0] = firstPgn;
+    chapters.push(secondPgn);
+    const expected = parsePgn(firstPgn)[0]!;
+    annotateMoves(expected.root);
+    expect(Buffer.byteLength([writePgn(expected), secondPgn].join('\n\n\n'), 'utf8') + 1024).toBe(
+      REPERTOIRE_MAX_PGN_BYTES,
+    );
+
+    const result = await run(maintainNotes);
+    expect(result.complete).toBe(false);
+    expect(result.receipts.map(receipt => receipt.state)).toEqual(['verified', 'failed']);
+    expect(result.errors.join(' ')).toContain('no remote write was sent');
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/moves'))).toHaveLength(1);
+    expect(studies.get(study.id)!.chapters).toHaveLength(2);
+  });
+
+  it('refuses generated chapter imports that exceed the whole-study export budget with metadata', async () => {
+    const { run, studies, fetchMock } = await setup();
+    await run(s => s.create('white', 'create001'));
+    const study = await run(s => s.read('white'));
+    const existing = parsePgn(chapterPgn(study.id, 'initial1', '1. e4 *'))[0]!;
+    existing.root.comments.push('x'.repeat(REPERTOIRE_MAX_PGN_BYTES - 1100));
+    studies.get(study.id)!.chapters[0] = writePgn(existing);
+    const current = await run(s => s.read('white'));
+    expect(Buffer.byteLength(current.chapters[0]!.pgn, 'utf8')).toBeLessThan(REPERTOIRE_MAX_PGN_BYTES);
+    const receipt = await run(s => s.importChapter('white', 'import003', current.revision, '1. d4 *'));
+    expect(receipt.state).toBe('failed');
+    expect(receipt.error).toContain('Projected whole-study export');
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/import-pgn'))).toBe(false);
+    expect(studies.get(study.id)!.chapters).toHaveLength(1);
   });
 
   it('preserves annotation/variation associations on updates and guarded undo', async () => {

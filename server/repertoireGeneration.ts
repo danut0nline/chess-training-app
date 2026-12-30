@@ -16,8 +16,9 @@ import type { ValidatedOccurrence } from './repertoireEvidence.ts';
 import { RepertoireExplorer } from './repertoireExplorer.ts';
 import type { ExplorerPosition } from './repertoireExplorer.ts';
 import { parsePgn, positionKey, writePgn } from './repertoirePgn.ts';
+import { annotateGeneratedMove, annotateMoves, incompleteNoteMessage } from './repertoireNotes.ts';
 import { StudyError } from './repertoireRemote.ts';
-import { getStudyReceipt, type StudyService } from './repertoireStudies.ts';
+import { annotationOnlyUndoOperations, getStudyReceipt, type StudyService } from './repertoireStudies.ts';
 
 const MAX_NODES = 400;
 const MAX_LOOKUPS = 40;
@@ -55,6 +56,7 @@ function add(parent: RepertoireNode, uci: string, comment: string): RepertoireNo
     );
     child.uci = move.from + move.to + (move.promotion ?? '');
     child.san = move.san;
+    annotateGeneratedMove(parent, child);
     if (comment) child.comments.push(comment);
     parent.children.push(child);
     return child;
@@ -206,6 +208,8 @@ export async function buildRepertoire(
       queue.push(child);
     }
   }
+  const noteWarning = incompleteNoteMessage(annotateMoves(root, true));
+  if (noteWarning) coverage.unresolved.push(noteWarning);
   return { root, coverage, occurrences };
 }
 
@@ -286,17 +290,20 @@ async function chapterIsPristine(
   revision: string,
 ): Promise<boolean> {
   const history = await service.db.execute<{
+    id: string;
     kind: string;
     before_pgn: string | null;
     published_revision: string | null;
   }>({
-    sql: `SELECT kind, before_pgn, published_revision FROM repertoire_operations
-      WHERE user_id = ? AND color = ? AND chapter_id = ? AND state = 'verified' AND kind IN ('import', 'update')
+    sql: `SELECT id, kind, before_pgn, published_revision FROM repertoire_operations
+      WHERE user_id = ? AND color = ? AND chapter_id = ? AND state = 'verified'
+        AND kind IN ('import', 'update', 'undo')
       ORDER BY created_at, id`,
     args: [service.userId, color, chapterId],
   });
   let last: string | null = null;
-  for (const operation of history.rows) {
+  const annotationOnly = await annotationOnlyUndoOperations(service.db, service.userId, color, chapterId);
+  for (const operation of history.rows.filter(row => !annotationOnly.has(row.id))) {
     if (!last) {
       if (operation.kind !== 'import') return false;
     } else {
@@ -378,6 +385,8 @@ export async function generateRepertoire(
           : built;
         if (baseline !== built) {
           built.coverage.explorerLookups += baseline.coverage.explorerLookups;
+          const noteWarning = incompleteNoteMessage(annotateMoves(baseline.root, true));
+          if (noteWarning) built.coverage.unresolved.push(`Undo baseline: ${noteWarning}`);
           if (baseline.coverage.unresolved.length)
             built.coverage.unresolved.push('The original-move undo baseline has incomplete coverage.');
           if (!baseline.root.children.length) {
@@ -409,7 +418,10 @@ export async function generateRepertoire(
           if (repairs.conflicting)
             built.coverage.unresolved.push('Conflicting stored analysis prevented an automatic replacement.');
           const additions = mergeGenerated(initial.root, built.root);
-          if (repairs.changed || additions)
+          const notes = annotateMoves(initial.root);
+          const noteWarning = incompleteNoteMessage(notes);
+          if (noteWarning) built.coverage.unresolved.push(noteWarning);
+          if (repairs.changed || additions || notes.changed)
             built.coverage.publication = await service.updateChapter(
               color,
               `${id}_repair`,
@@ -429,11 +441,12 @@ export async function generateRepertoire(
         built.coverage.unresolved.push('Generated chapter was removed; no replacement was created.');
         continue;
       }
-      const undone = await service.db.execute({
-        sql: `SELECT id FROM repertoire_operations WHERE user_id = ? AND color = ? AND kind = 'undo' AND state = 'verified' AND chapter_id = ? LIMIT 1`,
+      const annotationOnly = await annotationOnlyUndoOperations(service.db, service.userId, color, chapterId);
+      const undone = await service.db.execute<{ id: string }>({
+        sql: `SELECT id FROM repertoire_operations WHERE user_id = ? AND color = ? AND kind = 'undo' AND state = 'verified' AND chapter_id = ?`,
         args: [service.userId, color, chapterId],
       });
-      if (undone.rows.length) {
+      if (undone.rows.some(row => !annotationOnly.has(row.id))) {
         built.coverage.unresolved.push(
           'A generation update was undone; automatic regeneration is paused to respect that decision.',
         );
@@ -449,7 +462,10 @@ export async function generateRepertoire(
           'A verified repair affects a manually edited chapter; the existing move was preserved for review.',
         );
       const additions = mergeGenerated(game.root, built.root);
-      if (repairs.changed || additions)
+      const notes = annotateMoves(game.root);
+      const noteWarning = incompleteNoteMessage(notes);
+      if (noteWarning) built.coverage.unresolved.push(noteWarning);
+      if (repairs.changed || additions || notes.changed)
         built.coverage.publication = await service.updateChapter(
           color,
           id,

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { Chess } from 'chess.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_REPERTOIRE_SETTINGS } from '../../shared/repertoire.ts';
 import { validatedOccurrences, type AnalyzedGame } from '../repertoireEvidence.ts';
 import { buildRepertoire, mergeGenerated } from '../repertoireGeneration.ts';
@@ -33,6 +33,25 @@ function source(id: string, moves: string[], repair?: { ply: number; best: strin
 }
 
 describe('repertoire generation', () => {
+  it('reports missing grounded notes even when explorer prose exists', async () => {
+    const game = source('quiet', ['a3', 'a6']);
+    const attackers = vi.spyOn(Chess.prototype, 'attackers').mockReturnValue([]);
+    try {
+      const generated = await buildRepertoire(
+        'white',
+        [validatedOccurrences(game, 'white', 1)],
+        { ...DEFAULT_REPERTOIRE_SETTINGS, depthFullMoves: 1 },
+        async () => ({ sample: 100, moves: [{ uci: 'a7a6', games: 100 }] }),
+      );
+      expect(generated.root.children[0]!.children[0]!.comments.join(' ')).toContain('Explorer:');
+      expect(generated.coverage.unresolved).toContain(
+        'No useful grounded explanation is available for 2 moves.',
+      );
+    } finally {
+      attackers.mockRestore();
+    }
+  });
+
   it('uses the exact local 5% opponent threshold and reports sample evidence', async () => {
     const game = source('first', ['e4', 'e5']);
     const generated = await buildRepertoire(
@@ -78,6 +97,9 @@ describe('repertoire generation', () => {
       },
     );
     expect(generated.root.children[0]!.uci).toBe('d2d4');
+    expect(generated.root.children[0]!.comments.join(' ')).toContain(
+      'places a pawn on the central square d4',
+    );
     expect(generated.root.children[0]!.children).toEqual([]);
     expect(generated.coverage.repairs).toBe(1);
     expect(generated.coverage.unresolved.some(message => message.includes('unavailable'))).toBe(true);

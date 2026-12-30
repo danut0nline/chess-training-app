@@ -86,6 +86,16 @@ export interface RepertoireReceipt {
   error: string | null;
 }
 
+/** Transient maintenance result; move comments remain in the study. */
+export interface RepertoireNoteMaintenance {
+  complete: boolean;
+  moves: number;
+  annotated: number;
+  remainingChapters: number;
+  receipts: RepertoireReceipt[];
+  errors: string[];
+}
+
 export interface RepertoireDisplay {
   settings: RepertoireSettings;
   studies: RepertoireStudy[];

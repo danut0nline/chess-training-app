@@ -6,6 +6,7 @@ import type { RepertoireColor, RepertoireGeneration, RepertoireSettings } from '
 import { StudyError } from './repertoireRemote.ts';
 import { getStudyReceipt, listStudyReceipts, withStudyService } from './repertoireStudies.ts';
 import { generateRepertoire } from './repertoireGeneration.ts';
+import { maintainNotes } from './repertoireNotes.ts';
 
 export function repertoireRoutes({
   db,
@@ -77,6 +78,11 @@ export function repertoireRoutes({
       c.json(await generateRepertoire(service, operationId)),
     );
   });
+  app.post('/notes/refresh', c =>
+    withStudyService(db, config, fetch, c.get('user').id, async service =>
+      c.json(await maintainNotes(service)),
+    ),
+  );
   app.post('/reconcile/:id', c =>
     withStudyService(db, config, fetch, c.get('user').id, async service =>
       c.json(await service.reconcile(c.req.param('id'))),

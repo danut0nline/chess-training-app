@@ -11,9 +11,13 @@ import {
   type RepertoireReceipt,
   type RepertoireSettings,
   type RepertoireStudy,
+  REPERTOIRE_MAX_PGN_BYTES,
 } from '../shared/repertoire.ts';
-import { digest, parsePgn } from './repertoirePgn.ts';
+import { digest, moveTreeDigest, parsePgn, writePgn } from './repertoirePgn.ts';
 import { StudyError, StudyRemote } from './repertoireRemote.ts';
+
+const studyExportSeparator = '\n\n\n';
+const chapterExportMetadataReserveBytes = 1024;
 
 interface Operation {
   id: string;
@@ -46,6 +50,63 @@ const validId = (id: string) => /^[A-Za-z0-9]{8}$/.test(id);
 const exportQuery = '?comments=true&variations=true&clocks=true&orientation=true';
 const tagDigest = (tags: Record<string, string>, keys = Object.keys(tags).sort()) =>
   digest(keys.map(key => [key, tags[key] ?? null]));
+
+function projectedStudyExportBytes(study: RepertoireStudy, pgn: string, chapterId?: string): number {
+  const chapters = study.chapters.map(chapter => (chapter.id === chapterId ? pgn : chapter.pgn));
+  if (!chapterId) chapters.push(pgn);
+  return Buffer.byteLength(chapters.join(studyExportSeparator), 'utf8') + chapterExportMetadataReserveBytes;
+}
+
+function importExportPgn(study: RepertoireStudy, color: RepertoireColor, name: string, pgn: string): string {
+  const game = parsePgn(pgn)[0]!;
+  const exported = writePgn({
+    ...game,
+    tags: {
+      ...game.tags,
+      ChapterName: name,
+      ChapterURL: `https://lichess.org/study/${study.id}/xxxxxxxx`,
+      StudyName: study.name,
+      Orientation: color,
+    },
+  });
+  return Buffer.byteLength(pgn, 'utf8') > Buffer.byteLength(exported, 'utf8') ? pgn : exported;
+}
+
+export async function annotationOnlyUndoOperations(
+  db: Db,
+  userId: string,
+  color: RepertoireColor,
+  chapterId: string,
+): Promise<Set<string>> {
+  const rows = await db.execute<{
+    id: string;
+    undo_of: string | null;
+    before_pgn: string | null;
+    original_before_pgn: string | null;
+  }>({
+    sql: `SELECT undone.id, undone.undo_of, undone.before_pgn, original.before_pgn AS original_before_pgn
+      FROM repertoire_operations undone
+      LEFT JOIN repertoire_operations original
+        ON original.user_id = undone.user_id AND original.id = undone.undo_of AND original.kind = 'update'
+      WHERE undone.user_id = ? AND undone.color = ? AND undone.chapter_id = ?
+        AND undone.kind = 'undo' AND undone.state = 'verified'`,
+    args: [userId, color, chapterId],
+  });
+  const annotationOnly = new Set<string>();
+  for (const row of rows.rows) {
+    if (
+      row.undo_of &&
+      row.before_pgn &&
+      row.original_before_pgn &&
+      moveTreeDigest(parsePgn(row.before_pgn)[0]!.root) ===
+        moveTreeDigest(parsePgn(row.original_before_pgn)[0]!.root)
+    ) {
+      annotationOnly.add(row.id);
+      annotationOnly.add(row.undo_of);
+    }
+  }
+  return annotationOnly;
+}
 
 export async function listStudyReceipts(db: Db, userId: string): Promise<RepertoireReceipt[]> {
   return (
@@ -386,6 +447,14 @@ export class StudyService {
       return this.state(id, 'conflict', 'Study changed. Read it again before importing.');
     if (study.chapters.length >= REPERTOIRE_MAX_CHAPTERS)
       return this.state(id, 'failed', 'Study has reached its 64-chapter limit.');
+    const candidate = importExportPgn(study, color, op.marker, games[0]!.pgn);
+    const projectedBytes = projectedStudyExportBytes(study, candidate);
+    if (projectedBytes > REPERTOIRE_MAX_PGN_BYTES)
+      return this.state(
+        id,
+        'failed',
+        `Projected whole-study export (${projectedBytes} bytes including metadata reserve) exceeds 512 KiB; no remote write was sent.`,
+      );
     op.study_id = study.id;
     await this.db.execute({
       sql: 'UPDATE repertoire_operations SET study_id = ? WHERE user_id = ? AND id = ?',
@@ -453,6 +522,13 @@ export class StudyService {
         id,
         'failed',
         'Move replacement must preserve all chapter tags and starting position.',
+      );
+    const projectedBytes = projectedStudyExportBytes(study, pgn, chapterId);
+    if (projectedBytes > REPERTOIRE_MAX_PGN_BYTES)
+      return this.state(
+        id,
+        'failed',
+        `Projected whole-study export (${projectedBytes} bytes including metadata reserve) exceeds 512 KiB; no remote write was sent.`,
       );
     op.study_id = study.id;
     op.before_pgn = chapter.pgn;

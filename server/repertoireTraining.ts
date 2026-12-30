@@ -7,6 +7,7 @@ import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
 import { processPendingOpeningGames, readOpeningOccurrences } from './repertoireIncremental.ts';
+import { visibleNote } from './repertoireNotes.ts';
 import { StudyError } from './repertoireRemote.ts';
 import { withStudyService, type StudyService } from './repertoireStudies.ts';
 import { nextSchedule } from './review.ts';
@@ -42,7 +43,7 @@ function hint(decision: TrainingDecision): OpeningHint {
   return {
     moves: decision.choices.map(choice => ({
       san: choice.san ?? '',
-      notes: [...choice.leadingComments, ...choice.comments],
+      notes: [...choice.leadingComments, ...choice.comments].map(visibleNote),
     })),
   };
 }

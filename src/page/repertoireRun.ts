@@ -20,6 +20,19 @@ import { breadcrumbs } from '../view/breadcrumbs';
 import layout from '../view/layout';
 import { href } from '../view/util';
 
+function noteText(note: string): Array<string | VNode> {
+  return note.split(/(https?:\/\/[^\s<>"']+)/gi).map(part => {
+    try {
+      const url = new URL(part);
+      if (url.protocol === 'https:' || url.protocol === 'http:')
+        return h('a', { attrs: { href: url.href, target: '_blank', rel: 'noopener noreferrer' } }, part);
+    } catch {
+      // Text that is not a URL remains text.
+    }
+    return part;
+  });
+}
+
 export class RepertoireRunPage {
   readonly app: App;
   readonly controller = new AbortController();
@@ -192,7 +205,9 @@ export class RepertoireRunPage {
   notes = (value: OpeningHint): VNode =>
     h(
       'ul',
-      value.moves.map(move => h('li', [h('strong', move.san), ...move.notes.map(note => h('p.mb-1', note))])),
+      value.moves.map(move =>
+        h('li', [h('strong', move.san), ...move.notes.map(note => h('p.mb-1', noteText(note)))]),
+      ),
     );
 
   sources = (sources: OpeningSource[]): VNode =>

@@ -1,13 +1,17 @@
 import { Chess } from 'chess.js';
+import { annotateGeneratedMove, annotateMoves, incompleteNoteMessage } from './repertoireNotes.ts';
+
 import type { RepertoireColor, RepertoireNode, RepertoireStudy } from '../shared/repertoire.ts';
 import type { Config } from './config.ts';
 import type { Db, Tx } from './db.ts';
 import { gameColor, validatedOccurrences, verifiedRepair, type AnalyzedGame } from './repertoireEvidence.ts';
 import { digest, parsePgn, positionKey, writePgn } from './repertoirePgn.ts';
 import { RepertoireExplorer } from './repertoireExplorer.ts';
-import { StudyService } from './repertoireStudies.ts';
+import { annotationOnlyUndoOperations, StudyService } from './repertoireStudies.ts';
 import { StudyRemote } from './repertoireRemote.ts';
 import { getLichessToken } from './lichess.ts';
+
+class IncompleteNotesError extends Error {}
 
 type Executor = Pick<Tx, 'execute'>;
 type Kind = 'mistake' | 'off_repertoire' | 'missing_opponent_branch';
@@ -531,11 +535,12 @@ async function repairEligible(
         throw new Error('Analysis was superseded during publication.');
     }
     const operations = await service.db.execute<{
+      id: string;
       kind: string;
       before_pgn: string | null;
       published_revision: string | null;
     }>({
-      sql: `SELECT kind, before_pgn, published_revision FROM repertoire_operations
+      sql: `SELECT id, kind, before_pgn, published_revision FROM repertoire_operations
             WHERE user_id = ? AND color = ? AND chapter_id = ? AND state = 'verified'
               AND kind IN ('import', 'update', 'undo') ORDER BY created_at, id`,
       args: [service.userId, study.color, chapter.id],
@@ -548,9 +553,15 @@ async function repairEligible(
     if (!generated.rows.length) continue;
     let revision: string | null = null;
     let pristine = operations.rows.length > 0;
-    for (const operation of operations.rows) {
+    const annotationOnly = await annotationOnlyUndoOperations(
+      service.db,
+      service.userId,
+      study.color,
+      chapter.id,
+    );
+    for (const operation of operations.rows.filter(row => !annotationOnly.has(row.id))) {
       if (
-        operation.kind === 'undo' ||
+        (operation.kind === 'undo' && !annotationOnly.has(operation.id)) ||
         (!revision && operation.kind !== 'import') ||
         (revision && (!operation.before_pgn || parsePgn(operation.before_pgn)[0]?.revision !== revision))
       ) {
@@ -563,6 +574,11 @@ async function repairEligible(
     if (!pristine || revision !== chapter.revision) continue;
     const parsed = parsePgn(chapter.pgn)[0]!;
     let changed = false;
+    let incompleteGenerated = 0;
+    const noteGenerated = (parent: RepertoireNode, child: RepertoireNode) => {
+      const summary = annotateGeneratedMove(parent, child);
+      incompleteGenerated += summary.moves - summary.annotated;
+    };
     const visit = (node: RepertoireNode) => {
       if (node.ply >= depth * 2) return;
       for (const child of [...node.children]) {
@@ -589,11 +605,15 @@ async function repairEligible(
               positionKey: board.fen().split(' ').slice(0, 4).join(' '),
               san: move.san,
               uci: replacement,
-              comments: ['Stored analysis recommended this move instead of a verified mistake or blunder.'],
+              comments: [],
               leadingComments: [],
               nags: [],
               children: [],
             };
+            noteGenerated(node, node.children[index]!);
+            node.children[index]!.comments.push(
+              'Stored analysis recommended this move instead of a verified mistake or blunder.',
+            );
           }
           changed = true;
         } else visit(child);
@@ -675,27 +695,37 @@ async function repairEligible(
           positionKey: positionKey(board.fen()),
           san: answer.san,
           uci: next.bestUci,
-          comments: ['Stored analysis recommended this response.'],
+          comments: [],
           leadingComments: [],
           nags: [],
           children: [],
         };
-        parent.children.push({
+        const replyNode: RepertoireNode = {
           path: `${parent.path}.${parent.children.length}`,
           ply: parent.ply + 1,
           fen: replyFen,
           positionKey: positionKey(replyFen),
           san: reply.san,
           uci: opponent.playedUci,
-          comments: ['Explorer frequency met the configured threshold; popularity is not engine analysis.'],
+          comments: [],
           leadingComments: [],
           nags: [],
           children: [response],
-        });
+        };
+        noteGenerated(parent, replyNode);
+        replyNode.comments.push(
+          'Explorer frequency met the configured threshold; popularity is not engine analysis.',
+        );
+        response.comments.push('Stored analysis recommended this response.');
+        parent.children.push(replyNode);
         changed = true;
       }
     }
     if (changed) {
+      const noteWarning =
+        incompleteNoteMessage({ moves: incompleteGenerated, annotated: 0 }) ??
+        incompleteNoteMessage(annotateMoves(parsed.root));
+      if (noteWarning) throw new IncompleteNotesError(noteWarning);
       if (writes >= 1) {
         deferred = true;
         break;
@@ -880,13 +910,15 @@ export async function processPendingOpeningGames(
               continue;
             if (deferred) failed++;
             else processed++;
-          } catch {
+          } catch (error) {
             failed++;
             await service.db.execute({
               sql: `UPDATE repertoire_analysis_receipts SET error = ?, created_at = ?
                 WHERE user_id = ? AND game_id = ? AND analysis_version = ? AND state = 'pending'`,
               args: [
-                'Opening processing needs study access, identity, or reconciliation.',
+                error instanceof IncompleteNotesError
+                  ? error.message
+                  : 'Opening processing needs study access, identity, or reconciliation.',
                 Date.now(),
                 userId,
                 row.game_id,
