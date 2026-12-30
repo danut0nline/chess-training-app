@@ -31,6 +31,14 @@ export const repertoireSettings = pgTable('repertoire_settings', {
   settings: text('settings').notNull(),
 });
 
+export const repertoireGenerationReceipts = pgTable('repertoire_generation_receipts', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  summary: text('summary').notNull(),
+  createdAt: epochMs('created_at').notNull(),
+});
+
 export const repertoireStudies = pgTable(
   'repertoire_studies',
   {

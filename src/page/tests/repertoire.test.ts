@@ -58,31 +58,33 @@ describe('study display', () => {
     };
     vi.mocked(apiFetch).mockImplementation(async path =>
       Response.json(
-        path.endsWith('/operations')
-          ? []
-          : {
-              settings: DEFAULT_REPERTOIRE_SETTINGS,
-              receipts: [],
-              studies: [
-                {
-                  color: 'white',
-                  id: 'study001',
-                  name: 'White repertoire',
-                  revision: 'revision1',
-                  chapters: [
-                    {
-                      id: 'chapter1',
-                      name: 'Center',
-                      revision: 'revision1',
-                      treeRevision: 'tree1',
-                      tags: {},
-                      pgn: '1. e4 *',
-                      root,
-                    },
-                  ],
-                },
-              ],
-            },
+        path.endsWith('/generation')
+          ? null
+          : path.endsWith('/operations')
+            ? []
+            : {
+                settings: DEFAULT_REPERTOIRE_SETTINGS,
+                receipts: [],
+                studies: [
+                  {
+                    color: 'white',
+                    id: 'study001',
+                    name: 'White repertoire',
+                    revision: 'revision1',
+                    chapters: [
+                      {
+                        id: 'chapter1',
+                        name: 'Center',
+                        revision: 'revision1',
+                        treeRevision: 'tree1',
+                        tags: {},
+                        pgn: '1. e4 *',
+                        root,
+                      },
+                    ],
+                  },
+                ],
+              },
       ),
     );
     mount();
@@ -107,21 +109,23 @@ describe('study display', () => {
 
   it('keeps pending receipts visible during lost consent and prevents creation before a successful read', async () => {
     vi.mocked(apiFetch).mockImplementation(async path =>
-      path.endsWith('/operations')
-        ? Response.json([
-            {
-              id: 'pending1',
-              color: 'white',
-              kind: 'create',
-              state: 'pending',
-              chapterId: null,
-              error: 'Reconcile later',
-            },
-          ])
-        : Response.json(
-            { error: 'Reconnect Lichess and grant study:read and study:write.' },
-            { status: 403 },
-          ),
+      path.endsWith('/generation')
+        ? Response.json(null)
+        : path.endsWith('/operations')
+          ? Response.json([
+              {
+                id: 'pending1',
+                color: 'white',
+                kind: 'create',
+                state: 'pending',
+                chapterId: null,
+                error: 'Reconcile later',
+              },
+            ])
+          : Response.json(
+              { error: 'Reconnect Lichess and grant study:read and study:write.' },
+              { status: 403 },
+            ),
     );
     mount();
     await vi.waitFor(() =>
@@ -133,5 +137,66 @@ describe('study display', () => {
         b => b.textContent === 'Create private white study',
       )!.disabled,
     ).toBe(true);
+  });
+
+  it('saves advanced settings, generates, and displays unresolved publication coverage', async () => {
+    let generated = false;
+    vi.mocked(apiFetch).mockImplementation(async path => {
+      if (path.endsWith('/operations')) return Response.json([]);
+      if (path.endsWith('/settings')) return Response.json({});
+      if (path.endsWith('/generate') || (path.endsWith('/generation') && generated)) {
+        generated = true;
+        return Response.json({
+          selectedGames: 3,
+          unidentifiedGames: 1,
+          coverage: [
+            {
+              color: 'white',
+              games: 2,
+              nodes: 4,
+              repairs: 1,
+              explorerLookups: 2,
+              publication: { state: 'pending', error: 'Reconcile later' },
+              unresolved: ['Sparse explorer sample'],
+            },
+          ],
+        });
+      }
+      if (path.endsWith('/generation')) return Response.json(null);
+      return Response.json({
+        settings: DEFAULT_REPERTOIRE_SETTINGS,
+        receipts: [],
+        studies: [
+          { color: 'white', id: 'study001', chapters: [] },
+          { color: 'black', id: 'study002', chapters: [] },
+        ],
+      });
+    });
+    mount();
+    await vi.waitFor(() =>
+      expect(
+        [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+          b => b.textContent === 'Generate repertoire',
+        )?.disabled,
+      ).toBe(false),
+    );
+    const inputs = document.querySelectorAll<HTMLInputElement>('input[type=number]');
+    inputs[0]!.value = '12';
+    inputs[0]!.dispatchEvent(new Event('input'));
+    inputs[1]!.value = '7';
+    inputs[1]!.dispatchEvent(new Event('input'));
+    [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find(b => b.textContent === 'Generate repertoire')!
+      .click();
+    await vi.waitFor(() =>
+      expect(document.querySelector('main')?.textContent).toContain('Sparse explorer sample'),
+    );
+    expect(document.querySelector('main')?.textContent).toContain('Publication: pending');
+    const settingsCall = vi.mocked(apiFetch).mock.calls.find(([path]) => path.endsWith('/settings'))!;
+    expect(JSON.parse(String(settingsCall[1]?.body))).toMatchObject({
+      depthFullMoves: 12,
+      opponentFrequencyPercent: 7,
+    });
+    expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path.endsWith('/generate'))).toBe(true);
   });
 });

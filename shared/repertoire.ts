@@ -92,5 +92,21 @@ export interface RepertoireDisplay {
   receipts: RepertoireReceipt[];
 }
 
+export interface RepertoireCoverage {
+  color: RepertoireColor;
+  games: number;
+  nodes: number;
+  explorerLookups: number;
+  repairs: number;
+  unresolved: string[];
+  publication: RepertoireReceipt | null;
+}
+
+export interface RepertoireGeneration {
+  selectedGames: number;
+  unidentifiedGames: number;
+  coverage: RepertoireCoverage[];
+}
+
 export const REPERTOIRE_MAX_CHAPTERS = 64;
 export const REPERTOIRE_MAX_PGN_BYTES = 512 * 1024;

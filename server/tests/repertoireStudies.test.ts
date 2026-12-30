@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import { Chess } from 'chess.js';
 import { createTestDb } from './helpers/testDb.ts';
 import { createApp } from '../app.ts';
 import { loadConfig } from '../config.ts';
@@ -9,7 +10,9 @@ import { withStudyService, type StudyService } from '../repertoireStudies.ts';
 import { parsePgn, writePgn } from '../repertoirePgn.ts';
 import { STUDY_USER_AGENT } from '../repertoireRemote.ts';
 import { DEFAULT_REPERTOIRE_SETTINGS } from '../../shared/repertoire.ts';
+import type { RepertoireGeneration } from '../../shared/repertoire.ts';
 
+const generation = async (response: Response) => (await response.json()) as RepertoireGeneration;
 const chapterPgn = (
   study: string,
   chapter: string,
@@ -32,6 +35,7 @@ async function setup() {
     timeoutCreate: false,
     timeoutImport: false,
     timeoutUpdate: false,
+    editAfterImport: false,
     readFailures: 0,
     dropComments: false,
     rejection: 0,
@@ -50,6 +54,15 @@ async function setup() {
     remote.maxActive = Math.max(remote.maxActive, remote.active);
     await new Promise(resolve => setTimeout(resolve, 2));
     try {
+      if (url.origin === 'https://explorer.lichess.org') {
+        expect(url.pathname).toBe('/lichess');
+        return Response.json({
+          white: 20,
+          draws: 0,
+          black: 0,
+          moves: [{ uci: 'e7e5', white: 20, draws: 0, black: 0 }],
+        });
+      }
       if (url.pathname === '/api/token/test')
         return Response.json({ [`token-${owner}`]: { userId: owner, scopes: remote.scopes } });
       if (remote.rejection)
@@ -77,7 +90,14 @@ async function setup() {
         expect(url.searchParams.get('comments')).toBe('true');
         expect(url.searchParams.get('variations')).toBe('true');
         if (remote.readFailures-- > 0) throw new Error('Export temporarily unavailable');
-        return new Response(study.chapters.join('\n\n\n'), {
+        const exported = study.chapters.join('\n\n\n');
+        if (remote.editAfterImport && study.chapters.length > 1) {
+          remote.editAfterImport = false;
+          const changed = parsePgn(study.chapters[1]!)[0]!;
+          changed.root.children[0]!.comments.push('Concurrent human note');
+          study.chapters[1] = writePgn(changed);
+        }
+        return new Response(exported, {
           headers: { 'Content-Type': 'application/x-chess-pgn' },
         });
       }
@@ -120,6 +140,204 @@ async function setup() {
 }
 
 describe('study-backed repertoire', () => {
+  it('publishes generated games through authenticated routes and preserves manual edits and undo on regeneration', async () => {
+    const { app, init, run, studies, db, remote } = await setup();
+    await run(s => s.create('white', 'create001'));
+    await run(s => s.saveSettings({ ...DEFAULT_REPERTOIRE_SETTINGS, depthFullMoves: 1 }));
+    const insertGame = async (id: string, san: string) => {
+      const board = new Chess();
+      const fenBefore = board.fen();
+      const move = board.move(san);
+      await db.execute({
+        sql: `INSERT INTO chesscom_games
+          (id, user_id, game_url, pgn, end_time, time_class, white_username, white_result, black_username, black_result, imported_at, analyzed_at)
+          VALUES (?, 'alice', ?, ?, 1, 'rapid', 'alice', 'draw', 'bob', 'draw', 1, 1)`,
+        args: [id, `https://lichess.org/${id}`, board.pgn()],
+      });
+      await db.execute({
+        sql: `INSERT INTO chesscom_analyses (user_id, game_id, analysis_json, engine, depth, analyzed_at) VALUES ('alice', ?, ?, 'test', 1, 1)`,
+        args: [
+          id,
+          JSON.stringify({
+            moves: [
+              {
+                ply: 1,
+                san: move.san,
+                uci: move.from + move.to,
+                fenBefore,
+                fenAfter: board.fen(),
+                classification: 'good',
+                bestUci: null,
+              },
+            ],
+          }),
+        ],
+      });
+    };
+    await insertGame('game0001', 'e4');
+    remote.timeoutImport = true;
+    const first = await app.request(
+      'http://localhost/api/repertoire/generate',
+      init({ operationId: 'generate001' }),
+    );
+    expect(first.status).toBe(200);
+    const firstResult = await generation(first);
+    expect(firstResult.selectedGames).toBe(1);
+    expect(firstResult.coverage[0]!.publication!.state).toBe('pending');
+    const saved = await app.request('http://localhost/api/repertoire/generation', init());
+    expect((await generation(saved)).coverage[0]!.publication!.state).toBe('pending');
+    const study = [...studies.values()][0]!;
+    expect(study.chapters).toHaveLength(2);
+    const pending = await app.request(
+      'http://localhost/api/repertoire/generate',
+      init({ operationId: 'generate001' }),
+    );
+    expect((await generation(pending)).coverage[0]!.unresolved.join(' ')).toContain('prevented this run');
+    expect(study.chapters).toHaveLength(2);
+    remote.timeoutImport = false;
+    expect((await run(s => s.reconcile(firstResult.coverage[0]!.publication!.id))).state).toBe('verified');
+    const reconciled = await app.request('http://localhost/api/repertoire/generation', init());
+    expect((await generation(reconciled)).coverage[0]!.publication!.state).toBe('verified');
+    const edited = parsePgn(study.chapters[1]!)[0]!;
+    edited.root.children[0]!.comments.push('My personal note');
+    study.chapters[1] = writePgn(edited);
+    const repeat = await app.request(
+      'http://localhost/api/repertoire/generate',
+      init({ operationId: 'generate002' }),
+    );
+    expect(repeat.status).toBe(200);
+    expect(study.chapters).toHaveLength(2);
+    expect(parsePgn(study.chapters[1]!)[0]!.root.children[0]!.comments).toContain('My personal note');
+    await insertGame('game0002', 'd4');
+    const update = await app.request(
+      'http://localhost/api/repertoire/generate',
+      init({ operationId: 'generate003' }),
+    );
+    expect(update.status).toBe(200);
+    const receipt = (await generation(update)).coverage[0]!.publication!;
+    expect(receipt.state).toBe('verified');
+    expect(parsePgn(study.chapters[1]!)[0]!.root.children.map(n => n.san)).toEqual(['e4', 'd4']);
+    await db.execute(`UPDATE chesscom_analyses
+      SET analysis_json = jsonb_set(jsonb_set(analysis_json::jsonb, '{moves,0,classification}', '"mistake"'), '{moves,0,bestUci}', '"d2d4"')::text
+      WHERE user_id = 'alice' AND game_id = 'game0001'`);
+    const guarded = await app.request(
+      'http://localhost/api/repertoire/generate',
+      init({ operationId: 'generate005' }),
+    );
+    expect((await generation(guarded)).coverage[0]!.unresolved.join(' ')).toContain('manually edited');
+    expect(parsePgn(study.chapters[1]!)[0]!.root.children.map(n => n.san)).toEqual(['e4', 'd4']);
+    expect((await run(s => s.undo(receipt.id, 'undo00001'))).state).toBe('verified');
+    const afterUndo = await app.request(
+      'http://localhost/api/repertoire/generate',
+      init({ operationId: 'generate004' }),
+    );
+    expect((await generation(afterUndo)).coverage[0]!.unresolved.join(' ')).toContain('undone');
+    expect(parsePgn(study.chapters[1]!)[0]!.root.children.map(n => n.san)).toEqual(['e4']);
+    expect(parsePgn(study.chapters[1]!)[0]!.root.children[0]!.comments).toContain('My personal note');
+  });
+
+  it('replaces a verified mistake in an untouched generated chapter and permits guarded undo', async () => {
+    const { app, init, run, studies, db } = await setup();
+    await run(s => s.create('white', 'create001'));
+    await run(s => s.saveSettings({ ...DEFAULT_REPERTOIRE_SETTINGS, depthFullMoves: 1 }));
+    const board = new Chess();
+    const before = board.fen();
+    const move = board.move('e4');
+    await db.execute({
+      sql: `INSERT INTO chesscom_games
+        (id, user_id, game_url, pgn, end_time, time_class, white_username, white_result, black_username, black_result, imported_at, analyzed_at)
+        VALUES ('game0001', 'alice', 'https://lichess.org/game0001', ?, 1, 'rapid', 'alice', 'draw', 'bob', 'draw', 1, 1)`,
+      args: [board.pgn()],
+    });
+    await db.execute({
+      sql: `INSERT INTO chesscom_analyses (user_id, game_id, analysis_json, engine, depth, analyzed_at) VALUES ('alice', 'game0001', ?, 'test', 1, 1)`,
+      args: [
+        JSON.stringify({
+          moves: [
+            {
+              ply: 1,
+              san: move.san,
+              uci: 'e2e4',
+              fenBefore: before,
+              fenAfter: board.fen(),
+              classification: 'good',
+              bestUci: null,
+            },
+          ],
+        }),
+      ],
+    });
+    const initial = await app.request(
+      'http://localhost/api/repertoire/generate',
+      init({ operationId: 'generate101' }),
+    );
+    expect((await generation(initial)).coverage[0]!.publication!.state).toBe('verified');
+    await db.execute(`UPDATE chesscom_analyses
+      SET analysis_json = jsonb_set(jsonb_set(analysis_json::jsonb, '{moves,0,classification}', '"blunder"'), '{moves,0,bestUci}', '"d2d4"')::text
+      WHERE user_id = 'alice' AND game_id = 'game0001'`);
+    const updated = await app.request(
+      'http://localhost/api/repertoire/generate',
+      init({ operationId: 'generate102' }),
+    );
+    const receipt = (await generation(updated)).coverage[0]!.publication!;
+    expect(receipt.state).toBe('verified');
+    const study = [...studies.values()][0]!;
+    expect(parsePgn(study.chapters[1]!)[0]!.root.children.map(n => n.san)).toEqual(['d4']);
+    expect((await run(s => s.undo(receipt.id, 'undo00102'))).state).toBe('verified');
+    expect(parsePgn(study.chapters[1]!)[0]!.root.children.map(n => n.san)).toEqual(['e4']);
+  });
+
+  it.each([false, true])(
+    'preserves initial repair undo and concurrent human edits (edited: %s)',
+    async edited => {
+      const { app, init, run, studies, db, remote } = await setup();
+      await run(s => s.create('white', 'create001'));
+      await run(s => s.saveSettings({ ...DEFAULT_REPERTOIRE_SETTINGS, depthFullMoves: 1 }));
+      const board = new Chess();
+      const before = board.fen();
+      board.move('e4');
+      await db.execute({
+        sql: `INSERT INTO chesscom_games
+        (id, user_id, game_url, pgn, end_time, time_class, white_username, white_result, black_username, black_result, imported_at, analyzed_at)
+        VALUES ('game0001', 'alice', 'https://lichess.org/game0001', ?, 1, 'rapid', 'alice', 'draw', 'bob', 'draw', 1, 1)`,
+        args: [board.pgn()],
+      });
+      await db.execute({
+        sql: `INSERT INTO chesscom_analyses (user_id, game_id, analysis_json, engine, depth, analyzed_at)
+        VALUES ('alice', 'game0001', ?, 'test', 1, 1)`,
+        args: [
+          JSON.stringify({
+            moves: [
+              {
+                ply: 1,
+                san: 'e4',
+                uci: 'e2e4',
+                fenBefore: before,
+                fenAfter: board.fen(),
+                classification: 'mistake',
+                bestUci: 'd2d4',
+              },
+            ],
+          }),
+        ],
+      });
+      remote.editAfterImport = edited;
+      const response = await app.request(
+        'http://localhost/api/repertoire/generate',
+        init({ operationId: 'generate201' }),
+      );
+      const receipt = (await generation(response)).coverage[0]!.publication!;
+      expect(receipt.kind).toBe('update');
+      expect(receipt.state).toBe('verified');
+      const study = [...studies.values()][0]!;
+      const children = parsePgn(study.chapters[1]!)[0]!.root.children;
+      expect(children.map(n => n.san)).toEqual(edited ? ['e4', 'd4'] : ['d4']);
+      if (edited) expect(children[0]!.comments).toContain('Concurrent human note');
+      expect((await run(s => s.undo(receipt.id, 'undo00201'))).state).toBe('verified');
+      expect(parsePgn(study.chapters[1]!)[0]!.root.children.map(n => n.san)).toEqual(['e4']);
+    },
+  );
+
   it('requires explicit study consent without broadening normal OAuth login', async () => {
     const { app, run, remote, studies } = await setup();
     const normal = await app.request('http://localhost/api/auth/login');
