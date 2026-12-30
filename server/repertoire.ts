@@ -2,9 +2,10 @@ import { Hono } from 'hono';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
-import type { RepertoireColor, RepertoireSettings } from '../shared/repertoire.ts';
+import type { RepertoireColor, RepertoireGeneration, RepertoireSettings } from '../shared/repertoire.ts';
 import { StudyError } from './repertoireRemote.ts';
-import { listStudyReceipts, withStudyService } from './repertoireStudies.ts';
+import { getStudyReceipt, listStudyReceipts, withStudyService } from './repertoireStudies.ts';
+import { generateRepertoire } from './repertoireGeneration.ts';
 
 export function repertoireRoutes({
   db,
@@ -37,6 +38,21 @@ export function repertoireRoutes({
     withStudyService(db, config, fetch, c.get('user').id, async service => c.json(await service.display())),
   );
   app.get('/operations', async c => c.json(await listStudyReceipts(db, c.get('user').id)));
+  app.get('/generation', async c => {
+    const userId = c.get('user').id;
+    const rows = await db.execute<{ summary: string }>({
+      sql: 'SELECT summary FROM repertoire_generation_receipts WHERE user_id = ?',
+      args: [userId],
+    });
+    if (!rows.rows[0]) return c.json(null);
+    const summary = JSON.parse(rows.rows[0].summary) as RepertoireGeneration;
+    for (const coverage of summary.coverage) {
+      if (coverage.publication)
+        coverage.publication =
+          (await getStudyReceipt(db, userId, coverage.publication.id)) ?? coverage.publication;
+    }
+    return c.json(summary);
+  });
   app.put('/settings', async c => {
     const body = await c.req.json<RepertoireSettings>().catch(() => null);
     if (!body) return c.json({ error: 'Invalid JSON body.' }, 400);
@@ -51,6 +67,14 @@ export function repertoireRoutes({
     const operationId = text(body.operationId);
     return withStudyService(db, config, fetch, c.get('user').id, async service =>
       c.json(await service.create(selectedColor, operationId)),
+    );
+  });
+  app.post('/generate', async c => {
+    const body = await c.req.json<Record<string, unknown>>().catch(() => null);
+    if (!body || Array.isArray(body)) return c.json({ error: 'Invalid JSON body.' }, 400);
+    const operationId = text(body.operationId);
+    return withStudyService(db, config, fetch, c.get('user').id, async service =>
+      c.json(await generateRepertoire(service, operationId)),
     );
   });
   app.post('/reconcile/:id', c =>

@@ -4,8 +4,10 @@ import { apiFetch, apiUrl } from '../auth';
 import type {
   RepertoireColor,
   RepertoireDisplay,
+  RepertoireGeneration,
   RepertoireNode,
   RepertoireReceipt,
+  RepertoireSettings,
 } from '../../shared/repertoire';
 import { breadcrumbs } from '../view/breadcrumbs';
 import layout from '../view/layout';
@@ -18,6 +20,9 @@ export class RepertoirePage {
   private error = '';
   private busy = false;
   private started = false;
+  private generation?: RepertoireGeneration;
+  private depth = 15;
+  private frequency = 5;
 
   constructor(app: App) {
     this.app = app;
@@ -39,6 +44,8 @@ export class RepertoirePage {
       this.request('')
         .then(data => {
           this.data = data as RepertoireDisplay;
+          this.depth = this.data.settings.depthFullMoves;
+          this.frequency = this.data.settings.opponentFrequencyPercent;
         })
         .catch(error => {
           this.error = error instanceof Error ? error.message : 'Study read failed.';
@@ -46,6 +53,11 @@ export class RepertoirePage {
       this.request('/operations')
         .then(receipts => {
           this.receipts = receipts as RepertoireReceipt[];
+        })
+        .catch(() => {}),
+      this.request('/generation')
+        .then(generation => {
+          this.generation = (generation as RepertoireGeneration | null) ?? undefined;
         })
         .catch(() => {}),
     ]);
@@ -78,6 +90,38 @@ export class RepertoirePage {
 
   private create = (color: RepertoireColor) =>
     this.mutate('/studies', { color, operationId: crypto.randomUUID() });
+
+  private generate = async (): Promise<void> => {
+    if (this.busy || !this.data) return;
+    this.busy = true;
+    this.error = '';
+    this.redraw();
+    try {
+      const settings: RepertoireSettings = {
+        ...this.data.settings,
+        depthFullMoves: this.depth,
+        opponentFrequencyPercent: this.frequency,
+      };
+      await this.request('/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(settings),
+      });
+      this.generation = (await this.request('/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operationId: crypto.randomUUID() }),
+      })) as RepertoireGeneration;
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : 'Generation failed.';
+    }
+    const error = this.error;
+    await this.refresh();
+    if (error && !this.controller.signal.aborted) {
+      this.error = error;
+      this.redraw();
+    }
+  };
 
   private tree(node: RepertoireNode): VNode {
     return h(
@@ -147,6 +191,89 @@ export class RepertoirePage {
             this.busy ? 'Reading studies…' : 'Refresh from Lichess',
           ),
           ...(this.error ? [h('p.alert.alert-warning.mt-3', { attrs: { role: 'alert' } }, this.error)] : []),
+          h('section.card.card-body.mt-3', [
+            h('h2.h4', 'Generate from analyzed games'),
+            h(
+              'p',
+              'Uses your latest 100 analyzed games, 15 full moves and opponent replies at or above 5% by default. Existing study edits are preserved.',
+            ),
+            h('details', [
+              h('summary', 'Advanced generation settings'),
+              h('label.d-block.mt-2', [
+                'Depth in full moves (1–30) ',
+                h('input', {
+                  attrs: { type: 'number', min: 1, max: 30, value: this.depth, disabled: this.busy },
+                  on: {
+                    input: (event: Event) => {
+                      this.depth = Number((event.target as HTMLInputElement).value);
+                    },
+                  },
+                }),
+              ]),
+              h('label.d-block.mt-2', [
+                'Minimum opponent frequency % (1–100) ',
+                h('input', {
+                  attrs: {
+                    type: 'number',
+                    min: 1,
+                    max: 100,
+                    step: 0.1,
+                    value: this.frequency,
+                    disabled: this.busy,
+                  },
+                  on: {
+                    input: (event: Event) => {
+                      this.frequency = Number((event.target as HTMLInputElement).value);
+                    },
+                  },
+                }),
+              ]),
+            ]),
+            h(
+              'button.btn.btn-primary.mt-3',
+              {
+                attrs: { type: 'button', disabled: this.busy || !this.data || this.data.studies.length < 2 },
+                on: { click: () => void this.generate() },
+              },
+              this.busy ? 'Working…' : 'Generate repertoire',
+            ),
+            ...(this.data && this.data.studies.length < 2
+              ? [h('p.mt-2', 'Create both dedicated studies before generating.')]
+              : []),
+            ...(this.generation
+              ? [
+                  h(
+                    'p.mt-3',
+                    `Selected ${this.generation.selectedGames} analyzed games; ${this.generation.unidentifiedGames} could not be matched to your platform identity.`,
+                  ),
+                  ...this.generation.coverage.map(c =>
+                    h('div.mt-2', [
+                      h(
+                        'h3.h5',
+                        `${c.color}: ${c.games} games, ${c.nodes} moves, ${c.repairs} repairs, ${c.explorerLookups} explorer lookups`,
+                      ),
+                      h(
+                        'p',
+                        c.publication
+                          ? `Publication: ${c.publication.state}${c.publication.error ? ` — ${c.publication.error}` : ''}`
+                          : 'No publication needed or possible.',
+                      ),
+                      ...(c.unresolved.length
+                        ? [
+                            h('details', [
+                              h('summary', `${c.unresolved.length} unresolved coverage notices`),
+                              h(
+                                'ul',
+                                c.unresolved.map(message => h('li', message)),
+                              ),
+                            ]),
+                          ]
+                        : []),
+                    ]),
+                  ),
+                ]
+              : []),
+          ]),
           ...(['white', 'black'] as const).map(color => {
             const study = this.data?.studies.find(s => s.color === color);
             return h('section.card.card-body.mt-3', [

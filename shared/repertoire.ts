@@ -58,6 +58,16 @@ export interface RepertoireDecision {
   acceptedUci: string[];
 }
 
+/** A source-game decision; position identity includes side, castling and en passant. */
+export interface RepertoireOccurrence {
+  gameId: string;
+  gameUrl: string;
+  color: RepertoireColor;
+  ply: number;
+  positionKey: string;
+  playedUci: string;
+}
+
 export interface RepertoireProgress {
   decisionKey: string;
   revision: string;
@@ -80,6 +90,22 @@ export interface RepertoireDisplay {
   settings: RepertoireSettings;
   studies: RepertoireStudy[];
   receipts: RepertoireReceipt[];
+}
+
+export interface RepertoireCoverage {
+  color: RepertoireColor;
+  games: number;
+  nodes: number;
+  explorerLookups: number;
+  repairs: number;
+  unresolved: string[];
+  publication: RepertoireReceipt | null;
+}
+
+export interface RepertoireGeneration {
+  selectedGames: number;
+  unidentifiedGames: number;
+  coverage: RepertoireCoverage[];
 }
 
 export const REPERTOIRE_MAX_CHAPTERS = 64;

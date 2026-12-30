@@ -56,6 +56,18 @@ export async function listStudyReceipts(db: Db, userId: string): Promise<Reperto
   ).rows.map(receipt);
 }
 
+export async function getStudyReceipt(
+  db: Db,
+  userId: string,
+  id: string,
+): Promise<RepertoireReceipt | undefined> {
+  const rows = await db.execute<Operation>({
+    sql: 'SELECT id, color, kind, state, chapter_id, error FROM repertoire_operations WHERE user_id = ? AND id = ?',
+    args: [userId, id],
+  });
+  return rows.rows[0] ? receipt(rows.rows[0]) : undefined;
+}
+
 /** Every entry point holds a user advisory lock on a dedicated connection.
  * Receipts commit before HTTP; never hold a SQL transaction across remote writes. */
 export async function withStudyService<T>(

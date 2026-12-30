@@ -196,16 +196,27 @@
     <p>
       HTTP routes require the authenticated session. Mutations also require
       <code>X-Requested-With: fetch</code>: <code>GET /api/repertoire</code>,
-      <code>GET /api/repertoire/operations</code>, <code>POST /api/repertoire/studies</code>,
+      <code>GET /api/repertoire/operations</code>, <code>GET /api/repertoire/generation</code>,
+      <code>POST /api/repertoire/generate</code>, <code>POST /api/repertoire/studies</code>,
       <code>POST /api/repertoire/reconcile/{id}</code>, <code>POST /api/repertoire/undo/{id}</code>, and
       <code>PUT /api/repertoire/settings</code>.
+    </p>
+    <p>
+      <code>POST /api/repertoire/generate</code> accepts a JSON <code>operationId</code> of 8–50 letters,
+      digits, hyphens, or underscores. Its response is the coverage summary; inspect each publication receipt
+      instead of treating HTTP 200 as proof of publication.
+      <code>GET /api/repertoire/generation</code> returns the latest user-scoped summary, or
+      <code>null</code> before generation. Current operation receipts remain the authority for pending and
+      reconciled writes.
     </p>
     <p>
       <code>shared/repertoire.ts</code> defines transient chapter/tree/position/decision contracts,
       publication receipts, and progress/settings contracts for #199, #198, #200, and #202. A position key
       keeps board, side to move, castling rights, and legal en-passant state. Decisions reference current
-      revisions and accepted legal UCI alternatives. This foundation does not generate repairs, schedule
-      training, process games, generate move notes, or add Daily plan behavior.
+      revisions and accepted legal UCI alternatives. <code>buildRepertoire</code> returns transient source
+      occurrences with game, color, ply, position and played move for downstream processing. Generation does
+      not schedule training, process new games incrementally, generate comprehensive move notes, or add Daily
+      plan behavior.
     </p>
     <p>
       Defaults: 15 full moves, 5% opponent frequency, initial 100 analyzed games, Daily plan off, and 10 daily
@@ -213,6 +224,48 @@
       count stays 100. Persisted tables contain settings, study/chapter IDs and revisions, progress, operation
       hashes/markers/status, and historical repair/undo snapshots only. No active PGN or annotation mirror is
       persisted.
+    </p>
+    <h2>Generating a repertoire</h2>
+    <p>
+      Create both dedicated studies, then select <strong>Generate repertoire</strong>. The server selects up
+      to the latest 100 analyzed games already imported across Lichess and Chess.com. The overview reports the
+      actual selected count, unidentified games, per-color coverage, verified repairs, publication, and
+      unresolved positions. Set your Chess.com username in Settings to identify your side of Chess.com games.
+      The latest coverage summary is retained as a user-scoped receipt, without storing the generated tree.
+      Advanced settings control depth from 1 to 30 full moves and the opponent frequency threshold from 1% to
+      100%; the defaults are 15 moves (30 plies) and 5%.
+    </p>
+    <p>
+      Source moves are validated against the game and stored analysis. Player mistakes and blunders are
+      replaced only by a legal stored best move; later source positions are not blindly copied after a repair.
+      Candidate gaps and opponent replies use public Lichess explorer statistics at the current position. An
+      exact 5% qualifies at the default threshold. Counts, sample size, and the fact that popularity is not
+      engine evaluation are recorded with new explorer moves. Samples below 20 games, unavailable explorer
+      data, unidentified games, missing recommendations, and exhausted limits are reported as unresolved; no
+      engine certainty is inferred.
+    </p>
+    <p>
+      Only position FENs, not private game PGNs or comments, are sent to the fixed
+      <code>https://explorer.lichess.org/lichess</code> endpoint. Requests use the server-side Lichess token,
+      a timeout, bounded response size, serialized requests, and shared 429 cooldown; public results are
+      cached temporarily in memory. Each color's candidate tree and undo baseline are individually limited to
+      400 moves and eight branches per position; both passes share 40 explorer lookups and a 25-second
+      generation deadline. The study service additionally enforces its PGN and chapter limits. Lower frequency
+      thresholds may exceed the 20 returned explorer moves; such coverage is incomplete.
+    </p>
+    <p>
+      Generation imports one dedicated chapter per color and thereafter merges additions into that chapter. A
+      When initial generation contains a verified repair, it first publishes the unrepaired baseline and then
+      applies a guarded update, so undo can restore the original move. If the first write cannot be confirmed,
+      reconcile it and regenerate before repairs are applied. A verified correction replaces an existing
+      generated move only when the chapter's complete publication history proves it has not been edited since
+      creation; its old continuation is discarded and rebuilt only from legal evidence. If a chapter was
+      edited manually, the old move is preserved and the repair is flagged for review. Existing human comments
+      and variations are not intentionally removed, and a manually removed generated chapter is not silently
+      recreated. Publication uses guarded revisions, durable receipts, reconciliation, and readback. An undone
+      generation update pauses later automatic updates for that chapter to avoid reapplying the undone change.
+      Review the study and operation history when coverage is incomplete or a publication is pending or
+      conflicting.
     </p>
     <h2>Verification and sources</h2>
     <p>
