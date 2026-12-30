@@ -93,6 +93,7 @@ const userNav = (me: Me) =>
     ),
     h('ul.dropdown-menu.dropdown-menu-end', { attrs: { 'aria-labelledby': 'navbarDropdown' } }, [
       h('li', h('h6.dropdown-header', me.username)),
+      h('li', h('a.dropdown-item', { attrs: href('/endpoint/stats') }, 'Ratings & stats')),
       h('li', h('a.dropdown-item', { attrs: href('/logout') }, 'Log out')),
     ]),
   ]);

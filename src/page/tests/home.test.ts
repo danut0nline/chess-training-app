@@ -84,7 +84,11 @@ describe('Home', () => {
       { text: 'Open training room→', href: '/endpoint/training-room' },
     ]);
 
-    expect(document.body.textContent).not.toContain('Ratings & stats');
+    expect(document.querySelector('.home-dashboard')?.textContent).not.toContain('Ratings & stats');
+    expect(document.querySelector('nav[aria-label="Primary"]')?.textContent).not.toContain('Ratings & stats');
+    expect(document.querySelector('.dropdown-menu a[href="/endpoint/stats"]')?.textContent).toBe(
+      'Ratings & stats',
+    );
     expect(document.body.textContent).not.toContain('Review queue');
     expect(document.body.textContent).not.toContain('Woodpecker training');
     expect(document.body.textContent).not.toContain('Active cycle accuracy');

@@ -8,7 +8,7 @@ import { timeFormat } from '../view/util';
 import { statCard } from '../view/components';
 import { errorMessage } from '../util';
 import { apiPost } from '../woodpecker/api';
-import { difficultyLabel, formatDuration, formatPercent, themeLabel } from '../woodpecker/util';
+import { difficultyLabel, formatPercent, themeLabel } from '../woodpecker/util';
 import { fetchStatsDashboard, StatsApiError } from '../stats/api';
 import { LICHESS_DASHBOARD_DAYS } from '../../shared/lichess';
 import type { PuzzlePerformance, StatsDashboard } from '../../shared/lichess';
@@ -18,15 +18,10 @@ import {
   type WoodpeckerSet,
 } from '../../shared/woodpecker';
 import { fetchAppRatingOverview } from '../rating/api';
-import type { AppRatingOverview, RatingModule } from '../../shared/rating';
-import { renderThemeRadar } from '../view/themeRadar';
+import type { AppRatingOverview } from '../../shared/rating';
 import { coalesceRedraw } from '../util';
 import { fetchEndgameProgress } from '../endgame/api';
-import {
-  formatEndgameMaterialFamily,
-  type EndgameAttemptResult,
-  type EndgameProgressResponse,
-} from '../../shared/endgame';
+import { formatEndgameMaterialFamily, type EndgameProgressResponse } from '../../shared/endgame';
 
 interface ThemeRow {
   key: string;
@@ -38,25 +33,6 @@ const accuracy = (results: PuzzlePerformance): number =>
   results.nb > 0 ? results.firstWins / results.nb : 0;
 
 const failed = (results: PuzzlePerformance): number => Math.max(0, results.nb - results.firstWins);
-
-const MODULE_NAMES: Record<RatingModule, string> = {
-  dailyPlan: 'Daily plan',
-  solve: 'Puzzle solving',
-  woodpecker: 'Woodpecker training',
-  review: 'Puzzle review',
-  hanging: "Don't hang your pieces",
-  attackedPieces: 'Attacked pieces',
-};
-
-const SKILL_NAMES: Record<AppRatingOverview['skillTypes'][number]['skillType'], string> = {
-  normalTactics: 'Standard tactics',
-  fullCalculation: 'Full calculation',
-  blindTactics: 'Blind tactics',
-  hangingAfterMove: 'After-your-move refutations',
-  hangingAfterVariation: 'Variation exercises',
-  undefendedPieces: 'Undefended pieces',
-  attackedPieces: 'Attacked pieces',
-};
 
 export class StatsPage {
   readonly app: App;
@@ -187,7 +163,10 @@ export class StatsPage {
         [
           breadcrumbs([{ label: 'Home', path: '/' }, { label: 'Ratings & stats' }]),
           h('h1.mt-3', 'Ratings & stats'),
-          h('p.lead', 'Your local app rating and Lichess puzzle performance, together in one place.'),
+          h(
+            'p.lead',
+            'A focused snapshot of your practice. Ratings and solve results are signals, not proof of improvement.',
+          ),
           this.appRatingError
             ? this.renderAppRatingError()
             : this.appRating
@@ -197,28 +176,47 @@ export class StatsPage {
           h('h2.mt-4', 'Lichess puzzle stats'),
           h(
             'p.text-body-secondary',
-            'Review your Lichess puzzle performance and identify themes to improve.',
+            'Lichess puzzle results for the selected period. Theme signals can guide practice, but puzzle difficulty varies.',
           ),
           this.renderControls(),
           this.needsReconnect ? this.renderReconnect() : undefined,
-          this.error ? h('div.alert.alert-danger', this.error) : undefined,
+          this.error
+            ? h('div.alert.alert-danger', { attrs: { role: 'alert' } }, [
+                h('span.me-2', this.error),
+                h(
+                  'button.btn.btn-sm.btn-outline-primary',
+                  { on: { click: () => void this.load(true) } },
+                  'Retry',
+                ),
+              ])
+            : undefined,
           this.data
             ? this.renderDashboard(this.data)
             : this.busy
-              ? h('div.m-5', h('div.spinner-border', { attrs: { role: 'status' } }))
+              ? h('div.m-5', { attrs: { role: 'status', 'aria-live': 'polite' } }, [
+                  h('div.spinner-border', { attrs: { 'aria-hidden': 'true' } }),
+                  h('span.visually-hidden', 'Loading Lichess puzzle statistics…'),
+                  h('span.ms-2', 'Loading Lichess puzzle statistics…'),
+                ])
               : undefined,
         ],
       ),
     );
 
   renderAppRatingLoading = () =>
-    h('div.d-flex.align-items-center.gap-2.text-body-secondary.mb-4', [
-      h('div.spinner-border.spinner-border-sm', { attrs: { role: 'status' } }),
-      'Loading app rating…',
-    ]);
+    h(
+      'div.d-flex.align-items-center.gap-2.text-body-secondary.mb-4',
+      {
+        attrs: { role: 'status', 'aria-live': 'polite' },
+      },
+      [
+        h('div.spinner-border.spinner-border-sm', { attrs: { 'aria-hidden': 'true' } }),
+        'Loading app rating…',
+      ],
+    );
 
   renderAppRatingError = () =>
-    h('div.alert.alert-warning.mb-4', [
+    h('div.alert.alert-warning.mb-4', { attrs: { role: 'alert' } }, [
       h('div.mb-2', `Could not load your app rating: ${this.appRatingError}`),
       h('button.btn.btn-sm.btn-outline-primary', { on: { click: () => void this.loadAppRating() } }, 'Retry'),
     ]);
@@ -229,174 +227,66 @@ export class StatsPage {
         h('h2.h4', 'App puzzle rating'),
         h(
           'p.text-body-secondary',
-          'A separate Glicko-2 rating, updated from accepted results across all training modules.',
+          'Cumulative local Glicko-2 rating from accepted results across training modules; it is not a measure of playing strength.',
         ),
-        h('div.row.mb-3', [
-          statCard('App rating', String(data.rating), 'col-6 col-md-3'),
-          statCard('Rating deviation', `±${data.ratingDeviation}`, 'col-6 col-md-3'),
-          statCard('Rated puzzles', data.games.toLocaleString(), 'col-6 col-md-3'),
+        h('div.row.g-3.mb-3', [
+          statCard('App rating', String(data.rating), 'col-12 col-sm-4'),
           statCard(
-            'Solved',
-            `${data.wins.toLocaleString()} / ${data.games.toLocaleString()}`,
-            'col-6 col-md-3',
+            '30-day rating change',
+            data.trends.days30.ratedAttempts
+              ? `${data.trends.days30.ratingChange > 0 ? '+' : ''}${data.trends.days30.ratingChange}`
+              : '—',
+            'col-12 col-sm-4',
           ),
+          statCard('Rated sample', `${data.sampleSize.toLocaleString()} rated results`, 'col-12 col-sm-4'),
         ]),
-        this.renderConfidence(data.provisional, data.comparisonEligible, data.sampleSize),
-        h('div.row.mb-3', [
-          statCard(
-            'First-try solve rate',
-            data.firstTrySolveRate === null ? '—' : formatPercent(data.firstTrySolveRate),
-            'col-6 col-md-3',
-          ),
-          statCard(
-            'Median attempt time',
-            data.medianResponseTimeMs === null ? '—' : formatDuration(data.medianResponseTimeMs),
-            'col-6 col-md-3',
-          ),
-          statCard('Time samples', data.responseTimeSampleSize.toLocaleString(), 'col-6 col-md-3'),
-          statCard('Rated sample size', data.sampleSize.toLocaleString(), 'col-6 col-md-3'),
+        h('p.small.text-body-secondary', [
+          data.trends.days30.ratedAttempts
+            ? `30-day trend: ${data.trends.days30.startRating} to ${data.trends.days30.currentRating}; `
+            : 'No rated results in the last 30 days. ',
+          `n = ${data.trends.days30.ratedAttempts} rated results in this period.`,
         ]),
+        this.renderConfidence(
+          data.provisional,
+          data.comparisonEligible,
+          data.sampleSize,
+          data.ratingDeviation,
+        ),
         data.games === 0
           ? h('div.alert.alert-info', 'Your rating starts at 1500 and will update as you solve puzzles.')
           : undefined,
-        h('h3.h5', 'Overall rating trend'),
-        this.renderRatingTrends(data.trends),
-        h('h3.h5.mt-4', 'Rated results by puzzle skill'),
-        h(
-          'p.text-body-secondary.small',
-          'Each skill has its own rating and sample. Practice and ineligible retries or repetitions do not count as rated attempts.',
-        ),
-        this.renderSkillRatings(data),
-        this.renderUnclassifiedResults(data.legacyUnclassified),
-        this.renderModuleChart(data),
-        h('h3.h5', 'Rated results by source module'),
-        this.renderModuleTable(data),
-        h(
-          'p.text-body-secondary.small.mb-0',
-          'Solve rate is wins divided by rated attempts; each rating event records the first eligible result. Median attempt time uses only rated results with a recorded duration (the hanging exercises currently do not record one). The 30- and 90-day trends compare the rolling-window starting rating with today; all-time compares with the initial rating. Source modules describe where results came from and do not change skill attribution. This app rating is separate from your unchanged Lichess rating.',
-        ),
       ]),
     ]);
 
-  renderUnclassifiedResults = (legacy: AppRatingOverview['legacyUnclassified']) =>
-    legacy.games > 0
-      ? h('div.alert.alert-info', [
-          h('strong', 'Unclassified legacy results'),
-          ` — ${legacy.games} rated results (${legacy.wins} wins, ${legacy.losses} ${legacy.losses === 1 ? 'loss' : 'losses'}) are included in overall metrics but are not assigned to a puzzle skill.`,
-        ])
-      : undefined;
-
-  renderConfidence = (provisional: boolean, comparisonEligible: boolean, sampleSize: number) =>
+  renderConfidence = (
+    provisional: boolean,
+    comparisonEligible: boolean,
+    sampleSize: number,
+    ratingDeviation: number,
+  ) =>
     h(
-      `div.alert.${provisional ? 'alert-warning' : 'alert-success'}.py-2`,
+      `div.alert.${provisional || !comparisonEligible ? 'alert-warning' : 'alert-info'}.py-2`,
       provisional || !comparisonEligible
         ? [
-            h('strong', sampleSize === 0 ? 'Starting rating' : 'Provisional / low confidence'),
-            ` — sample size ${sampleSize}. Avoid cross-skill comparisons until there are at least 10 rated results and rating deviation is 100 or lower.`,
+            h('strong', sampleSize === 0 ? 'Starting rating' : 'Low-confidence estimate'),
+            ` — n = ${sampleSize} rated results; rating deviation ±${ratingDeviation}. Treat changes cautiously.`,
           ]
         : [
-            h('strong', 'Sample is sufficient for cautious comparison'),
-            ` — ${sampleSize} rated results; rating deviation meets the confidence threshold.`,
+            h('strong', 'More stable rating estimate'),
+            ` — n = ${sampleSize} rated results; rating deviation ±${ratingDeviation}. A rating trend alone does not prove improvement.`,
           ],
     );
-
-  renderRatingTrends = (trends: AppRatingOverview['trends']) =>
-    h('div.table-responsive.mb-3', [
-      h('table.table.table-sm.mb-0', [
-        h(
-          'thead',
-          h(
-            'tr',
-            ['Period', 'Rating change', 'Rated results'].map(label => h('th', label)),
-          ),
-        ),
-        h(
-          'tbody',
-          [
-            { label: '30 days', value: trends.days30 },
-            { label: '90 days', value: trends.days90 },
-            { label: 'All time', value: trends.allTime },
-          ].map(({ label, value }) =>
-            h('tr', [
-              h('th', label),
-              h(
-                'td',
-                value.ratedAttempts
-                  ? `${value.ratingChange > 0 ? '+' : ''}${value.ratingChange} (${value.startRating} → ${value.currentRating})`
-                  : 'No rated results in this period',
-              ),
-              h('td', String(value.ratedAttempts)),
-            ]),
-          ),
-        ),
-      ]),
-    ]);
-
-  renderSkillRatings = (data: AppRatingOverview) =>
-    h(
-      'div.row.g-3.mb-4',
-      data.skillTypes.map(skill => {
-        const label = SKILL_NAMES[skill.skillType];
-        return h('div.col-12.col-lg-6', [
-          h('section.card.h-100', [
-            h('div.card-body', [
-              h('h4.h6', label),
-              h('div.d-flex.flex-wrap.align-items-baseline.gap-2.mb-2', [
-                h('strong.fs-4', String(skill.rating)),
-                h('span.text-body-secondary', `±${skill.ratingDeviation} RD`),
-                skill.provisional
-                  ? h('span.badge.text-bg-warning', 'Provisional')
-                  : h('span.badge.text-bg-success', 'Comparison-ready sample'),
-              ]),
-              skill.games === 0
-                ? h('p.text-body-secondary.small', 'No rated attempts yet; this is the starting rating.')
-                : undefined,
-              h('div.small.mb-2', [
-                `${skill.attempts} rated attempts · ${skill.wins} wins · ${skill.losses} losses`,
-              ]),
-              h('div.small.mb-2', [
-                'First-try solve rate: ',
-                skill.firstTrySolveRate === null ? '—' : formatPercent(skill.firstTrySolveRate),
-                ` (n = ${skill.sampleSize})`,
-              ]),
-              h(
-                'div.small.mb-2',
-                `Median attempt time: ${
-                  skill.medianResponseTimeMs === null
-                    ? 'not available'
-                    : formatDuration(skill.medianResponseTimeMs)
-                } (n = ${skill.responseTimeSampleSize})`,
-              ),
-              skill.provisional
-                ? h(
-                    'p.text-body-secondary.small',
-                    'Avoid comparing this rating with other skills until the sample and rating deviation meet the confidence threshold.',
-                  )
-                : undefined,
-              h('div.small.text-body-secondary', [
-                'Trend: ',
-                this.formatTrend(skill.trends.days30, '30d'),
-                ' · ',
-                this.formatTrend(skill.trends.days90, '90d'),
-                ' · ',
-                this.formatTrend(skill.trends.allTime, 'all-time'),
-              ]),
-            ]),
-          ]),
-        ]);
-      }),
-    );
-
-  formatTrend = (item: AppRatingOverview['trends']['days30'], label: string) =>
-    `${label} ${item.ratedAttempts ? `${item.ratingChange > 0 ? '+' : ''}${item.ratingChange} (${item.ratedAttempts} rated)` : '— (no rated results)'}`;
 
   renderEndgameStatistics = () =>
     h('section.card.mb-4', [
       h('div.card-body', [
-        h('h2.h4', 'Endgame training'),
-        h('p.text-body-secondary', 'Track your solve rate by material family and recent attempt times.'),
+        h('h2.h4', 'Endgame progress'),
+        h(
+          'p.text-body-secondary',
+          'Cumulative results from recorded endgame challenges in this app; this summary has no date filter.',
+        ),
         this.endgameProgressError
-          ? h('div.alert.alert-warning', [
+          ? h('div.alert.alert-warning', { attrs: { role: 'alert' } }, [
               h('span.me-2', this.endgameProgressError),
               h(
                 'button.btn.btn-sm.btn-outline-primary',
@@ -406,7 +296,11 @@ export class StatsPage {
             ])
           : this.endgameProgress
             ? this.renderEndgameProgress(this.endgameProgress)
-            : h('div.text-body-secondary', { attrs: { role: 'status' } }, 'Loading endgame statistics…'),
+            : h(
+                'div.text-body-secondary',
+                { attrs: { role: 'status', 'aria-live': 'polite' } },
+                'Loading endgame progress…',
+              ),
       ]),
     ]);
 
@@ -415,196 +309,45 @@ export class StatsPage {
     const solved = data.families.reduce((sum, family) => sum + family.solved, 0);
     const positionsAttempted = data.families.reduce((sum, family) => sum + family.positionsAttempted, 0);
     const positionsSolved = data.families.reduce((sum, family) => sum + family.positionsSolved, 0);
-    const recentAttempts = [...data.recentAttempts].slice(0, 12).reverse();
-    const maxDuration = Math.max(1, ...recentAttempts.map(attempt => attempt.durationMs));
 
     return h('div', [
-      h('div.row.mb-3', [
-        statCard('Attempts', attempts.toLocaleString(), 'col-6 col-md-3'),
-        statCard('Solved', `${solved.toLocaleString()} / ${attempts.toLocaleString()}`, 'col-6 col-md-3'),
-        statCard('Solve rate', formatPercent(attempts ? solved / attempts : 0), 'col-6 col-md-3'),
+      h('div.row.g-3', [
+        statCard('Attempts', attempts.toLocaleString(), 'col-12 col-sm-4'),
+        statCard(
+          'Solved attempts',
+          `${solved.toLocaleString()} / ${attempts.toLocaleString()}`,
+          'col-12 col-sm-4',
+        ),
         statCard(
           'Positions solved',
           `${positionsSolved.toLocaleString()} / ${positionsAttempted.toLocaleString()}`,
-          'col-6 col-md-3',
+          'col-12 col-sm-4',
         ),
       ]),
       data.families.length
-        ? h('section.mb-4', [
-            h('h3.h5', 'Solve rate by material family'),
+        ? h('details.mt-3', [
+            h('summary', 'Progress by material family'),
             h(
-              'div.d-grid.gap-2',
+              'ul.list-unstyled.mt-2.mb-0',
               [...data.families]
                 .sort((a, b) => b.attempts - a.attempts || a.materialFamily.localeCompare(b.materialFamily))
-                .map(family => {
-                  const familySolved = Math.min(family.solved, family.attempts);
-                  const solvedPercent = family.attempts ? (familySolved / family.attempts) * 100 : 0;
-                  return h('div.row.align-items-center.g-2', [
+                .map(family =>
+                  h('li.d-flex.flex-wrap.justify-content-between.gap-2.border-top.py-2', [
+                    h('span', formatEndgameMaterialFamily(family.materialFamily)),
                     h(
-                      'div.col-4.col-md-3.text-truncate',
-                      {
-                        attrs: {
-                          title: formatEndgameMaterialFamily(family.materialFamily),
-                        },
-                      },
-                      family.materialFamily,
+                      'span.text-body-secondary',
+                      `${family.solved} / ${family.attempts} attempts solved · ${family.positionsSolved} / ${family.positionsAttempted} positions`,
                     ),
-                    h(
-                      'div.col',
-                      h(
-                        'div.progress',
-                        {
-                          attrs: {
-                            role: 'img',
-                            'aria-label': `${family.materialFamily}: ${familySolved} solved, ${family.attempts - familySolved} not solved`,
-                          },
-                        },
-                        [
-                          h('div.progress-bar.bg-success', {
-                            attrs: { style: `width: ${solvedPercent}%` },
-                          }),
-                          h('div.progress-bar.bg-secondary', {
-                            attrs: { style: `width: ${100 - solvedPercent}%` },
-                          }),
-                        ],
-                      ),
-                    ),
-                    h(
-                      'div.col-auto.small.text-body-secondary',
-                      `${familySolved} / ${family.attempts} · ${family.positionsSolved}/${family.positionsAttempted} positions`,
-                    ),
-                  ]);
-                }),
+                  ]),
+                ),
             ),
           ])
         : h(
             'p.text-body-secondary',
             'No endgame attempts yet. Complete a challenge to start tracking progress.',
           ),
-      this.renderEndgameAttemptChart(recentAttempts, maxDuration),
     ]);
   };
-
-  renderEndgameAttemptChart = (attempts: EndgameProgressResponse['recentAttempts'], maxDuration: number) => {
-    if (!attempts.length) return undefined;
-    const resultClass: Record<EndgameAttemptResult, string> = {
-      solved: 'bg-success',
-      failed: 'bg-danger',
-      abandoned: 'bg-secondary',
-    };
-    const labels: Record<EndgameAttemptResult, string> = {
-      solved: 'solved',
-      failed: 'failed',
-      abandoned: 'abandoned',
-    };
-    return h('section', [
-      h('h3.h5', 'Recent attempt time'),
-      h(
-        'p.small.text-body-secondary',
-        'Up to 12 latest attempts, shown oldest to newest. Bar height is duration; color shows the result.',
-      ),
-      h(
-        'div.d-flex.align-items-end.gap-2',
-        {
-          attrs: {
-            role: 'group',
-            'aria-label': 'Recent endgame attempt duration chart',
-            style: 'height: 8rem',
-          },
-        },
-        attempts.map((attempt, index) => {
-          const date = timeFormat(new Date(attempt.startedAt));
-          const duration = Math.max(0, attempt.durationMs);
-          const heightPercent = Math.max(6, (duration / maxDuration) * 100);
-          const label = `Attempt ${index + 1}: ${attempt.challenge.materialFamily}, ${labels[attempt.result]}, ${formatDuration(duration)} on ${date}`;
-          return h(
-            'div.d-flex.flex-column.align-items-center.justify-content-end.h-100',
-            {
-              attrs: {
-                role: 'img',
-                'aria-label': label,
-                title: label,
-                style: 'flex: 1 1 0; min-width: 1rem',
-              },
-            },
-            [
-              h(`div.w-100.rounded-top.${resultClass[attempt.result]}`, {
-                attrs: { style: `height: ${heightPercent}%` },
-              }),
-              h('span.small.text-body-secondary', String(index + 1)),
-            ],
-          );
-        }),
-      ),
-      h('div.d-flex.flex-wrap.gap-3.small.text-body-secondary.mt-2', [
-        h('span', [h('span.badge.bg-success.me-1', ' '), 'Solved']),
-        h('span', [h('span.badge.bg-danger.me-1', ' '), 'Failed']),
-        h('span', [h('span.badge.bg-secondary.me-1', ' '), 'Abandoned']),
-      ]),
-    ]);
-  };
-
-  renderModuleTable = (data: AppRatingOverview) =>
-    h('div.table-responsive', [
-      h('table.table.table-sm.table-striped.mb-0', [
-        h(
-          'thead',
-          h(
-            'tr',
-            ['Module', 'Rated puzzles', 'Solved', 'Failed'].map(name => h('th', name)),
-          ),
-        ),
-        h(
-          'tbody',
-          data.modules.map(module =>
-            h('tr', [
-              h('td', MODULE_NAMES[module.module]),
-              h('td', String(module.games)),
-              h('td', String(module.wins)),
-              h('td', String(module.losses)),
-            ]),
-          ),
-        ),
-      ]),
-    ]);
-
-  renderModuleChart = (data: AppRatingOverview) =>
-    data.modules.some(module => module.games > 0)
-      ? h(
-          'div.d-grid.gap-2.mb-3',
-          data.modules
-            .filter(module => module.games > 0)
-            .map(module => {
-              const wins = Math.max(0, Math.min(module.wins, module.games));
-              const losses = Math.max(0, module.games - wins);
-              const winPercent = (wins / module.games) * 100;
-              return h('div.row.align-items-center.g-2', [
-                h('div.col-4.col-md-3.text-truncate', MODULE_NAMES[module.module]),
-                h(
-                  'div.col',
-                  h(
-                    'div.progress',
-                    {
-                      attrs: {
-                        role: 'img',
-                        'aria-label': `${MODULE_NAMES[module.module]}: ${wins} solved, ${losses} failed`,
-                      },
-                    },
-                    [
-                      h('div.progress-bar.bg-success', {
-                        attrs: { style: `width: ${winPercent}%` },
-                      }),
-                      h('div.progress-bar.bg-danger', {
-                        attrs: { style: `width: ${100 - winPercent}%` },
-                      }),
-                    ],
-                  ),
-                ),
-                h('div.col-auto.small.text-body-secondary', `${wins} / ${module.games} solved`),
-              ]);
-            }),
-        )
-      : undefined;
 
   renderControls = () => {
     const data = this.data;
@@ -644,7 +387,7 @@ export class StatsPage {
   };
 
   renderReconnect = () =>
-    h('div.alert.alert-warning', [
+    h('div.alert.alert-warning', { attrs: { role: 'alert' } }, [
       h(
         'div.mb-2',
         this.reconnectMessage ?? 'Reconnect Lichess to grant puzzle:read and puzzle:write access.',
@@ -660,46 +403,33 @@ export class StatsPage {
       theme: entry.theme || themeLabel(key),
       results: entry.results,
     }));
-    const ranked = themes
-      .filter(t => t.results.nb > g.nb / 40)
-      .sort((a, b) => a.results.performance - b.results.performance || b.results.nb - a.results.nb);
-    const improvement = ranked
-      .filter(t => failed(t.results) >= 3 && t.results.performance < g.performance)
-      .slice(0, 8);
-    const strengths = ranked
-      .filter(t => t.results.firstWins >= 3 && t.results.performance > g.performance)
-      .slice(-8)
-      .reverse();
+    const improvement = themes
+      .filter(t => t.results.nb >= 5 && failed(t.results) >= 3 && t.results.performance < g.performance)
+      .sort((a, b) => a.results.performance - b.results.performance || b.results.nb - a.results.nb)
+      .slice(0, 5);
 
     return h('div', [
+      h('p.small.text-body-secondary', `Lichess puzzles · last ${dashboard.days} days`),
       g.nb === 0 ? h('div.alert.alert-info', 'No puzzles played in this period.') : undefined,
-      this.renderThemePerformance(data),
-      h('div.row.mb-3', [
-        statCard('Performance', String(g.performance), 'col-6 col-md-3'),
-        statCard('Puzzles played', g.nb.toLocaleString(), 'col-6 col-md-3'),
-        statCard('First-try wins', g.firstWins.toLocaleString(), 'col-6 col-md-3'),
-        statCard('Failed', failed(g).toLocaleString(), 'col-6 col-md-3'),
-        statCard('Accuracy', formatPercent(accuracy(g)), 'col-6 col-md-3'),
-        statCard('Avg puzzle rating', String(g.puzzleRatingAvg), 'col-6 col-md-3'),
-        statCard('Replay wins', g.replayWins.toLocaleString(), 'col-6 col-md-3'),
+      h('div.row.g-3.mb-3', [
+        statCard('Attempts', g.nb.toLocaleString(), 'col-12 col-sm-6'),
+        statCard(
+          'First-try wins',
+          g.nb
+            ? `${g.firstWins.toLocaleString()} / ${g.nb.toLocaleString()} (${formatPercent(accuracy(g))})`
+            : '—',
+          'col-12 col-sm-6',
+        ),
       ]),
-      renderAccuracyChart(themes),
-      h('h2', 'Strengths'),
-      renderThemeList(strengths, 'text-bg-success', 'Not enough theme data to identify strengths yet.'),
-      h('h2', 'Improvement areas'),
-      renderThemeList(
-        improvement,
-        'text-bg-danger',
-        'Not enough theme data to identify improvement areas yet.',
-      ),
+      this.renderThemeSignals(improvement),
       improvement.length
         ? h(
             'section.card.mb-4',
             h('div.card-body', [
-              h('h3.h5', 'Create improvement sets'),
+              h('h3.h5', 'Practice these themes'),
               h(
                 'p.text-body-secondary',
-                `Create one set for each of the top ${Math.min(improvement.length, 5)} improvement areas.`,
+                `Create one Woodpecker set for each of these ${improvement.length} practice signals.`,
               ),
               h('div.row.g-3.mb-3', [
                 h('div.col-12.col-md-6', [
@@ -770,7 +500,7 @@ export class StatsPage {
                 },
                 this.creatingSet
                   ? 'Creating Woodpecker sets...'
-                  : 'Create Woodpecker sets from top 5 improvement areas',
+                  : 'Create Woodpecker sets from possible practice areas',
               ),
               h(
                 'div.visually-hidden',
@@ -780,109 +510,32 @@ export class StatsPage {
             ]),
           )
         : undefined,
-      h('h2', 'Themes'),
-      this.renderThemes(themes),
     ]);
   };
 
-  renderThemePerformance = (data: StatsDashboard) => {
-    const radar = renderThemeRadar(data.dashboard);
-    return radar
-      ? h('section.card.mb-4', [
-          h('div.card-body', [
-            h('h3.h5', 'Areas to improve by theme'),
-            h('p.text-body-secondary', 'Only themes below your overall performance are shown.'),
-            radar,
-          ]),
-        ])
-      : undefined;
-  };
-
-  renderThemes = (themes: ThemeRow[]) => {
-    if (!themes.length) return h('p.text-body-secondary', 'No theme data for this period.');
-    const rows = [...themes].sort(
-      (a, b) => accuracy(b.results) - accuracy(a.results) || b.results.nb - a.results.nb,
-    );
-    return h('table.table.table-sm.table-striped.mb-4', [
+  renderThemeSignals = (signals: ThemeRow[]) =>
+    h('section.mb-3', [
+      h('h3.h5', 'Possible practice areas'),
       h(
-        'thead',
-        h(
-          'tr',
-          ['Theme', 'Played', 'First-try wins', 'Failed', 'Replay wins', 'Accuracy', 'Performance'].map(
-            label => h('th', label),
-          ),
-        ),
+        'p.small.text-body-secondary',
+        'Signals use lower Lichess theme performance than your period average, with at least 5 attempts and 3 first-try misses. Puzzle mix and difficulty vary; these comparisons are not proof of a weakness.',
       ),
-      h(
-        'tbody',
-        rows.map(t =>
-          h('tr', [
-            h('td', t.theme),
-            h('td', String(t.results.nb)),
-            h('td', String(t.results.firstWins)),
-            h('td', String(failed(t.results))),
-            h('td', String(t.results.replayWins)),
-            h('td', formatPercent(accuracy(t.results))),
-            h('td', String(t.results.performance)),
-          ]),
-        ),
-      ),
-    ]);
-  };
-}
-
-const renderThemeList = (items: ThemeRow[], badgeClass: string, empty: string) =>
-  items.length
-    ? h(
-        'div.list-group.mb-4',
-        items.map(t =>
-          h('div.list-group-item.d-flex.justify-content-between', [
-            h('span', t.theme),
-            h('span', [
-              h(`span.badge.${badgeClass}.me-2`, String(t.results.performance)),
-              h(
-                'span.text-body-secondary.small',
-                `${formatPercent(accuracy(t.results))} · ${t.results.nb} played`,
-              ),
-            ]),
-          ]),
-        ),
-      )
-    : h('p.text-body-secondary.mb-4', empty);
-
-const renderAccuracyChart = (themes: ThemeRow[]) => {
-  const rows = [...themes]
-    .filter(theme => theme.results.nb > 0)
-    .sort((a, b) => b.results.nb - a.results.nb)
-    .slice(0, 8);
-  if (!rows.length) return undefined;
-  return h('section.card.mb-4', [
-    h('div.card-body', [
-      h('h2.h5', 'Theme accuracy'),
-      h(
-        'div.d-grid.gap-2',
-        rows.map(theme =>
-          h('div.row.align-items-center.g-2', [
-            h('div.col-4.col-md-3.text-truncate', theme.theme),
-            h(
-              'div.col',
-              h(
-                'div.progress',
-                {
-                  attrs: {
-                    role: 'img',
-                    'aria-label': `${theme.theme}: ${formatPercent(accuracy(theme.results))}`,
-                  },
-                },
-                h('div.progress-bar.bg-primary', {
-                  attrs: { style: `width: ${Math.min(100, accuracy(theme.results) * 100)}%` },
-                }),
-              ),
+      signals.length
+        ? h(
+            'ul.list-group.mb-0',
+            signals.map(theme =>
+              h('li.list-group-item.d-flex.flex-wrap.justify-content-between.gap-2', [
+                h('strong', theme.theme),
+                h(
+                  'span.text-body-secondary',
+                  `${theme.results.firstWins} / ${theme.results.nb} first-try wins (${formatPercent(accuracy(theme.results))}; n = ${theme.results.nb})`,
+                ),
+              ]),
             ),
-            h('div.col-auto.small.text-body-secondary', formatPercent(accuracy(theme.results))),
-          ]),
-        ),
-      ),
-    ]),
-  ]);
-};
+          )
+        : h(
+            'p.text-body-secondary.mb-0',
+            'No themes met the minimum sample and signal thresholds for this period.',
+          ),
+    ]);
+}

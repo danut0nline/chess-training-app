@@ -49,12 +49,18 @@ describe('layout navigation', () => {
     expect(header.querySelector('.workspace-menu')).toBeNull();
   });
 
-  it('does not show stats or extra links in chrome', () => {
+  it('keeps stats in the profile menu, not primary navigation or the footer', () => {
     redraw(layout(app({ ...me, puzzleRating: 1500, localRating: 1620 }), h('div#content', 'content')));
 
     const header = document.querySelector('header.navbar')!;
     const footer = document.querySelector('footer')!;
-    expect(header.textContent).not.toContain('Stats');
+    expect(header.textContent).toContain('Ratings & stats');
+    expect(header.querySelector('nav[aria-label="Primary"]')?.textContent).not.toContain('stats');
+    expect(header.querySelector('nav[aria-label="Primary"] a[href*="stats"]')).toBeNull();
+    expect(header.querySelector('.dropdown-menu a[href*="stats"]')?.textContent).toBe('Ratings & stats');
+    expect(header.querySelector('.dropdown-menu')?.getAttribute('aria-labelledby')).toBe(
+      header.querySelector('#navbarDropdown')?.id,
+    );
     expect(header.textContent).not.toContain('1500');
     expect(header.textContent).not.toContain('1620');
     expect(footer.querySelectorAll('a')).toHaveLength(0);
@@ -85,9 +91,13 @@ describe('layout navigation', () => {
   it('preserves login and logout links', () => {
     redraw(layout(app(), h('div#content')));
     expect(document.querySelector(`a[href="${url('/logout')}"]`)?.textContent).toBe('Log out');
+    expect(document.querySelector(`.dropdown-menu a[href="${url('/endpoint/stats')}"]`)?.textContent).toBe(
+      'Ratings & stats',
+    );
     const anonymous = { auth: { me: undefined } } as unknown as App;
     redraw(layout(anonymous, h('div#content')));
     expect(document.querySelector(`a[href="${url('/login')}"]`)?.textContent).toBe('Login with Lichess');
+    expect(document.querySelector(`a[href="${url('/endpoint/stats')}"]`)).toBeNull();
   });
 
   it('renders breadcrumb links and marks the current page', () => {
