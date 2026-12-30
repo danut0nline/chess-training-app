@@ -201,36 +201,33 @@ describe('Stats page', () => {
     redraw(h('div'));
   });
 
-  it('combines the app rating, Lichess dashboard and theme radar chart', async () => {
+  it('shows focused rating and Lichess practice signals without duplicate breakdowns', async () => {
     vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats());
     await render();
 
-    await vi.waitFor(() => expect(document.body.textContent).toContain('1750'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('15 / 20 (75%)'));
     expect(fetchStatsDashboard).toHaveBeenCalledWith(30, false);
     const text = document.body.textContent ?? '';
-    expect(text).toContain('Puzzles played');
-    expect(text).toContain('20');
-    expect(text).toContain('Accuracy');
-    expect(text).toContain('75%');
+    expect(text).toContain('Lichess puzzles · last 30 days');
+    expect(text).toContain('Attempts');
+    expect(text).toContain('First-try wins');
+    expect(text).toContain('15 / 20 (75%)');
     expect(text).toContain('(cached)');
-    expect(text).toContain('Strengths');
-    expect(text).toContain('Improvement areas');
-    expect(text).toContain('Theme accuracy');
+    expect(text).toContain('Possible practice areas');
+    expect(text).toContain('Puzzle mix and difficulty vary');
     expect(text).toContain('App puzzle rating');
     expect(text).toContain('1662');
-    expect(text).toContain('Rated results by source module');
-    expect(text).toContain('Rated results by puzzle skill');
-    expect(text).toContain('First-try solve rate');
-    expect(text).toContain('Standard tactics');
-    expect(text).toContain('+22 (1640 → 1662)');
-    expect(document.querySelector('.theme-radar-chart .radar-area')).toBeTruthy();
-    expect(document.querySelector('.theme-radar-chart')?.getAttribute('viewBox')).toBe('0 0 720 560');
-    expect(
-      [...document.querySelectorAll('.theme-radar-chart .radar-label')].map(label => label.textContent),
-    ).toEqual(['Pin']);
-    expect(document.querySelectorAll('.progress-bar.bg-primary')).toHaveLength(2);
-    expect(text).toContain('Fork');
+    expect(text).toContain('30-day trend: 1640 to 1662; n = 4 rated results in this period.');
+    expect(document.querySelector('.card-body .row.g-3 .col-12.col-sm-4')).toBeTruthy();
+    expect(document.querySelector('.row.g-3 .col-12.col-sm-6')).toBeTruthy();
+    expect(document.querySelector('label[for="stats-days"]')?.textContent).toBe('Period');
+    expect(text).not.toContain('Theme accuracy');
+    expect(text).not.toContain('Rated results by source module');
+    expect(text).not.toContain('Rated results by puzzle skill');
+    expect(text).not.toContain('Median attempt time');
+    expect(text).not.toContain('Recent attempt time');
     expect(text).toContain('Pin');
+    expect(text).not.toContain('Fork');
   });
 
   it('shows a loading state while the app rating request is pending', async () => {
@@ -257,7 +254,7 @@ describe('Stats page', () => {
     expect(document.body.textContent).not.toContain('Rating service unavailable');
   });
 
-  it('explains empty rating and skill states without showing a zero-percent solve rate', async () => {
+  it('explains empty rating and trend states without showing a zero-percent solve rate', async () => {
     vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats());
     vi.mocked(fetchAppRatingOverview).mockResolvedValueOnce({
       ...sampleAppRating,
@@ -279,48 +276,32 @@ describe('Stats page', () => {
     await render();
 
     await vi.waitFor(() => expect(document.body.textContent).toContain('Your rating starts at 1500'));
-    expect(document.body.textContent).toContain('No rated attempts yet');
-    expect(document.body.textContent).toContain('First-try solve rate: — (n = 0)');
-    expect(document.body.textContent).toContain('No rated results in this period');
+    expect(document.body.textContent).toContain('No rated results in the last 30 days.');
+    expect(document.body.textContent).toContain('Rated sample');
+    expect(document.body.textContent).not.toContain('0 / 0 (0%)');
+    expect(document.body.textContent).toContain('15 / 20 (75%)');
   });
 
-  it('explains legacy results that contribute only to the overall rating', async () => {
-    vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats());
-    vi.mocked(fetchAppRatingOverview).mockResolvedValueOnce({
-      ...sampleAppRating,
-      legacyUnclassified: { games: 3, wins: 2, losses: 1 },
-    });
-    await render();
-
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Unclassified legacy results'));
-    expect(document.body.textContent).toContain(
-      '3 rated results (2 wins, 1 loss) are included in overall metrics but are not assigned to a puzzle skill.',
-    );
-  });
-
-  it('shows endgame summary cards and family/recent-attempt graphs', async () => {
+  it('shows compact endgame totals and expandable family progress', async () => {
     vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(sampleStats());
     vi.mocked(fetchEndgameProgress).mockResolvedValueOnce(sampleEndgameProgress);
     await render();
 
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Recent attempt time'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Progress by material family'));
     expect(fetchEndgameProgress).toHaveBeenCalledOnce();
     const text = document.body.textContent ?? '';
-    expect(text).toContain('Endgame training');
+    expect(text).toContain('Endgame progress');
+    expect(text).toContain('no date filter');
     expect(text).toContain('Attempts');
     expect(text).toContain('4');
-    expect(text).toContain('Solved');
+    expect(text).toContain('Solved attempts');
     expect(text).toContain('3 / 4');
-    expect(text).toContain('Solve rate');
-    expect(text).toContain('75%');
     expect(text).toContain('Positions solved');
     expect(text).toContain('2 / 3');
-    expect(text).toContain('Solve rate by material family');
-    expect(text).toContain('KPvK');
-    expect(text).toContain('KQvK');
-    expect(document.querySelectorAll('[aria-label^="Attempt "]')).toHaveLength(2);
-    expect(document.querySelector('.bg-success')).toBeTruthy();
-    expect(document.querySelector('.bg-danger')).toBeTruthy();
+    expect(document.querySelector('details summary')?.textContent).toContain('Progress by material family');
+    expect(document.querySelector('details')?.textContent).toContain('KPvK');
+    expect(document.querySelector('details')?.textContent).toContain('KQvK');
+    expect(text).not.toContain('Recent attempt time');
   });
 
   it('offers retry if endgame progress fails to load', async () => {
@@ -332,8 +313,63 @@ describe('Stats page', () => {
 
     await vi.waitFor(() => expect(document.body.textContent).toContain('Could not load endgame progress.'));
     document.querySelector<HTMLButtonElement>('.alert-warning button')!.click();
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Recent attempt time'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Progress by material family'));
     expect(fetchEndgameProgress).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers a retry action when Lichess stats fail to load', async () => {
+    vi.mocked(fetchStatsDashboard)
+      .mockRejectedValueOnce(new Error('Lichess unavailable'))
+      .mockResolvedValueOnce(sampleStats());
+    await render();
+
+    const alert = await vi.waitFor(() => {
+      const found = document.querySelector('[role="alert"]');
+      expect(found?.textContent).toContain('Lichess unavailable');
+      return found!;
+    });
+    const retry = [...alert.querySelectorAll('button')].find(button => button.textContent === 'Retry');
+    expect(retry).toBeTruthy();
+    retry!.click();
+    await vi.waitFor(() => expect(fetchStatsDashboard).toHaveBeenCalledWith(30, true));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('15 / 20 (75%)'));
+  });
+
+  it('announces the Lichess loading state', async () => {
+    vi.mocked(fetchStatsDashboard).mockReturnValueOnce(new Promise(() => {}));
+    await render();
+
+    expect(document.querySelector('[role="status"]')?.textContent).toContain(
+      'Loading Lichess puzzle statistics…',
+    );
+  });
+
+  it('does not surface a theme signal below the minimum sample threshold', async () => {
+    vi.mocked(fetchStatsDashboard).mockResolvedValueOnce(
+      sampleStats({
+        dashboard: {
+          days: 30,
+          global: { nb: 20, firstWins: 15, replayWins: 2, puzzleRatingAvg: 1500, performance: 1750 },
+          themes: {
+            lowSample: {
+              theme: 'Low sample',
+              results: { nb: 4, firstWins: 0, replayWins: 0, puzzleRatingAvg: 1500, performance: 1000 },
+            },
+          },
+        },
+      }),
+    );
+    await render();
+
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain('No themes met the minimum sample and signal thresholds'),
+    );
+    expect(document.body.textContent).not.toContain('Low sample');
+    expect(
+      [...document.querySelectorAll('button')].some(button =>
+        button.textContent?.includes('Create Woodpecker sets'),
+      ),
+    ).toBe(false);
   });
 
   it('refreshes on demand and changes the lookback period', async () => {
@@ -344,7 +380,7 @@ describe('Stats page', () => {
           cached: false,
           dashboard: {
             ...sampleDashboard,
-            global: { ...sampleDashboard.global, performance: 1800 },
+            global: { ...sampleDashboard.global, firstWins: 18 },
           },
         }),
       )
@@ -355,12 +391,12 @@ describe('Stats page', () => {
         }),
       );
     await render();
-    await vi.waitFor(() => expect(document.body.textContent).toContain('1750'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('15 / 20 (75%)'));
 
     const refresh = document.querySelector<HTMLButtonElement>('button.btn-outline-primary')!;
     refresh.click();
     await vi.waitFor(() => expect(fetchStatsDashboard).toHaveBeenCalledWith(30, true));
-    await vi.waitFor(() => expect(document.body.textContent).toContain('1800'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('18 / 20 (90%)'));
     expect(document.body.textContent).not.toContain('(cached)');
 
     const select = document.querySelector<HTMLSelectElement>('#stats-days')!;
@@ -412,7 +448,7 @@ describe('Stats page', () => {
     );
     await render();
 
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Improvement areas'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Possible practice areas'));
     expect(document.querySelector<HTMLSelectElement>('#improvement-difficulty')?.value).toBe('normal');
     expect(document.querySelector<HTMLInputElement>('#improvement-puzzle-count')?.value).toBe('25');
     const button = [...document.querySelectorAll('button')].find(b =>
@@ -539,7 +575,7 @@ describe('Stats page', () => {
     expect(document.body.textContent).toContain('Reconnect Lichess to grant puzzle access.');
 
     document.querySelector<HTMLButtonElement>('button.btn-outline-primary')!.click();
-    await vi.waitFor(() => expect(document.body.textContent).toContain('1750'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('15 / 20 (75%)'));
     expect(document.body.textContent).not.toContain('Reconnect Lichess to grant');
   });
 });
