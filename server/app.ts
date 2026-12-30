@@ -25,6 +25,7 @@ import {
   runWithBatchRefreshContext,
 } from './batchRefreshContext.ts';
 import { CSP_HEADER } from '../shared/csp.ts';
+import { repertoireRoutes } from './repertoire.ts';
 
 export interface AppDeps {
   db: Db;
@@ -131,6 +132,15 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
   );
 
   app.get('/api/health', c => c.json({ ok: true }));
+  app.use('/api/repertoire/*', rateLimit({ windowMs: 60_000, max: 30 }));
+  app.use(
+    '/api/repertoire/*',
+    bodyLimit({
+      maxSize: 16 * 1024,
+      onError: c => c.json({ error: 'Request body too large' }, 413),
+    }),
+  );
+  app.route('/api/repertoire', repertoireRoutes({ db, config, fetch }));
   app.route('/api/auth', authRoutes({ db, config, fetch }));
   app.route('/api/lichess-batch', lichessBatchRefreshRoutes({ db, config, fetch }));
   app.route('/api/daily-plan', dailyPlanRoutes({ db, config, fetch }));

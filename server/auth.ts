@@ -109,7 +109,11 @@ export function authRoutes({ db, config, fetch }: AuthDeps): Hono {
     url.searchParams.set('response_type', 'code');
     url.searchParams.set('client_id', config.oauthClientId);
     url.searchParams.set('redirect_uri', config.oauthRedirectUrl);
-    if (config.scopes.length) url.searchParams.set('scope', config.scopes.join(' '));
+    const scopes =
+      c.req.query('repertoire') === '1'
+        ? [...new Set([...config.scopes, 'study:read', 'study:write'])]
+        : config.scopes;
+    if (scopes.length) url.searchParams.set('scope', scopes.join(' '));
     url.searchParams.set('state', state);
     url.searchParams.set('code_challenge_method', 'S256');
     url.searchParams.set('code_challenge', pkceChallenge(verifier));

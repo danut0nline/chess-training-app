@@ -24,6 +24,91 @@ export const users = pgTable('users', {
   updatedAt: epochMs('updated_at').notNull(),
 });
 
+export const repertoireSettings = pgTable('repertoire_settings', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  settings: text('settings').notNull(),
+});
+
+export const repertoireStudies = pgTable(
+  'repertoire_studies',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    color: text('color').notNull(),
+    studyId: text('study_id').notNull().unique(),
+    name: text('name').notNull(),
+    revision: text('revision'),
+  },
+  t => [primaryKey({ columns: [t.userId, t.color] })],
+);
+
+export const repertoireChapters = pgTable(
+  'repertoire_chapters',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    studyId: text('study_id').notNull(),
+    chapterId: text('chapter_id').notNull(),
+    revision: text('revision').notNull(),
+  },
+  t => [primaryKey({ columns: [t.userId, t.studyId, t.chapterId] })],
+);
+
+export const repertoireOperations = pgTable(
+  'repertoire_operations',
+  {
+    id: text('id').notNull(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    color: text('color').notNull(),
+    kind: text('kind').notNull(),
+    state: text('state').notNull(),
+    studyId: text('study_id'),
+    chapterId: text('chapter_id'),
+    marker: text('marker').notNull(),
+    expectedRevision: text('expected_revision'),
+    targetRevision: text('target_revision'),
+    targetTagKeys: text('target_tag_keys'),
+    targetTagRevision: text('target_tag_revision'),
+    publishedRevision: text('published_revision'),
+    dispatchedAt: epochMs('dispatched_at'),
+    beforePgn: text('before_pgn'),
+    undoOf: text('undo_of'),
+    error: text('error'),
+    createdAt: epochMs('created_at').notNull(),
+  },
+  t => [
+    primaryKey({ columns: [t.userId, t.id] }),
+    index('repertoire_operations_pending').on(t.userId, t.color, t.state),
+  ],
+);
+
+export const repertoireRemoteState = pgTable('repertoire_remote_state', {
+  id: integer('id').primaryKey(),
+  cooldownUntil: epochMs('cooldown_until').notNull().default(0),
+});
+
+export const repertoireProgress = pgTable(
+  'repertoire_progress',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    decisionKey: text('decision_key').notNull(),
+    revision: text('revision').notNull(),
+    dueAt: epochMs('due_at').notNull(),
+    repetitions: integer('repetitions').notNull(),
+    intervalDays: doublePrecision('interval_days').notNull(),
+    ease: doublePrecision('ease').notNull(),
+  },
+  t => [primaryKey({ columns: [t.userId, t.decisionKey] })],
+);
+
 export const sessions = pgTable(
   'sessions',
   {
