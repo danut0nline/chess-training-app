@@ -22,7 +22,7 @@ export function terminalAttemptResult(
 /**
  * Counts the trainee moves in the canonical Syzygy line, following the
  * tablebase's best move at every ply. Returns undefined unless that line
- * reaches a solved terminal within the attempt ply limit, so a stored value
+ * reaches a solved terminal within the safety ply bound, so a stored value
  * always matches what an optimal attempt would record.
  */
 export async function optimalTraineeMoveCount(
