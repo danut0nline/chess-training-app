@@ -1,5 +1,7 @@
 import { Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
+import { queueAnalysisReceipt } from './repertoireIncremental.ts';
+import { digest } from './repertoirePgn.ts';
 import { Chess } from 'chess.js';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
@@ -488,6 +490,7 @@ export function chesscomRoutes(deps: { db: Db }): Hono<Env> {
         sql: `UPDATE chesscom_games SET analyzed_at = ? WHERE id = ? AND user_id = ?`,
         args: [analyzedAt, id, user.id],
       });
+      await queueAnalysisReceipt(tx, user.id, id, digest([analysisJson, parsed.engine, parsed.depth]));
 
       // Auto-extract the user's mistakes/blunders into review-queue puzzles.
       if (userColor) {

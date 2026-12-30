@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   bigint,
   doublePrecision,
+  foreignKey,
   index,
   integer,
   pgTable,
@@ -115,6 +116,97 @@ export const repertoireProgress = pgTable(
     ease: doublePrecision('ease').notNull(),
   },
   t => [primaryKey({ columns: [t.userId, t.decisionKey] })],
+);
+
+export const repertoireAnalysisReceipts = pgTable(
+  'repertoire_analysis_receipts',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    gameId: text('game_id').notNull(),
+    analysisVersion: text('analysis_version').notNull(),
+    state: text('state').notNull().default('pending'),
+    createdAt: epochMs('created_at').notNull(),
+    error: text('error'),
+  },
+  t => [
+    primaryKey({ columns: [t.userId, t.gameId, t.analysisVersion] }),
+    index('repertoire_analysis_receipts_pending').on(t.userId, t.state, t.createdAt),
+  ],
+);
+
+export const repertoireOccurrences = pgTable(
+  'repertoire_occurrences',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    gameId: text('game_id').notNull(),
+    analysisVersion: text('analysis_version').notNull(),
+    decisionKey: text('decision_key').notNull(),
+    color: text('color').notNull(),
+    positionKey: text('position_key').notNull(),
+    ply: integer('ply').notNull(),
+    platform: text('platform').notNull(),
+    kind: text('kind').notNull(),
+    evidence: text('evidence').notNull(),
+    studyId: text('study_id'),
+    chapterId: text('chapter_id'),
+    revision: text('revision'),
+  },
+  t => [
+    primaryKey({ columns: [t.userId, t.gameId, t.ply, t.kind] }),
+    index('repertoire_occurrences_decision').on(t.userId, t.decisionKey),
+  ],
+);
+
+export const repertoireAnalysisChecks = pgTable(
+  'repertoire_analysis_checks',
+  {
+    userId: text('user_id').notNull(),
+    gameId: text('game_id').notNull(),
+    analysisVersion: text('analysis_version').notNull(),
+    positionKey: text('position_key').notNull(),
+    playedUci: text('played_uci').notNull(),
+    frequency: doublePrecision('frequency').notNull(),
+  },
+  t => [
+    primaryKey({
+      columns: [t.userId, t.gameId, t.analysisVersion, t.positionKey, t.playedUci, t.frequency],
+    }),
+    foreignKey({
+      columns: [t.userId, t.gameId, t.analysisVersion],
+      foreignColumns: [
+        repertoireAnalysisReceipts.userId,
+        repertoireAnalysisReceipts.gameId,
+        repertoireAnalysisReceipts.analysisVersion,
+      ],
+    }).onDelete('cascade'),
+  ],
+);
+
+export const repertoireAnalysisRepairs = pgTable(
+  'repertoire_analysis_repairs',
+  {
+    userId: text('user_id').notNull(),
+    gameId: text('game_id').notNull(),
+    analysisVersion: text('analysis_version').notNull(),
+    operationId: text('operation_id').notNull(),
+    state: text('state').notNull(),
+  },
+  t => [
+    primaryKey({ columns: [t.userId, t.operationId] }),
+    index('repertoire_analysis_repairs_pending').on(t.userId, t.state),
+    foreignKey({
+      columns: [t.userId, t.gameId, t.analysisVersion],
+      foreignColumns: [
+        repertoireAnalysisReceipts.userId,
+        repertoireAnalysisReceipts.gameId,
+        repertoireAnalysisReceipts.analysisVersion,
+      ],
+    }).onDelete('cascade'),
+  ],
 );
 
 export const sessions = pgTable(
