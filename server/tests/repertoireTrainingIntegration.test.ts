@@ -107,6 +107,25 @@ describe('opening training incremental integration', () => {
 
     await occurrence('alice', 'later', 'processed', root, 'mistake', 'v2');
     await db.execute(
+      `INSERT INTO repertoire_occurrences
+         (user_id,game_id,analysis_version,decision_key,color,position_key,ply,platform,kind,evidence)
+       SELECT user_id,game_id,analysis_version,decision_key,color,position_key,3,platform,kind,evidence
+         FROM repertoire_occurrences WHERE user_id='alice' AND game_id='active' AND ply=1 AND kind='mistake'`,
+    );
+    await db.execute(
+      `INSERT INTO repertoire_occurrences
+         (user_id,game_id,analysis_version,decision_key,color,position_key,ply,platform,kind,evidence)
+       SELECT user_id,game_id,analysis_version,decision_key,color,position_key,ply,platform,'off_repertoire',evidence
+         FROM repertoire_occurrences WHERE user_id='alice' AND game_id='active' AND ply=1 AND kind='mistake'`,
+    );
+    const pending = (await (
+      await post('/api/opening-training/next', { color: 'white' })
+    ).json()) as OpeningNext;
+    expect(pending.task!.attemptId).toBe(first.task!.attemptId);
+    expect(pending.task!.sources.map(item => [item.gameId, item.ply, item.kind])).toEqual([
+      ['active', 1, 'mistake'],
+    ]);
+    await db.execute(
       `INSERT INTO chesscom_games
        (id,user_id,game_url,pgn,end_time,time_class,white_username,white_result,black_username,black_result,imported_at)
        VALUES ('failed','alice','https://lichess.org/failed','1. e4 *',1,'rapid','alice','draw','bob','draw',1)`,
@@ -139,7 +158,11 @@ describe('opening training incremental integration', () => {
 
     const next = (await (await post('/api/opening-training/next', { color: 'white' })).json()) as OpeningNext;
     expect(next.task).toMatchObject({ decisionKey: `white|${root}`, priority: 'mistake' });
-    expect(next.task!.sources.map(item => item.gameId)).toEqual(['later']);
+    expect(next.task!.sources.map(item => [item.gameId, item.ply, item.kind])).toEqual([
+      ['active', 1, 'off_repertoire'],
+      ['active', 3, 'mistake'],
+      ['later', 1, 'mistake'],
+    ]);
     expect(next.unresolved.map(item => item.gameId)).toEqual(['unresolved']);
     expect(next.processingWarning).toContain('processing failed');
     const statusAfterFailure = await app.request('/api/repertoire-incremental/status', {

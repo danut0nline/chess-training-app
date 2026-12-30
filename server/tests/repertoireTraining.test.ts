@@ -153,10 +153,13 @@ describe('opening training grading', () => {
       gameId: 'game1',
       analysisVersion: 'first',
       decisionKey: key,
+      ply: 1,
       kind: 'mistake' as const,
       evidence: JSON.stringify({ gameUrl: 'https://lichess.org/game1' }),
     };
-    const later = { ...source, gameId: 'game2', analysisVersion: 'second' };
+    const laterPly = { ...source, ply: 5 };
+    const laterKind = { ...source, kind: 'off_repertoire' as const };
+    const laterAnalysis = { ...source, analysisVersion: 'second' };
     const first = (await nextOpeningTask(
       service,
       'white',
@@ -164,9 +167,9 @@ describe('opening training grading', () => {
       new Set([key]),
       100,
       new Set(),
-      new Map([[key, [source]]]),
+      new Map([[key, [source, source]]]),
     ))!;
-    expect(first.sources.map(item => item.gameId)).toEqual(['game1']);
+    expect(first.sources.map(item => [item.ply, item.kind])).toEqual([[1, 'mistake']]);
     const pending = (await nextOpeningTask(
       service,
       'white',
@@ -174,12 +177,13 @@ describe('opening training grading', () => {
       new Set([key]),
       200,
       new Set(),
-      new Map([[key, [source, later]]]),
+      new Map([[key, [source, laterPly, laterKind, laterAnalysis]]]),
     ))!;
     expect(pending.attemptId).toBe(first.attemptId);
-    expect(pending.sources.map(item => item.gameId)).toEqual(['game1']);
+    expect(pending.sources.map(item => [item.ply, item.kind])).toEqual([[1, 'mistake']]);
     expect(await acknowledgedSourceIdentities(db, 'alice')).toEqual(new Set());
-    await submitOpeningTask(service, first.attemptId, 'e2e4', 1000);
+    const result = await submitOpeningTask(service, first.attemptId, 'e2e4', 1000);
+    expect(await submitOpeningTask(service, first.attemptId, 'e2e4', 2000)).toEqual(result);
     const acknowledged = await db.execute(
       `SELECT s.game_id FROM repertoire_training_attempt_sources s JOIN repertoire_training_attempts a
        ON a.user_id=s.user_id AND a.id=s.attempt_id WHERE a.completed_at IS NOT NULL`,
@@ -194,9 +198,13 @@ describe('opening training grading', () => {
       new Set([key]),
       2000,
       new Set(),
-      new Map([[key, [later]]]),
+      new Map([[key, [laterPly, laterKind, laterAnalysis]]]),
     ))!;
     expect(next.attemptId).not.toBe(first.attemptId);
-    expect(next.sources.map(item => item.gameId)).toEqual(['game2']);
+    expect(next.sources.map(item => [item.ply, item.kind])).toEqual([
+      [5, 'mistake'],
+      [1, 'off_repertoire'],
+      [1, 'mistake'],
+    ]);
   });
 });

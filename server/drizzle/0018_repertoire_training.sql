@@ -26,10 +26,12 @@ CREATE TABLE repertoire_training_attempt_sources (
   game_id text NOT NULL,
   analysis_version text NOT NULL,
   decision_key text NOT NULL,
-  PRIMARY KEY (user_id, attempt_id, game_id, analysis_version, decision_key),
+  ply integer NOT NULL,
+  kind text NOT NULL,
+  PRIMARY KEY (user_id, attempt_id, game_id, analysis_version, decision_key, ply, kind),
   FOREIGN KEY (user_id, attempt_id)
     REFERENCES repertoire_training_attempts(user_id, id) ON DELETE CASCADE
 );
 --> statement-breakpoint
 CREATE INDEX repertoire_training_sources_acknowledged
-  ON repertoire_training_attempt_sources(user_id, game_id, analysis_version, decision_key);
+  ON repertoire_training_attempt_sources(user_id, game_id, analysis_version, decision_key, ply, kind);

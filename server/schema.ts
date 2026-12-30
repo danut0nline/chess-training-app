@@ -159,9 +159,13 @@ export const repertoireTrainingAttemptSources = pgTable(
     gameId: text('game_id').notNull(),
     analysisVersion: text('analysis_version').notNull(),
     decisionKey: text('decision_key').notNull(),
+    ply: integer('ply').notNull(),
+    kind: text('kind').notNull(),
   },
   t => [
-    primaryKey({ columns: [t.userId, t.attemptId, t.gameId, t.analysisVersion, t.decisionKey] }),
+    primaryKey({
+      columns: [t.userId, t.attemptId, t.gameId, t.analysisVersion, t.decisionKey, t.ply, t.kind],
+    }),
     foreignKey({
       columns: [t.userId, t.attemptId],
       foreignColumns: [repertoireTrainingAttempts.userId, repertoireTrainingAttempts.id],
@@ -171,6 +175,8 @@ export const repertoireTrainingAttemptSources = pgTable(
       t.gameId,
       t.analysisVersion,
       t.decisionKey,
+      t.ply,
+      t.kind,
     ),
   ],
 );

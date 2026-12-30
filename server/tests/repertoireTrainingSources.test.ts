@@ -14,6 +14,7 @@ describe('opening game source links', () => {
       gameId: 'game',
       analysisVersion: 'version',
       decisionKey: 'white|position',
+      ply: 1,
       kind: 'off_repertoire' as const,
       evidence: '',
     };
@@ -25,7 +26,7 @@ describe('opening game source links', () => {
     expect(source('https://lichess.org/game123')).toEqual({
       gameId: 'game',
       gameUrl: 'https://lichess.org/game123',
-      ply: null,
+      ply: 1,
       kind: 'off_repertoire',
       classification: 'good',
     });
@@ -39,6 +40,7 @@ describe('opening game source links', () => {
       gameId: 'game',
       analysisVersion: 'version',
       decisionKey: 'white|position',
+      ply: 1,
       kind: 'mistake' as const,
       evidence: JSON.stringify({ playedUci: 'e2e4', classification: 'mistake' }),
     };
@@ -53,19 +55,25 @@ describe('opening game source links', () => {
     expect(analyzedMistakes([{ ...occurrence, evidence: '{' }], occurrence.decisionKey).size).toBe(0);
   });
 
-  it('acknowledges exact game, analysis version, and decision without hiding later analyses', () => {
+  it('acknowledges exact occurrences without hiding later plies, kinds, or analyses', () => {
     const occurrence = {
       gameId: 'game',
       analysisVersion: 'first',
       decisionKey: 'white|position',
+      ply: 1,
       kind: 'mistake' as const,
       evidence: '{}',
     };
     const changed = { ...occurrence, analysisVersion: 'second' };
     const anotherDecision = { ...occurrence, decisionKey: 'white|other' };
+    const anotherPly = { ...occurrence, ply: 5 };
+    const anotherKind = { ...occurrence, kind: 'off_repertoire' as const };
     expect(
-      outstandingOccurrences([occurrence, changed, anotherDecision], new Set([sourceIdentity(occurrence)])),
-    ).toEqual([changed, anotherDecision]);
+      outstandingOccurrences(
+        [occurrence, occurrence, changed, anotherDecision, anotherPly, anotherKind],
+        new Set([sourceIdentity(occurrence)]),
+      ),
+    ).toEqual([changed, anotherDecision, anotherPly, anotherKind]);
   });
 
   it('only queues current decisions and retains every unresolved source', () => {
@@ -73,6 +81,7 @@ describe('opening game source links', () => {
       gameId: 'game',
       analysisVersion: 'version',
       decisionKey: 'white|root',
+      ply: 1,
       kind: 'mistake' as const,
       evidence: '{}',
     };

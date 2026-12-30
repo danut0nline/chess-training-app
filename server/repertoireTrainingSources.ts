@@ -5,18 +5,24 @@ export interface TrainingOccurrence {
   gameId: string;
   analysisVersion: string;
   decisionKey: string;
-  ply?: number;
+  ply: number;
   kind: OpeningSource['kind'];
   evidence: string;
 }
 
 export const sourceIdentity = (
-  source: Pick<TrainingOccurrence, 'gameId' | 'analysisVersion' | 'decisionKey'>,
-) => JSON.stringify([source.gameId, source.analysisVersion, source.decisionKey]);
+  source: Pick<TrainingOccurrence, 'gameId' | 'analysisVersion' | 'decisionKey' | 'ply' | 'kind'>,
+) => JSON.stringify([source.gameId, source.analysisVersion, source.decisionKey, source.ply, source.kind]);
 
 export async function acknowledgedSourceIdentities(db: Db, userId: string): Promise<Set<string>> {
-  const rows = await db.execute<{ game_id: string; analysis_version: string; decision_key: string }>({
-    sql: `SELECT s.game_id,s.analysis_version,s.decision_key
+  const rows = await db.execute<{
+    game_id: string;
+    analysis_version: string;
+    decision_key: string;
+    ply: number;
+    kind: TrainingOccurrence['kind'];
+  }>({
+    sql: `SELECT s.game_id,s.analysis_version,s.decision_key,s.ply,s.kind
       FROM repertoire_training_attempt_sources s
       JOIN repertoire_training_attempts a ON a.user_id=s.user_id AND a.id=s.attempt_id
       WHERE s.user_id=? AND a.completed_at IS NOT NULL AND a.outcome IS NOT NULL`,
@@ -28,6 +34,8 @@ export async function acknowledgedSourceIdentities(db: Db, userId: string): Prom
         gameId: row.game_id,
         analysisVersion: row.analysis_version,
         decisionKey: row.decision_key,
+        ply: row.ply,
+        kind: row.kind,
       }),
     ),
   );
@@ -112,7 +120,7 @@ export function sourceOf(occurrence: TrainingOccurrence): OpeningSource {
   return {
     gameId: occurrence.gameId,
     gameUrl,
-    ply: Number.isInteger(occurrence.ply) && occurrence.ply! > 0 ? occurrence.ply! : null,
+    ply: Number.isInteger(occurrence.ply) && occurrence.ply > 0 ? occurrence.ply : null,
     kind: occurrence.kind,
     classification: typeof evidence?.classification === 'string' ? evidence.classification : null,
   };

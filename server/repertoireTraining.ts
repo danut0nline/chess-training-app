@@ -147,6 +147,8 @@ export async function nextOpeningTask(
       game_id: source.gameId,
       analysis_version: source.analysisVersion,
       decision_key: source.decisionKey,
+      ply: source.ply,
+      kind: source.kind,
     }));
     await service.db.execute({
       sql: `WITH created AS (
@@ -155,10 +157,10 @@ export async function nextOpeningTask(
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING user_id,id
       )
       INSERT INTO repertoire_training_attempt_sources
-        (user_id,attempt_id,game_id,analysis_version,decision_key)
-      SELECT created.user_id,created.id,refs.game_id,refs.analysis_version,refs.decision_key
+        (user_id,attempt_id,game_id,analysis_version,decision_key,ply,kind)
+      SELECT created.user_id,created.id,refs.game_id,refs.analysis_version,refs.decision_key,refs.ply,refs.kind
       FROM created CROSS JOIN jsonb_to_recordset(?::jsonb)
-        AS refs(game_id text,analysis_version text,decision_key text)
+        AS refs(game_id text,analysis_version text,decision_key text,ply integer,kind text)
       ON CONFLICT DO NOTHING`,
       args: [
         service.userId,
@@ -184,8 +186,10 @@ export async function nextOpeningTask(
     game_id: string;
     analysis_version: string;
     decision_key: string;
+    ply: number;
+    kind: TrainingOccurrence['kind'];
   }>({
-    sql: `SELECT game_id,analysis_version,decision_key FROM repertoire_training_attempt_sources
+    sql: `SELECT game_id,analysis_version,decision_key,ply,kind FROM repertoire_training_attempt_sources
       WHERE user_id=? AND attempt_id=?`,
     args: [service.userId, id],
   });
@@ -195,6 +199,8 @@ export async function nextOpeningTask(
         gameId: row.game_id,
         analysisVersion: row.analysis_version,
         decisionKey: row.decision_key,
+        ply: row.ply,
+        kind: row.kind,
       }),
     ),
   );
@@ -207,7 +213,13 @@ export async function nextOpeningTask(
     chapterId: decision.chapterId,
     priority: selected.priority,
     remaining: queue.length,
-    sources: sources.filter(source => captured.has(sourceIdentity(source))).map(sourceOf),
+    sources: [
+      ...new Map(
+        sources
+          .filter(source => captured.has(sourceIdentity(source)))
+          .map(source => [sourceIdentity(source), sourceOf(source)]),
+      ).values(),
+    ],
   };
 }
 
