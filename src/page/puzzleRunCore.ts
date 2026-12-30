@@ -1300,10 +1300,13 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
         this.renderBlindSquareControls(),
         this.renderPromotionOverlay(),
         this.renderBoardLoadingOverlay(),
+        this.renderBoardExtraOverlay(),
         this.renderBoardPausedOverlay(),
         this.renderResizeHandle(),
       ],
     );
+
+  protected renderBoardExtraOverlay = (): VNode | undefined => undefined;
 
   protected renderBoardLoadingOverlay = (): VNode | undefined =>
     this.loading || this.blindGameLoading

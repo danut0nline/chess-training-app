@@ -111,6 +111,18 @@ const nextHanging: DailyPlanNext = {
   },
 };
 
+const nextVariation: DailyPlanNext = {
+  ...nextHanging,
+  puzzle: {
+    ...nextHanging.puzzle!,
+    hanging: {
+      ...nextHanging.puzzle!.hanging!,
+      type: 'variationBlunder',
+      prompt: { kind: 'variationBlunder', lineSan: ['Nf3'], winningColor: 'white' },
+    },
+  },
+};
+
 const done: DailyPlanNext = {
   done: true,
   plan: {
@@ -178,6 +190,7 @@ describe('DailyPlanRunPage', () => {
 
   afterEach(() => {
     redraw(h('div')); // removes the board: fires chessground/timer destroy hooks
+    vi.restoreAllMocks();
   });
 
   it('records a solved review and advances to the summary', async () => {
@@ -410,4 +423,103 @@ describe('DailyPlanRunPage', () => {
     );
     await vi.waitFor(() => expect(document.body.textContent).toContain('Daily plan complete'));
   });
+
+  it('keeps variation selection circles visible while checking and supports wrong and failed retries', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 400));
+    const run = await render(nextCalculation, done);
+    const previousBoard = run.board!;
+    expect(previousBoard.state.drawable.visible).toBe(false);
+
+    run.next = nextVariation;
+    run.beginPuzzle();
+    run.redraw();
+    const board = run.board!;
+    expect(board).not.toBe(previousBoard);
+    expect(board.state.drawable.visible).toBe(true);
+    expect(board.state.drawable.enabled).toBe(false);
+    expect(board.state.dom.elements.shapes).toBeTruthy();
+
+    let resolveAnswer!: (value: { correct: boolean }) => void;
+    vi.mocked(apiPost).mockImplementationOnce(
+      () => new Promise(resolve => (resolveAnswer = resolve)) as never,
+    );
+    const shapes = () => board.state.drawable.shapes.map(shape => shape.orig);
+    const circles = () => document.querySelectorAll('.cg-wrap svg circle');
+    const checking = () => document.querySelector('.woodpecker-board [role="status"]');
+
+    run.onHangingSelect('d4');
+    expect(shapes()).toEqual(['d4']);
+    await vi.waitFor(() => expect(circles()).toHaveLength(1));
+    expect(checking()).toBeNull();
+
+    run.onHangingSelect('e6');
+    expect(shapes()).toEqual(['d4', 'e6']);
+    expect(apiPost).toHaveBeenCalledWith(
+      '/hanging-attempts',
+      expect.objectContaining({ answer: { kind: 'squares', squares: ['d4', 'e6'] } }),
+    );
+    expect(checking()?.textContent).toContain('Checking answer...');
+    expect(checking()?.querySelector('span')?.classList.contains('visually-hidden')).toBe(false);
+    expect(checking()?.querySelector('.spinner-border')).toBeTruthy();
+    await vi.waitFor(() => expect(circles()).toHaveLength(2));
+    run.onHangingSelect('a1');
+    expect(shapes()).toEqual(['d4', 'e6']);
+
+    resolveAnswer({ correct: false });
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Not quite'));
+    expect(checking()).toBeNull();
+    expect(shapes()).toEqual(['d4', 'e6']);
+    await vi.waitFor(() => expect(circles()).toHaveLength(2));
+
+    vi.mocked(apiPost).mockRejectedValueOnce(new Error('Network failed'));
+    run.onHangingSelect('e6');
+    run.onHangingSelect('f5');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Network failed'));
+    expect(checking()).toBeNull();
+    expect(shapes()).toEqual(['d4', 'f5']);
+    await vi.waitFor(() => expect(circles()).toHaveLength(2));
+
+    vi.mocked(apiPost).mockResolvedValueOnce({ correct: true });
+    run.onHangingSelect('f5');
+    run.onHangingSelect('e6');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Daily plan complete'));
+    expect(checking()).toBeNull();
+  });
+
+  it.each([
+    ['white', 'a8', 'h8', '12.5%'],
+    ['black', 'h1', 'a1', '12.5%'],
+    ['white', 'd8', 'e7', '25%'],
+    ['black', 'd1', 'e2', '25%'],
+    ['white', 'd4', 'e5', '0%'],
+  ] as const)(
+    'shows visible board checking text without covering %s selections %s and %s',
+    async (orientation, first, second, top) => {
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 400));
+      const variation: DailyPlanNext = {
+        ...nextVariation,
+        puzzle: {
+          ...nextVariation.puzzle!,
+          hanging: { ...nextVariation.puzzle!.hanging!, orientation },
+        },
+      };
+      let resolveAnswer!: (value: { correct: boolean }) => void;
+      vi.mocked(apiPost).mockImplementationOnce(
+        () => new Promise(resolve => (resolveAnswer = resolve)) as never,
+      );
+      const run = await render(variation);
+      run.onHangingSelect(first);
+      run.onHangingSelect(second);
+
+      const status = document.querySelector<HTMLElement>('.woodpecker-board [role="status"]')!;
+      expect(status.style.top).toBe(top);
+      expect(status.style.height).toBe('12.5%');
+      const message = status.querySelector('span')!;
+      expect(message.textContent).toBe('Checking answer...');
+      expect(message.closest('.visually-hidden, [aria-hidden="true"]')).toBeNull();
+      await vi.waitFor(() => expect(document.querySelectorAll('.cg-wrap svg circle')).toHaveLength(2));
+      resolveAnswer({ correct: false });
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Not quite'));
+    },
+  );
 });

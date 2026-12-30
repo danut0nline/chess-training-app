@@ -54,6 +54,7 @@ export class DailyPlanRunPage extends PuzzleRunCore {
   hangingMarks: Key[] = [];
   hangingLastMove?: [Key, Key];
   hangingDone = false;
+  checkingVariationAnswer = false;
 
   constructor(app: App) {
     super(app);
@@ -124,6 +125,11 @@ export class DailyPlanRunPage extends PuzzleRunCore {
     const puzzle = this.next?.puzzle;
     if (!puzzle) return;
     this.board?.setShapes([]);
+    // Chessground creates its SVG drawing layer only when the board is initialized.
+    if (puzzle.hanging?.type === 'variationBlunder' && this.board && !this.board.state.drawable.visible) {
+      this.board.destroy();
+      this.board = undefined;
+    }
     if (puzzle.hanging) {
       this.session = undefined;
       this.hangingChess = new Chess(puzzle.hanging.fen);
@@ -221,6 +227,15 @@ export class DailyPlanRunPage extends PuzzleRunCore {
         movable: { free: false, color: undefined, dests: new Map() },
         selectable: { enabled: true },
         draggable: { enabled: false },
+        ...(exercise.type === 'variationBlunder'
+          ? {
+              drawable: {
+                enabled: false,
+                visible: true,
+                shapes: this.hangingMarks.map(orig => ({ orig, brush: 'blue' })),
+              },
+            }
+          : {}),
         events: { select: key => this.onHangingSelect(key) },
         animation: { enabled: true, duration: 200 },
         highlight: { lastMove: true, check: true },
@@ -335,6 +350,7 @@ export class DailyPlanRunPage extends PuzzleRunCore {
     const exercise = this.next?.puzzle?.hanging;
     if (!exercise || this.attemptSent) return;
     this.attemptSent = true;
+    this.checkingVariationAnswer = exercise.type === 'variationBlunder';
     this.feedback = undefined;
     this.redraw();
     try {
@@ -344,6 +360,7 @@ export class DailyPlanRunPage extends PuzzleRunCore {
         answer,
       });
       if (!this.isActive) return;
+      this.checkingVariationAnswer = false;
       if (result.correct) {
         if (this.next && result.plan) this.next.plan = result.plan;
         this.feedback = { kind: 'success', text: 'Correct!' };
@@ -363,6 +380,7 @@ export class DailyPlanRunPage extends PuzzleRunCore {
       this.redraw();
     } catch (err) {
       if (!this.isActive) return;
+      this.checkingVariationAnswer = false;
       this.attemptSent = false;
       this.feedback = { kind: 'danger', text: errorMessage(err) };
       if (exercise.type === 'oneMoveBlunder') {
@@ -526,6 +544,30 @@ export class DailyPlanRunPage extends PuzzleRunCore {
           )
         : undefined;
   }
+
+  protected renderBoardExtraOverlay = (): VNode | undefined => {
+    if (!this.checkingVariationAnswer) return undefined;
+    const ranks = this.boardOrientation === 'black' ? '12345678' : '87654321';
+    const row = [...ranks].findIndex(rank => !this.hangingMarks.some(key => key[1] === rank));
+    return h(
+      'div.d-flex.align-items-center.justify-content-center.text-white.rounded',
+      {
+        attrs: {
+          role: 'status',
+          'aria-live': 'polite',
+          style: `position: absolute; top: ${row * 12.5}%; left: 0; width: 100%; height: 12.5%; z-index: 14; pointer-events: none;`,
+        },
+      },
+      h(
+        'div.d-flex.align-items-center.gap-2.rounded.px-2',
+        { attrs: { style: 'height: 100%; background: rgba(0, 0, 0, 0.8);' } },
+        [
+          h('div.spinner-border.spinner-border-sm', { attrs: { 'aria-hidden': 'true' } }),
+          h('span.fw-semibold', 'Checking answer...'),
+        ],
+      ),
+    );
+  };
 
   protected renderActions = () => {
     if (this.paused || this.loading) return undefined;
