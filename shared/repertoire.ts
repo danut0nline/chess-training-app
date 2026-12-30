@@ -58,6 +58,16 @@ export interface RepertoireDecision {
   acceptedUci: string[];
 }
 
+/** A source-game decision; position identity includes side, castling and en passant. */
+export interface RepertoireOccurrence {
+  gameId: string;
+  gameUrl: string;
+  color: RepertoireColor;
+  ply: number;
+  positionKey: string;
+  playedUci: string;
+}
+
 export interface RepertoireProgress {
   decisionKey: string;
   revision: string;
