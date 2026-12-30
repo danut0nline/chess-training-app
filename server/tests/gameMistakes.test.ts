@@ -5,6 +5,7 @@ import {
   chessComUserColor,
   mistakePuzzleId,
   saveMistakePuzzles,
+  reconcileMistakePuzzles,
 } from '../gameMistakes.ts';
 import { createTestDb } from './helpers/testDb.ts';
 import type { MoveAnalysis } from '../../shared/chesscomAnalysis.ts';
@@ -115,6 +116,104 @@ describe('game mistake extraction', () => {
 });
 
 describe('saveMistakePuzzles', () => {
+  it('reconciles one user without removing another user’s shared Lichess puzzle', async () => {
+    const db = await createTestDb();
+    const source = { source: 'lichess' as const, sourceGameId: 'same', gameUrl: 'https://lichess.org/same' };
+    const puzzles = extractMistakePuzzles(
+      source,
+      [
+        makeMove({
+          ply: 1,
+          san: 'e4',
+          uci: 'e2e4',
+          fenBefore: 'fen',
+          fenAfter: 'fen',
+          classification: 'mistake',
+          bestUci: 'd2d4',
+        }),
+      ],
+      'white',
+    );
+    await saveMistakePuzzles(db, 'u1', puzzles);
+    await saveMistakePuzzles(db, 'u2', puzzles);
+    await db.transaction(tx => reconcileMistakePuzzles(tx, 'u1', source, [], Date.now()));
+    const mistakes = await db.execute('SELECT user_id FROM game_mistake_puzzles');
+    const cards = await db.execute('SELECT user_id FROM review_cards');
+    expect(mistakes.rows).toEqual([{ user_id: 'u2' }]);
+    expect(cards.rows).toEqual([{ user_id: 'u2' }]);
+    expect((await db.execute('SELECT id FROM puzzles')).rows).toHaveLength(1);
+  });
+
+  it('keeps shared classification themes still used by another user', async () => {
+    const db = await createTestDb();
+    const source = { source: 'lichess' as const, sourceGameId: 'same', gameUrl: null };
+    const extract = (classification: 'mistake' | 'blunder') =>
+      extractMistakePuzzles(
+        source,
+        [
+          makeMove({
+            ply: 1,
+            san: 'e4',
+            uci: 'e2e4',
+            fenBefore: 'fen',
+            fenAfter: 'fen',
+            classification,
+            bestUci: 'd2d4',
+          }),
+        ],
+        'white',
+      );
+    const themes = async () =>
+      (
+        await db.execute({
+          sql: `SELECT theme FROM puzzle_themes WHERE puzzle_id = ? AND theme IN ('mistake', 'blunder') ORDER BY theme`,
+          args: [extract('mistake')[0]!.puzzleId],
+        })
+      ).rows.map(row => row.theme);
+    await saveMistakePuzzles(db, 'u1', extract('mistake'));
+    await saveMistakePuzzles(db, 'u2', extract('blunder'));
+    expect(await themes()).toEqual(['blunder', 'mistake']);
+    await saveMistakePuzzles(db, 'u2', extract('mistake'));
+    expect(await themes()).toEqual(['mistake']);
+  });
+
+  it('removes generated themes from stale puzzles once no user references them', async () => {
+    const db = await createTestDb();
+    const source = { source: 'chesscom' as const, sourceGameId: 'shared', gameUrl: null };
+    const puzzles = extractMistakePuzzles(
+      source,
+      [
+        makeMove({
+          ply: 1,
+          san: 'e4',
+          uci: 'e2e4',
+          fenBefore: 'fen',
+          fenAfter: 'fen',
+          classification: 'blunder',
+          bestUci: 'd2d4',
+        }),
+      ],
+      'white',
+    );
+    const puzzleId = puzzles[0]!.puzzleId;
+    await saveMistakePuzzles(db, 'u1', puzzles);
+    await saveMistakePuzzles(db, 'u2', puzzles);
+    const themes = async () =>
+      (
+        await db.execute({
+          sql: 'SELECT theme FROM puzzle_themes WHERE puzzle_id = ? ORDER BY theme',
+          args: [puzzleId],
+        })
+      ).rows.map(row => row.theme);
+    await db.transaction(tx => reconcileMistakePuzzles(tx, 'u1', source, [], Date.now()));
+    expect(await themes()).toEqual(['blunder', 'gameMistake']);
+    await db.transaction(tx => reconcileMistakePuzzles(tx, 'u2', source, [], Date.now()));
+    expect(await themes()).toEqual([]);
+    expect(
+      (await db.execute({ sql: 'SELECT id FROM puzzles WHERE id = ?', args: [puzzleId] })).rows,
+    ).toHaveLength(1);
+  });
+
   it('inserts puzzle + review card idempotently', async () => {
     const db = await createTestDb();
     const moves: MoveAnalysis[] = [

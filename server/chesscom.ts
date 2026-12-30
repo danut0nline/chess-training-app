@@ -23,7 +23,7 @@ import type {
   SideSummary,
   GameAnalysisSummary,
 } from '../shared/chesscomAnalysis.ts';
-import { chessComUserColor, extractMistakePuzzles, saveMistakePuzzles } from './gameMistakes.ts';
+import { chessComUserColor, extractMistakePuzzles, reconcileMistakePuzzles } from './gameMistakes.ts';
 
 const MAX_IMPORT_GAMES = 500;
 const MAX_PGN_LENGTH = 20_000;
@@ -428,36 +428,6 @@ export function chesscomRoutes(deps: { db: Db }): Hono<Env> {
     const gameRow = gameRes.rows[0] as Record<string, unknown> | undefined;
     if (!gameRow) return c.json({ error: 'Game not found' }, 404);
 
-    const analyzedAt = Date.now();
-    const analysisJson = JSON.stringify({ moves: parsed.moves, summary: parsed.summary });
-    await db.execute({
-      sql: `INSERT INTO chesscom_analyses
-              (user_id, game_id, analysis_json, accuracy_white, accuracy_black, engine, depth, analyzed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (user_id, game_id) DO UPDATE SET
-              analysis_json = excluded.analysis_json,
-              accuracy_white = excluded.accuracy_white,
-              accuracy_black = excluded.accuracy_black,
-              engine = excluded.engine,
-              depth = excluded.depth,
-              analyzed_at = excluded.analyzed_at`,
-      args: [
-        user.id,
-        id,
-        analysisJson,
-        parsed.summary.accuracyWhite,
-        parsed.summary.accuracyBlack,
-        parsed.engine,
-        parsed.depth,
-        analyzedAt,
-      ],
-    });
-    await db.execute({
-      sql: `UPDATE chesscom_games SET analyzed_at = ? WHERE id = ? AND user_id = ?`,
-      args: [analyzedAt, id, user.id],
-    });
-
-    // Auto-extract the user's mistakes/blunders into review-queue puzzles.
     const gameUrl = String(gameRow.game_url);
     const isLichess = gameUrl.startsWith('https://lichess.org/');
     let username: string | null | undefined;
@@ -478,12 +448,56 @@ export function chesscomRoutes(deps: { db: Db }): Hono<Env> {
       String(gameRow.white_username),
       String(gameRow.black_username),
     );
-    if (userColor) {
-      const source = isLichess ? 'lichess' : 'chesscom';
-      const sourceGameId = isLichess ? gameUrl.split('/').filter(Boolean).pop()! : id;
-      const extracted = extractMistakePuzzles({ source, sourceGameId, gameUrl }, parsed.moves, userColor);
-      await saveMistakePuzzles(db, user.id, extracted, analyzedAt);
-    }
+    if ((body as Record<string, unknown>).forceReanalysis === true && !userColor)
+      return c.json(
+        { error: 'Cannot identify your side of this game; check your username in Settings.' },
+        400,
+      );
+
+    const analyzedAt = Date.now();
+    const analysisJson = JSON.stringify({ moves: parsed.moves, summary: parsed.summary });
+    // Serialize saves for this game and commit analysis and derived mistakes together.
+    await db.transaction(async tx => {
+      await tx.execute({
+        sql: `SELECT id FROM chesscom_games WHERE id = ? AND user_id = ? FOR UPDATE`,
+        args: [id, user.id],
+      });
+      await tx.execute({
+        sql: `INSERT INTO chesscom_analyses
+              (user_id, game_id, analysis_json, accuracy_white, accuracy_black, engine, depth, analyzed_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (user_id, game_id) DO UPDATE SET
+              analysis_json = excluded.analysis_json,
+              accuracy_white = excluded.accuracy_white,
+              accuracy_black = excluded.accuracy_black,
+              engine = excluded.engine,
+              depth = excluded.depth,
+              analyzed_at = excluded.analyzed_at`,
+        args: [
+          user.id,
+          id,
+          analysisJson,
+          parsed.summary.accuracyWhite,
+          parsed.summary.accuracyBlack,
+          parsed.engine,
+          parsed.depth,
+          analyzedAt,
+        ],
+      });
+      await tx.execute({
+        sql: `UPDATE chesscom_games SET analyzed_at = ? WHERE id = ? AND user_id = ?`,
+        args: [analyzedAt, id, user.id],
+      });
+
+      // Auto-extract the user's mistakes/blunders into review-queue puzzles.
+      if (userColor) {
+        const source: 'lichess' | 'chesscom' = isLichess ? 'lichess' : 'chesscom';
+        const sourceGameId = isLichess ? gameUrl.split('/').filter(Boolean).pop()! : id;
+        const mistakeSource = { source, sourceGameId, gameUrl };
+        const extracted = extractMistakePuzzles(mistakeSource, parsed.moves, userColor);
+        await reconcileMistakePuzzles(tx, user.id, mistakeSource, extracted, analyzedAt);
+      }
+    });
 
     const analysis: ChessComGameAnalysis = {
       gameId: id,

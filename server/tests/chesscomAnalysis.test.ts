@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { chesscomRoutes } from '../chesscom.ts';
+import { getGameMistakeReport } from '../mistakes.ts';
 import { closeDb, type Db } from '../db.ts';
 import { createSession } from '../sessions.ts';
 import { createTestDb } from './helpers/testDb.ts';
@@ -182,6 +183,137 @@ describe('chesscom analysis persistence', () => {
   afterEach(async () => {
     while (cleanups.length) await cleanups.pop()!();
   });
+
+  it.each(['chesscom', 'lichess'] as const)(
+    'reconciles %s reanalysis mistakes and retains progress for surviving puzzles',
+    async source => {
+      const db = await createTestDb();
+      cleanups.push(() => closeDb(db));
+      const app = makeApp(db);
+      const alice = await loginAs(db, 'u1', 'alice');
+      await db.execute({
+        sql: 'UPDATE users SET chess_com_username = ? WHERE id = ?',
+        args: ['Alice', 'u1'],
+      });
+      if (source === 'chesscom') {
+        await app.request('/api/chesscom/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...alice },
+          body: JSON.stringify({ games: [sampleGame] }),
+        });
+      } else {
+        await db.execute({
+          sql: `INSERT INTO chesscom_games
+              (id, user_id, game_url, pgn, end_time, time_class, rated, white_username, white_result,
+               black_username, black_result, imported_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            'local-id',
+            'u1',
+            'https://lichess.org/abc123',
+            sampleGame.pgn,
+            1,
+            'rapid',
+            1,
+            'Alice',
+            'win',
+            'Bob',
+            'lost',
+            1,
+          ],
+        });
+      }
+      const list = (await (await app.request('/api/chesscom/games', { headers: alice })).json()) as {
+        games: Array<{ id: string }>;
+      };
+      const gameId = list.games[0].id as string;
+      const side = { brilliant: 0, sharp: 0, best: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 };
+      const move = (ply: number, classification: string, bestUci: string) => ({
+        ply,
+        san: 'e4',
+        uci: 'e2e4',
+        fenBefore: 'fen',
+        fenAfter: 'fen',
+        evalCp: 0,
+        mate: null,
+        bestUci,
+        bestEvalCp: 0,
+        bestMate: null,
+        classification,
+        winLoss: 5,
+        keyMoment: true,
+      });
+      const save = (moves: ReturnType<typeof move>[]) =>
+        app.request(`/api/chesscom/games/${gameId}/analysis`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...alice },
+          body: JSON.stringify({
+            engine: 'stockfish',
+            depth: 12,
+            moves,
+            forceReanalysis: true,
+            summary: { accuracyWhite: 90, accuracyBlack: 90, white: side, black: side },
+          }),
+        });
+      expect((await save([move(1, 'mistake', 'd2d4'), move(3, 'blunder', 'g1f3')])).status).toBe(200);
+      const sourceGameId = source === 'lichess' ? 'abc123' : gameId;
+      const retained = `gm:${source}:${sourceGameId}:1`;
+      const stale = `gm:${source}:${sourceGameId}:3`;
+      await db.execute({
+        sql: 'UPDATE review_cards SET reps = 4, due_at = 123 WHERE user_id = ? AND puzzle_id = ?',
+        args: ['u1', retained],
+      });
+      expect((await save([move(1, 'blunder', 'c2c4'), move(5, 'mistake', 'e2e4')])).status).toBe(200);
+      const rows = await db.execute({
+        sql: 'SELECT ply, classification, best_uci FROM game_mistake_puzzles WHERE user_id = ? ORDER BY ply',
+        args: ['u1'],
+      });
+      expect(rows.rows).toMatchObject([
+        { ply: 1, classification: 'blunder', best_uci: 'c2c4' },
+        { ply: 5, classification: 'mistake', best_uci: 'e2e4' },
+      ]);
+      const cards = await db.execute({
+        sql: 'SELECT puzzle_id, reps, due_at FROM review_cards WHERE user_id = ? ORDER BY puzzle_id',
+        args: ['u1'],
+      });
+      expect(cards.rows).toHaveLength(2);
+      expect(cards.rows.find(r => r.puzzle_id === retained)).toMatchObject({ reps: 4, due_at: '123' });
+      expect(cards.rows.some(r => r.puzzle_id === stale)).toBe(false);
+      expect(await getGameMistakeReport(db, 'u1')).toMatchObject({ total: 2, games: 1 });
+      expect(
+        (await db.execute({ sql: 'SELECT moves FROM puzzles WHERE id = ?', args: [retained] })).rows[0],
+      ).toMatchObject({ moves: 'c2c4' });
+      expect(
+        (
+          await db.execute({
+            sql: 'SELECT theme FROM puzzle_themes WHERE puzzle_id = ? ORDER BY theme',
+            args: [retained],
+          })
+        ).rows,
+      ).toEqual([{ theme: 'blunder' }, { theme: 'gameMistake' }]);
+      await db.execute({
+        sql:
+          source === 'lichess'
+            ? 'UPDATE users SET username = ? WHERE id = ?'
+            : 'UPDATE users SET chess_com_username = ? WHERE id = ?',
+        args: [source === 'lichess' ? 'unknown' : null, 'u1'],
+      });
+      expect((await save([])).status).toBe(400);
+      expect(await getGameMistakeReport(db, 'u1')).toMatchObject({ total: 2, games: 1 });
+      await db.execute({
+        sql:
+          source === 'lichess'
+            ? 'UPDATE users SET username = ? WHERE id = ?'
+            : 'UPDATE users SET chess_com_username = ? WHERE id = ?',
+        args: ['Alice', 'u1'],
+      });
+      expect((await save([])).status).toBe(200);
+      expect(await getGameMistakeReport(db, 'u1')).toMatchObject({ total: 0, games: 0, analyzedGames: 1 });
+      expect(
+        (await db.execute({ sql: 'SELECT * FROM review_cards WHERE user_id = ?', args: ['u1'] })).rows,
+      ).toHaveLength(0);
+    },
+  );
 
   it('saves and returns analysis scoped to the owning user', async () => {
     const db = await createTestDb();

@@ -14,6 +14,7 @@ import { validateSettingsUpdate } from '../dailyPlan/validation.ts';
 import { fetchPuzzleBatch } from '../lichessPuzzleBatch.ts';
 import { waitForPendingSubmissionFlushes } from '../submissions.ts';
 import { selectPlanReviews } from '../dailyPlan/reviews.ts';
+import { reconcileMistakePuzzles } from '../gameMistakes.ts';
 
 vi.mock('../hangingExercises.ts', () => {
   let generated = 0;
@@ -1150,6 +1151,183 @@ describe('daily plan api', () => {
       args: [now, 'alice', DATE, 'p1'],
     });
     expect((await sendRetry({ ...retry, puzzleId: 'p1' })).status).toBe(409);
+  });
+
+  it('keeps planned stale game-mistake cards completable after reanalysis removes them', async () => {
+    const { app, db, cookie } = await setup();
+    const now = Date.now();
+    const source = { source: 'chesscom' as const, sourceGameId: 'game-1', gameUrl: null };
+    const planned = 'gm:chesscom:game-1:12';
+    const plannedReview = 'gm:chesscom:game-1:14';
+    const unplanned = 'gm:chesscom:game-1:16';
+    for (const [i, id] of [planned, plannedReview, unplanned].entries()) {
+      await addPuzzle(db, id, 1500, 'fork');
+      await db.execute({
+        sql: `INSERT INTO game_mistake_puzzles
+                (id, user_id, source, source_game_id, ply, classification, played_san, played_uci, best_uci, fen_before, puzzle_id, created_at)
+              VALUES (?, ?, 'chesscom', 'game-1', ?, 'blunder', 'Qh5', 'd1h5', 'a1a2', 'fen', ?, ?)`,
+        args: [`gmp-${i}`, 'alice', 12 + i * 2, id, now],
+      });
+      await addReviewCard(db, 'alice', id, now - 1000, now);
+    }
+    await db.execute({
+      sql: 'INSERT INTO users (id, username, created_at, updated_at) VALUES (?, ?, ?, ?)',
+      args: ['bob', 'Bob', now, now],
+    });
+    await addReviewCard(db, 'bob', unplanned, now - 1000, now);
+    await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    await db.execute({
+      sql: 'DELETE FROM daily_plan_items WHERE user_id = ? AND plan_date = ?',
+      args: ['alice', DATE],
+    });
+    await db.execute({
+      sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
+            VALUES (?, ?, 0, 'reviewMistake', ?), (?, ?, 1, 'review', ?)`,
+      args: ['alice', DATE, planned, 'alice', DATE, plannedReview],
+    });
+    const reanalyze = () => db.transaction(tx => reconcileMistakePuzzles(tx, 'alice', source, [], now));
+    await reanalyze();
+    const cards = async (userId = 'alice') =>
+      (
+        await db.execute({
+          sql: 'SELECT puzzle_id FROM review_cards WHERE user_id = ? ORDER BY puzzle_id',
+          args: [userId],
+        })
+      ).rows.map(row => row.puzzle_id);
+    expect(await cards()).toEqual([planned, plannedReview]);
+    expect(await cards('bob')).toEqual([unplanned]);
+    expect(
+      (await db.execute(`SELECT 1 FROM game_mistake_puzzles WHERE user_id = 'alice'`)).rows,
+    ).toHaveLength(0);
+
+    const attempt = { date: DATE, durationMs: 1000, movesPlayed: 1, moves: USER_MOVES };
+    await postJson<DailyPlanSummary>(app, cookie, '/api/daily-plan/attempts', {
+      ...attempt,
+      puzzleId: planned,
+      result: 'failed',
+      movesPlayed: 0,
+      failedAtMove: 1,
+      moves: [],
+    });
+    await db.execute({
+      sql: 'INSERT INTO daily_plans (user_id, plan_date, created_at, updated_at) VALUES (?, ?, ?, ?)',
+      args: ['alice', '2099-01-01', now, now],
+    });
+    await reanalyze();
+    expect(await cards()).toEqual([planned, plannedReview]);
+    const retried = await app.request(
+      'http://localhost/api/daily-plan/attempts',
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...attempt,
+          puzzleId: planned,
+          result: 'solved',
+          retryId: '44f9d152-278e-4ab8-bde8-23b91c62332d',
+        }),
+      }),
+    );
+    expect(retried.status).toBe(200);
+    const review = await postJson<DailyPlanSummary>(app, cookie, '/api/daily-plan/attempts', {
+      ...attempt,
+      puzzleId: plannedReview,
+      result: 'solved',
+    });
+    expect(review.counts.review).toMatchObject({ completed: 1 });
+    expect(await cards()).toEqual([]);
+    expect(await cards('bob')).toEqual([unplanned]);
+  });
+
+  it('keeps a stale game-mistake card until its last pending plan use is solved', async () => {
+    const { app, db, cookie } = await setup();
+    const now = Date.now();
+    const puzzleId = 'gm:chesscom:game-2:12';
+    const dates = [DATE, '2026-12-20'];
+    await addPuzzle(db, puzzleId, 1500, 'fork');
+    await addReviewCard(db, 'alice', puzzleId, now - 1000, now);
+    for (const date of dates) {
+      await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${date}`);
+      await db.execute({
+        sql: 'DELETE FROM daily_plan_items WHERE user_id = ? AND plan_date = ?',
+        args: ['alice', date],
+      });
+      await db.execute({
+        sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
+              VALUES (?, ?, 0, 'reviewMistake', ?)`,
+        args: ['alice', date, puzzleId],
+      });
+    }
+    const card = () =>
+      db.execute({
+        sql: 'SELECT 1 FROM review_cards WHERE user_id = ? AND puzzle_id = ?',
+        args: ['alice', puzzleId],
+      });
+    const solve = async (date: string) => {
+      await db.execute({
+        sql: 'UPDATE review_cards SET due_at = ? WHERE user_id = ? AND puzzle_id = ?',
+        args: [now - 1000, 'alice', puzzleId],
+      });
+      await postJson<DailyPlanSummary>(app, cookie, '/api/daily-plan/attempts', {
+        date,
+        puzzleId,
+        result: 'solved',
+        durationMs: 1000,
+        movesPlayed: 1,
+        moves: USER_MOVES,
+      });
+    };
+    await solve(dates[0]!);
+    expect((await card()).rows).toHaveLength(1);
+    await solve(dates[1]!);
+    expect((await card()).rows).toHaveLength(0);
+  });
+
+  it('cleans a stale game-mistake card answered on the regular review page after plan sync', async () => {
+    const { app, db, cookie } = await setup();
+    const now = Date.now();
+    const puzzleId = 'gm:chesscom:game-3:12';
+    const live = 'gm:chesscom:game-3:14';
+    await addPuzzle(db, puzzleId, 1500, 'fork');
+    await addPuzzle(db, live, 1500, 'fork');
+    await addReviewCard(db, 'alice', puzzleId, now - 1000, now);
+    await addReviewCard(db, 'alice', live, now - 1000, now);
+    await db.execute({
+      sql: `INSERT INTO game_mistake_puzzles
+              (id, user_id, source, source_game_id, ply, classification, played_san, played_uci, best_uci, fen_before, puzzle_id, created_at)
+            VALUES ('gmp-live', 'alice', 'chesscom', 'game-3', 14, 'blunder', 'Qh5', 'd1h5', 'a1a2', 'fen', ?, ?)`,
+      args: [live, now],
+    });
+    await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    await db.execute({
+      sql: 'DELETE FROM daily_plan_items WHERE user_id = ? AND plan_date = ?',
+      args: ['alice', DATE],
+    });
+    await db.execute({
+      sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
+            VALUES (?, ?, 0, 'reviewMistake', ?), (?, ?, 1, 'reviewMistake', ?)`,
+      args: ['alice', DATE, puzzleId, 'alice', DATE, live],
+    });
+    const cards = async () =>
+      (
+        await db.execute({
+          sql: 'SELECT puzzle_id FROM review_cards WHERE user_id = ? ORDER BY puzzle_id',
+          args: ['alice'],
+        })
+      ).rows.map(row => row.puzzle_id);
+    for (const id of [puzzleId, live])
+      await postJson<unknown>(app, cookie, '/api/review/attempts', {
+        puzzleId: id,
+        durationMs: 500,
+        result: 'solved',
+        movesPlayed: 1,
+        moves: USER_MOVES,
+      });
+    expect(await cards()).toEqual([puzzleId, live]);
+
+    const plan = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    expect(plan.items.filter(item => item.completed).map(item => item.puzzleId)).toEqual([puzzleId, live]);
+    expect(await cards()).toEqual([live]);
   });
 
   it('validates daily hanging answers, records completion once, and keeps answers server-side', async () => {

@@ -4,6 +4,7 @@
 import type { Config } from '../config.ts';
 import type { Db } from '../db.ts';
 import { themesForPuzzles } from '../puzzles.ts';
+import { orphanMistakeCardCleanupStatement } from '../gameMistakes.ts';
 import { parsePuzzlePayload } from '../lichessPuzzleBatch.ts';
 import type {
   DailyPlan,
@@ -132,7 +133,7 @@ const syncReviewCompletions = async (
     args: [userId, planDate, createdAt],
   });
   if (!changed.rows[0]) return;
-  await db.execute({
+  const synced = await db.execute<{ puzzle_id: string }>({
     sql: `UPDATE daily_plan_items
           SET completed_at = rc.last_reviewed_at,
               result = rc.last_result
@@ -141,9 +142,19 @@ const syncReviewCompletions = async (
             AND daily_plan_items.kind IN ('review', 'reviewMistake') AND daily_plan_items.completed_at IS NULL
             AND rc.user_id = daily_plan_items.user_id
             AND rc.puzzle_id = daily_plan_items.puzzle_id
-            AND rc.last_reviewed_at IS NOT NULL AND rc.last_reviewed_at >= ?`,
+            AND rc.last_reviewed_at IS NOT NULL AND rc.last_reviewed_at >= ?
+          RETURNING daily_plan_items.puzzle_id`,
     args: [userId, planDate, createdAt],
   });
+  // Plan items answered on the regular review page may have been the last use of a stale game-mistake card.
+  const puzzleIds = [...new Set(synced.rows.map(row => String(row.puzzle_id)))].filter(id =>
+    id.startsWith('gm:'),
+  );
+  if (puzzleIds.length)
+    await db.batch(
+      puzzleIds.map(id => orphanMistakeCardCleanupStatement(userId, id)),
+      'write',
+    );
 };
 
 const summaryFromRow = (

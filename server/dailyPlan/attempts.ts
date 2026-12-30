@@ -12,6 +12,7 @@ import { parsePuzzlePayload, upsertPlayedPuzzle } from '../lichessPuzzleBatch.ts
 import { validatePlayedMoves } from '../puzzleValidation.ts';
 import { prepareReviewAttempt, queueFailedPuzzleStatement, type SqlStatement } from '../review.ts';
 import { schedulePendingSubmissionFlush } from '../submissions.ts';
+import { orphanMistakeCardCleanupStatement } from '../gameMistakes.ts';
 import {
   ratingEventKey,
   ratingEventStatements,
@@ -77,7 +78,13 @@ const handleMistakeRetry = async (
     if (card.last_result !== 'failed')
       return { status: 409 as const, error: 'Only failed review attempts can be retried' };
     const prepared = prepareReviewAttempt(userId, card, parsed, Date.now(), retryId);
-    await tx.batch(prepared.statements, 'write');
+    await tx.batch(
+      [
+        ...prepared.statements,
+        ...(parsed.result === 'solved' ? [orphanMistakeCardCleanupStatement(userId, parsed.puzzleId)] : []),
+      ],
+      'write',
+    );
     return { status: 200 as const };
   });
   if (outcome.status !== 200) return c.json({ error: outcome.error }, outcome.status);
@@ -177,6 +184,9 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
         sql: 'UPDATE daily_plans SET updated_at = ? WHERE user_id = ? AND plan_date = ?',
         args: [now, userId, parsed.date],
       },
+      ...(kind === 'review' || parsed.result === 'solved'
+        ? [orphanMistakeCardCleanupStatement(userId, parsed.puzzleId)]
+        : []),
     ];
   } else {
     const attemptId = randomUUID();

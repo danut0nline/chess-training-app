@@ -9,6 +9,7 @@ import { puzzlesByIds, themesForPuzzles } from './puzzles.ts';
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { flushPendingSubmissions, schedulePendingSubmissionFlush, submissionSummary } from './submissions.ts';
 import { ratingEventKey, ratingEventStatements } from './rating.ts';
+import { orphanMistakeCardCleanupStatement } from './gameMistakes.ts';
 import type {
   ReviewAttemptInput,
   ReviewAttemptResult,
@@ -378,6 +379,7 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
           parsed.result === 'solved',
           now,
         )),
+        ...(parsed.result === 'solved' ? [orphanMistakeCardCleanupStatement(userId, parsed.puzzleId)] : []),
       ],
       'write',
     );
