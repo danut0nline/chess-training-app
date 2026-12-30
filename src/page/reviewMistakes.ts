@@ -5,7 +5,7 @@ import { trainingBreadcrumbs as breadcrumbs } from '../view/breadcrumbs';
 import { href } from '../view/util';
 import { apiFetch } from '../auth';
 import { errorMessage } from '../util';
-import type { GameMistakeListResponse, GameMistakePuzzle } from '../../shared/mistakes';
+import type { GameMistakeListResponse, GameMistakePuzzle, GameMistakeReport } from '../../shared/mistakes';
 
 const sourceLabel = (source: GameMistakePuzzle['source']): string =>
   source === 'chesscom' ? 'Chess.com' : 'Lichess';
@@ -14,16 +14,21 @@ const classificationLabel = (value: GameMistakePuzzle['classification']): string
   value === 'blunder' ? 'Blunder' : 'Mistake';
 
 const formatDate = (ms: number): string => new Date(ms).toLocaleString();
+const countLabel = (count: number, label: string): string => `${count} ${label}${count === 1 ? '' : 's'}`;
 
 export class ReviewMistakesPage {
   readonly app: App;
   items: GameMistakePuzzle[] = [];
   error?: string;
   loading = true;
+  report?: GameMistakeReport;
+  reportError?: string;
+  reportLoading = true;
 
   constructor(app: App) {
     this.app = app;
     void this.load();
+    void this.loadReport();
   }
 
   redraw = () => this.app.redraw(this.render());
@@ -45,6 +50,23 @@ export class ReviewMistakesPage {
     }
   };
 
+  loadReport = async () => {
+    this.reportLoading = true;
+    this.reportError = undefined;
+    this.report = undefined;
+    this.redraw();
+    try {
+      const res = await apiFetch('/api/mistakes/report');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      this.report = (await res.json()) as GameMistakeReport;
+    } catch (err) {
+      this.reportError = errorMessage(err);
+    } finally {
+      this.reportLoading = false;
+      this.redraw();
+    }
+  };
+
   render = () =>
     layout(
       this.app,
@@ -60,17 +82,19 @@ export class ReviewMistakesPage {
           ' ',
           h('a.btn.btn-outline-secondary', { attrs: href('/endpoint/review') }, 'Open Puzzle review'),
         ]),
-        this.error ? h('div.alert.alert-danger', this.error) : undefined,
+        this.renderReport(),
+        this.error ? h('div.alert.alert-danger', `Could not load saved mistakes: ${this.error}`) : undefined,
         this.renderBody(),
       ]),
     );
 
   renderBody = () => {
     if (this.loading) return h('div.m-5', h('div.spinner-border', { attrs: { role: 'status' } }));
+    if (this.error) return undefined;
     if (!this.items.length)
       return h(
         'div.alert.alert-secondary',
-        'No saved mistakes yet. Analyze your Chess.com games to auto-extract mistakes and blunders.',
+        'No saved mistakes yet. Analyze your Chess.com or Lichess games to save mistakes and blunders.',
       );
     return h('div.card', [
       h('div.card-body', [
@@ -127,6 +151,78 @@ export class ReviewMistakesPage {
               ),
             ),
           ]),
+        ),
+      ]),
+    ]);
+  };
+
+  renderReport = () => {
+    const report = this.report;
+    return h('section.card.mb-4', [
+      h('div.card-body', [
+        h('h2.h4', 'Game mistake report'),
+        h(
+          'p.text-body-secondary',
+          'Based only on saved mistakes and blunders with a best move from your analyzed Chess.com and Lichess games. Games without saved mistakes, unanalyzed moves and inaccuracies are not counted. Counts are not mistake rates; move ranges are not chess phases.',
+        ),
+        this.reportLoading
+          ? h('p', { attrs: { role: 'status' } }, 'Loading report…')
+          : this.reportError
+            ? h('div.alert.alert-danger', [
+                `Could not load game mistake report: ${this.reportError} `,
+                h('button.btn.btn-sm.btn-outline-danger', { on: { click: this.loadReport } }, 'Retry report'),
+              ])
+            : !report?.total
+              ? h(
+                  'p',
+                  'Not enough saved mistakes for a report. Analyze games to save eligible mistakes and blunders.',
+                )
+              : this.renderReportContent(report),
+      ]),
+    ]);
+  };
+
+  renderReportContent = (report: GameMistakeReport) => {
+    const top = report.areas[0]!;
+    const blunders = report.areas.reduce((sum, area) => sum + area.blunders, 0);
+    return h('div', [
+      h('p', `${report.total} saved mistakes and blunders across ${report.games} affected games.`),
+      report.games < 2
+        ? h('p', 'Only one affected game is represented; findings are preliminary, not recurring patterns.')
+        : undefined,
+      h('p', 'Ranges ranked by saved count, then blunders; equal counts use the earlier range first.'),
+      h(
+        'ol',
+        report.areas.map(area => {
+          const example = area.example;
+          const moveNumber = Math.ceil(example.ply / 2);
+          return h('li', { key: area.startMove }, [
+            `Moves ${area.startMove}–${area.endMove}: ${countLabel(area.mistakes, 'mistake')}, ${countLabel(area.blunders, 'blunder')} in ${countLabel(area.games, 'affected game')}. `,
+            `Example: ${sourceLabel(example.source)} move ${moveNumber}${example.ply % 2 === 0 ? ' (Black)' : ' (White)'}, ${example.playedSan} (${classificationLabel(example.classification).toLowerCase()})`,
+            example.bestUci ? `; best ${example.bestUci}` : '',
+            example.gameUrl
+              ? h(
+                  'a',
+                  { attrs: { href: example.gameUrl, target: '_blank', rel: 'noopener noreferrer' } },
+                  ' — open game',
+                )
+              : '',
+            '.',
+          ]);
+        }),
+      ),
+      h('h3.h5', 'Suggested actions'),
+      h('ul', [
+        h(
+          'li',
+          `Review saved positions from moves ${top.startMove}–${top.endMove}; compare your move with the suggested move before replaying the game.`,
+        ),
+        blunders
+          ? h('li', 'For saved blunders, check forcing replies and undefended pieces before choosing a move.')
+          : undefined,
+        h(
+          'li',
+          'Analyze more games and revisit this report; saved positions alone cannot show how often mistakes occur.',
         ),
       ]),
     ]);
