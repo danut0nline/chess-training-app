@@ -40,12 +40,14 @@ describe('opening training decisions', () => {
     expect(queue.map(item => item.decision.key)).toEqual([d!.key, b!.key, a!.key]);
   });
 
-  it('keeps progress for unchanged decisions but treats edited notes as new', () => {
+  it('preserves progress through note edits but resets changed choices', () => {
     const original = trainingDecisions([study('1. e4 { Note } e5 2. Nf3')]);
     const changed = trainingDecisions([study('1. e4 { Changed } e5 2. Nf3')]);
     expect(changed[0]!.key).toBe(original[0]!.key);
-    expect(changed[0]!.signature).not.toBe(original[0]!.signature);
+    expect(changed[0]!.signature).toBe(original[0]!.signature);
     expect(changed[1]!.signature).toBe(original[1]!.signature);
+    const changedMoves = trainingDecisions([study('1. e4 (1. d4) e5 2. Nf3')]);
+    expect(changedMoves[0]!.signature).not.toBe(original[0]!.signature);
   });
 
   it('keeps analyzed deviations distinct from verified mistakes and overdue reviews', () => {
@@ -81,7 +83,7 @@ describe('opening training decisions', () => {
     expect(root.choices[0]!.children.map(child => child.uci)).toEqual(['e7e5', 'c7c5']);
     const signature = root.signature;
     first.chapters[1]!.root.children[0]!.comments.push('Edited');
-    expect(trainingDecisions([first])[0]!.signature).not.toBe(signature);
+    expect(trainingDecisions([first])[0]!.signature).toBe(signature);
   });
 
   it('continues past ten decisions without imposing a daily limit', () => {

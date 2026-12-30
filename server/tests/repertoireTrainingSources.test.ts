@@ -1,6 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { analyzedMistakes, sourceOf } from '../repertoireTrainingSources.ts';
+import {
+  analyzedMistakes,
+  outstandingOccurrences,
+  sourceIdentity,
+  sourceOf,
+} from '../repertoireTrainingSources.ts';
 
 describe('opening game source links', () => {
   it('only exposes trusted HTTPS game origins and never returns analyzed moves', () => {
@@ -44,5 +49,20 @@ describe('opening game source links', () => {
       ).size,
     ).toBe(0);
     expect(analyzedMistakes([{ ...occurrence, evidence: '{' }], occurrence.decisionKey).size).toBe(0);
+  });
+
+  it('acknowledges exact game, analysis version, and decision without hiding later analyses', () => {
+    const occurrence = {
+      gameId: 'game',
+      analysisVersion: 'first',
+      decisionKey: 'white|position',
+      kind: 'mistake' as const,
+      evidence: '{}',
+    };
+    const changed = { ...occurrence, analysisVersion: 'second' };
+    const anotherDecision = { ...occurrence, decisionKey: 'white|other' };
+    expect(
+      outstandingOccurrences([occurrence, changed, anotherDecision], new Set([sourceIdentity(occurrence)])),
+    ).toEqual([changed, anotherDecision]);
   });
 });

@@ -46,6 +46,13 @@ describe('opening training grading', () => {
     await expect(submitOpeningTask(service, task.attemptId, 'e2e4')).rejects.toThrow('already completed');
     const rows = await db.execute('SELECT repetitions FROM repertoire_progress');
     expect(rows.rows[0]!.repetitions).toBe(1);
+    const review = (await nextOpeningTask(service, 'white', new Set(), new Set(), 86401001))!;
+    expect(review.priority).toBe('review');
+    const second = await submitOpeningTask(service, review.attemptId, 'e2e4', 86401001);
+    expect(second.dueAt).toBe(86401001 + 6 * 86400000);
+    expect((await db.execute('SELECT repetitions FROM repertoire_progress')).rows[0]!.repetitions).toBe(2);
+    for (const table of ['review_cards', 'lichess_submissions', 'app_rating_events'])
+      expect((await db.execute(`SELECT * FROM ${table}`)).rows).toHaveLength(0);
   });
 
   it('records hints on the server and rejects invalid moves without grading', async () => {
@@ -108,5 +115,16 @@ describe('opening training grading', () => {
     const result = await submitOpeningTask(service, second.attemptId, 'e2e4', 1000);
     expect(result.usedHint).toBe(true);
     expect((await submitOpeningTask(service, second.attemptId, 'e2e4', 2000)).usedHint).toBe(true);
+  });
+
+  it('invalidates an attempt after a note edit without erasing learned progress', async () => {
+    const { db, service, change } = await setup();
+    const task = (await nextOpeningTask(service, 'white', new Set(), new Set(), 100))!;
+    await submitOpeningTask(service, task.attemptId, 'e2e4', 1000);
+    change('1. e4 { changed } (1. d4 { alternative } d5) e5 2. Nf3');
+    await expect(submitOpeningTask(service, task.attemptId, 'e2e4', 2000)).rejects.toThrow('study changed');
+    const next = (await nextOpeningTask(service, 'white', new Set(), new Set(), 2000))!;
+    expect(next.decisionKey).not.toBe(task.decisionKey);
+    expect((await db.execute('SELECT repetitions FROM repertoire_progress')).rows[0]!.repetitions).toBe(1);
   });
 });

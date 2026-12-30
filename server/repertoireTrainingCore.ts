@@ -79,11 +79,7 @@ export function trainingDecisions(studies: RepertoireStudy[]): TrainingDecision[
   }
   return [...grouped.values()].map(decision => ({
     ...decision,
-    signature: digest(
-      decision.choices
-        .map(choice => [choice.uci, choice.leadingComments, choice.comments])
-        .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-    ),
+    signature: digest(decision.choices.map(choice => choice.uci).sort()),
   }));
 }
 

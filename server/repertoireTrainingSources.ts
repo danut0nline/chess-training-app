@@ -8,6 +8,17 @@ export interface TrainingOccurrence {
   evidence: string;
 }
 
+export const sourceIdentity = (
+  source: Pick<TrainingOccurrence, 'gameId' | 'analysisVersion' | 'decisionKey'>,
+) => JSON.stringify([source.gameId, source.analysisVersion, source.decisionKey]);
+
+export function outstandingOccurrences(
+  occurrences: TrainingOccurrence[],
+  acknowledged: ReadonlySet<string>,
+): TrainingOccurrence[] {
+  return occurrences.filter(occurrence => !acknowledged.has(sourceIdentity(occurrence)));
+}
+
 export function analyzedMistakes(occurrences: TrainingOccurrence[], decisionKey: string): Set<string> {
   const moves = new Set<string>();
   for (const occurrence of occurrences) {
