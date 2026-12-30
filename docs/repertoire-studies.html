@@ -59,6 +59,8 @@
       app-owned notes can be updated after a move changes; edited human text is never replaced. Each write
       requires preflight and complete readback. A pending, failed, or conflicting publication is reported as
       incomplete; inspect or reconcile the operation before retrying. Notes are not kept in a local mirror.
+      Coverage is best-effort: do not assume every move has a generated note until the maintenance status
+      reports completion.
     </p>
     <p>
       In opening training, notes are hidden until a hint or an incorrect legal move. Saved alternatives are
@@ -235,9 +237,9 @@
       publication receipts, and progress/settings contracts for #199, #198, #200, and #202. A position key
       keeps board, side to move, castling rights, and legal en-passant state. Decisions reference current
       revisions and accepted legal UCI alternatives. <code>buildRepertoire</code> returns transient source
-      occurrences with game, color, ply, position and played move for downstream processing. Generation does
-      not schedule training, process new games incrementally, generate comprehensive move notes, or add Daily
-      plan behavior.
+      occurrences with game, color, ply, position and played move for downstream processing. Generation itself
+      does not schedule training, process new games incrementally, or generate comprehensive move notes. The
+      optional Daily plan integration uses the separate training references described below.
     </p>
     <p>
       Defaults: 15 full moves, 5% opponent frequency, initial 100 analyzed games, Daily plan off, and 10 daily
@@ -274,6 +276,21 @@
       repertoire. The source study link opens on Lichess; guarded publication history and undo remain on the
       repertoire overview.
     </p>
+    <h2>Optional Daily plan integration</h2>
+    <p>
+      Daily opening training is off by default. After a successful repertoire generation, open Daily plan
+      settings to enable it; the default is 10 tasks, bounded from 0 to 50. The plan selects analyzed game
+      mistakes first, then due reviews, then unstudied study decisions. An empty queue stays empty. Standalone
+      opening training retains its full backlog and existing ordering.
+    </p>
+    <p>
+      A started plan stores only the study ID, chapter ID, decision/position key, revision, signature, and
+      trainer-attempt reference. It does not copy moves, PGN, comments, or a tree. The trainer rereads current
+      Lichess content when a task begins and rejects stale revisions; use the explicit refresh action to
+      replace a changed task, or skip it if the current study is unavailable. Opening service failures are
+      shown separately and do not erase other daily sections. Daily opening results use the trainer's
+      existing schedule and do not create puzzle submissions or puzzle-rating events.
+    </p>
     <h2>Generating a repertoire</h2>
     <p>
       Create both dedicated studies, then select <strong>Generate repertoire</strong>. The server selects up
@@ -303,7 +320,7 @@
       thresholds may exceed the 20 returned explorer moves; such coverage is incomplete.
     </p>
     <p>
-      Generation imports one dedicated chapter per color and thereafter merges additions into that chapter. A
+      Generation imports one dedicated chapter per color and thereafter merges additions into that chapter.
       When initial generation contains a verified repair, it first publishes the unrepaired baseline and then
       applies a guarded update, so undo can restore the original move. If the first write cannot be confirmed,
       reconcile it and regenerate before repairs are applied. A verified correction replaces an existing

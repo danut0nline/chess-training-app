@@ -11,6 +11,7 @@ import type {
   DailyPlanCounts,
   DailyPlanItem,
   DailyPlanKind,
+  DailyPlanOpeningReference,
   DailyPlanResult,
   DailyPlanSectionCount,
   DailyPlanSummary,
@@ -19,6 +20,8 @@ import type {
 import { parseHangType } from '../internal.ts';
 import { ensurePlan } from './generation.ts';
 import { getPlan, getSettings } from './store.ts';
+import { hasGeneratedRepertoire } from './store.ts';
+import { openingReference } from './openings.ts';
 import type { PlanError } from './types.ts';
 
 export const parseKind = (value: unknown): DailyPlanKind =>
@@ -34,9 +37,12 @@ export const parseKind = (value: unknown): DailyPlanKind =>
             ? 'hanging'
             : value === 'endgame'
               ? 'endgame'
+              : value === 'opening'
+                ? 'opening'
               : 'rating';
 
-const parseResult = (value: unknown): DailyPlanResult => (value === 'solved' ? 'solved' : 'failed');
+const parseResult = (value: unknown): DailyPlanResult =>
+  value === 'solved' ? 'solved' : value === 'skipped' ? 'skipped' : 'failed';
 
 const sectionCount = (items: DailyPlanItem[], kind: DailyPlanKind) => {
   const matching = items.filter(item => item.kind === kind);
@@ -60,6 +66,7 @@ const countItems = (items: DailyPlanItem[]): DailyPlanCounts => ({
   blind: sectionCount(items, 'blind'),
   hanging: sectionCount(items, 'hanging'),
   endgame: sectionCount(items, 'endgame'),
+  opening: sectionCount(items, 'opening'),
 });
 
 const emptySection = (): DailyPlanSectionCount => ({ total: 0, completed: 0, solved: 0, failed: 0 });
@@ -90,6 +97,7 @@ const countPlanItems = async (db: Db, userId: string, planDate: string): Promise
     blind: emptySection(),
     hanging: emptySection(),
     endgame: emptySection(),
+    opening: emptySection(),
   };
   for (const row of res.rows) {
     const kind = parseKind(row.kind);
@@ -162,6 +170,7 @@ const summaryFromRow = (
   planDate: string,
   counts: DailyPlanCounts,
   error: PlanError,
+  openingAvailable: boolean,
 ): DailyPlanSummary => ({
   date: planDate,
   sessionId: String(plan.session_id),
@@ -171,6 +180,13 @@ const summaryFromRow = (
   ...(plan.rating_max == null ? {} : { ratingMax: Number(plan.rating_max) }),
   ...(error.randomError === undefined ? {} : { randomError: error.randomError }),
   needsReconnect: error.needsReconnect,
+  openingAvailable,
+  openingIncluded: Number(plan.opening_enabled ?? 0) !== 0,
+  ...((error.openingError ?? (plan.opening_error == null ? undefined : String(plan.opening_error))) === undefined
+    ? {}
+    : {
+        openingError: error.openingError ?? String(plan.opening_error),
+      }),
   counts,
 });
 
@@ -183,6 +199,9 @@ export const summaryOf = (plan: DailyPlan): DailyPlanSummary => ({
   ...(plan.ratingMax === undefined ? {} : { ratingMax: plan.ratingMax }),
   ...(plan.randomError === undefined ? {} : { randomError: plan.randomError }),
   needsReconnect: plan.needsReconnect,
+  openingAvailable: plan.openingAvailable,
+  openingIncluded: plan.openingIncluded,
+  ...(plan.openingError === undefined ? {} : { openingError: plan.openingError }),
   counts: plan.counts,
 });
 
@@ -202,24 +221,36 @@ export const loadPlan = async (
   await syncReviewCompletions(db, userId, planDate, createdAt);
 
   const settingsPromise = getSettings(db, userId);
+  const openingAvailablePromise = hasGeneratedRepertoire(db, userId);
   const res = await db.execute({
     sql: `SELECT i.position, i.kind, i.puzzle_id, i.puzzle_payload, i.completed_at, i.result,
+                 o.decision_key, o.color, o.study_id, o.chapter_id, o.study_revision,
+                 o.decision_signature, o.priority,
                  COALESCE(p.rating, h.puzzle_rating) AS item_rating, h.type AS hanging_type
           FROM daily_plan_items i LEFT JOIN puzzles p ON p.id = i.puzzle_id
           LEFT JOIN daily_plan_hanging_exercises h
             ON h.id = i.puzzle_id AND h.user_id = i.user_id AND h.plan_date = i.plan_date
+          LEFT JOIN daily_plan_openings o
+            ON o.user_id=i.user_id AND o.plan_date=i.plan_date AND o.position=i.position
           WHERE i.user_id = ? AND i.plan_date = ?
           ORDER BY i.position`,
     args: [userId, planDate],
   });
   // Fallback theme lookup for legacy/review items without payload.
   const needsThemeLookup = res.rows
-    .filter(row => row.puzzle_payload == null && row.kind !== 'hanging' && row.kind !== 'endgame')
+    .filter(
+      row =>
+        row.puzzle_payload == null &&
+        row.kind !== 'hanging' &&
+        row.kind !== 'endgame' &&
+        row.kind !== 'opening',
+    )
     .map(row => String(row.puzzle_id));
   const themes = needsThemeLookup.length
     ? await themesForPuzzles(db, needsThemeLookup)
     : new Map<string, string[]>();
   const settings = await settingsPromise;
+  const openingAvailable = await openingAvailablePromise;
   const items: DailyPlanItem[] = res.rows.map(row => {
     const puzzleId = String(row.puzzle_id);
     const payload = parsePuzzlePayload(row.puzzle_payload == null ? undefined : String(row.puzzle_payload));
@@ -228,6 +259,9 @@ export const loadPlan = async (
       kind: parseKind(row.kind),
       puzzleId,
       ...(row.hanging_type == null ? {} : { hangingType: parseHangType(row.hanging_type) }),
+      ...(row.decision_key == null
+        ? {}
+        : { opening: openingReference(row as Record<string, unknown>) as DailyPlanOpeningReference }),
       rating: payload?.rating ?? (row.item_rating == null ? 0 : Number(row.item_rating)),
       themes: payload?.themes ?? themes.get(puzzleId) ?? [],
       completed: row.completed_at != null,
@@ -236,7 +270,7 @@ export const loadPlan = async (
     };
   });
   return {
-    ...summaryFromRow(plan, planDate, countItems(items), error),
+    ...summaryFromRow(plan, planDate, countItems(items), error, openingAvailable),
     ...(plan.mistake_explanation == null
       ? {}
       : { mistakeExplanation: JSON.parse(String(plan.mistake_explanation)) as MistakePlanExplanation }),
@@ -268,5 +302,11 @@ export const loadSummaryFor = async (
   const plan = await getPlan(db, userId, planDate);
   if (!plan) throw new Error('Daily plan missing');
   await syncReviewCompletions(db, userId, planDate, Number(plan.created_at));
-  return summaryFromRow(plan, planDate, await countPlanItems(db, userId, planDate), error);
+  return summaryFromRow(
+    plan,
+    planDate,
+    await countPlanItems(db, userId, planDate),
+    error,
+    await hasGeneratedRepertoire(db, userId),
+  );
 };

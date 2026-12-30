@@ -1,4 +1,4 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -31,11 +31,51 @@
       </li>
       <li>The weekly endgame retains its existing weekly completion behavior.</li>
       <li>
+        Optional opening repertoire training is off by default. After generating a repertoire, enable it in
+        <strong>Plan settings</strong>. It selects up to 10 current tasks by default, bounded from 0 to 50:
+        analyzed game mistakes, due reviews, then unstudied decisions. Standalone opening training still
+        works through its full backlog.
+      </li>
+      <li>
+        Daily opening items store study/chapter/decision/revision references only. The trainer reads current
+        Lichess study content when you begin; a direct study edit or deletion makes the task stale rather than
+        grading an old move. Choose <strong>Refresh stale opening</strong> explicitly to replace it, or skip
+        it if current study content is unavailable.
+      </li>
+      <li>
+        Opening training uses the existing server-graded review schedule and does not submit a Lichess puzzle
+        result or change puzzle ratings. Hints and incorrect legal moves reveal current study notes; notes are
+        never shown in advance. A service failure is shown separately from unrelated daily sections.
+      </li>
+      <li>
         A runner from an older session cannot submit results to the new session. Return to Daily plan and
         refresh when a session-change message appears.
       </li>
     </ul>
+    <h2>Opening setup and safety</h2>
+    <p>
+      Generate the opening repertoire from the latest 100 analyzed games already imported across Lichess and
+      Chess.com. Generation is bounded to 400 nodes and eight branches per color, 40 public explorer lookups
+      shared across both colors, and a 25-second generation deadline. The study service also enforces a
+      512 KiB PGN limit and Lichess's 64-chapter limit. Stored engine analysis, not popularity, must prove a
+      player-move repair; sparse or unsupported positions remain unresolved.
+    </p>
+    <p>
+      Automatic repair is guarded by current study revisions, durable receipts, full readback, and an undo
+      snapshot. Undo is allowed only while the published revision is still current. A pending, failed, or
+      conflicting operation requires review or reconciliation; the app does not blindly repeat uncertain
+      writes. Direct Lichess edits remain authoritative.
+    </p>
+    <p>
+      Study access is requested only after the player chooses to connect/reconnect and grant
+      <code>study:read</code> and <code>study:write</code>. Tokens stay encrypted on the server. Generated move
+      notes are best-effort factual explanations, not engine evaluations; annotation maintenance may report
+      incomplete chapters. No private study content is sent to commentary services.
+    </p>
     <h2>Deployment</h2>
-    <p>Apply migration <code>0014_daily_plan_sessions</code> before using this feature.</p>
+    <p>
+      Apply <code>0014_daily_plan_sessions</code> for session history and
+      <code>0019_daily_plan_openings</code> for optional daily opening tasks.
+    </p>
   </body>
 </html>

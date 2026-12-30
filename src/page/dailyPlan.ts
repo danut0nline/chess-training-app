@@ -3,6 +3,7 @@ import page from 'page';
 import { App } from '../app';
 import { apiUrl } from '../auth';
 import layout from '../view/layout';
+import { href } from '../view/util';
 import { trainingBreadcrumbs as breadcrumbs } from '../view/breadcrumbs';
 import { errorMessage } from '../util';
 import { apiGet, apiPost } from '../dailyPlan/api';
@@ -23,6 +24,7 @@ const SETTINGS_ROWS: { key: keyof DailyPlanSettings; label: string; help: string
   { key: 'calculation', label: 'Full calculation', help: 'Puzzles with the complete-calculation timer.' },
   { key: 'blind', label: 'Blind tactics', help: 'Game-backed puzzles with hidden moves.' },
   { key: 'hanging', label: 'Hanging pieces', help: 'Exercises to spot and punish hanging pieces.' },
+  { key: 'openingCount', label: 'Daily opening tasks', help: 'Maximum current mistakes, due reviews, then unstudied decisions (0–50).' },
 ];
 
 const ENDGAME_FAMILY_GROUPS = [3, 4, 5, 6, 7].map(pieceCount => ({
@@ -151,6 +153,16 @@ export class DailyPlanPage {
     this.settingsNotice = undefined;
   };
 
+  updateOpeningEnabled = (event: Event) => {
+    if (!this.settings) return;
+    this.settings = {
+      ...this.settings,
+      openingEnabled: (event.target as HTMLInputElement).checked,
+    };
+    this.settingsError = undefined;
+    this.settingsNotice = undefined;
+  };
+
   saveSettings = async () => {
     if (!this.plan || !this.settings) return;
     this.savingSettings = true;
@@ -197,6 +209,12 @@ export class DailyPlanPage {
     const pct = counts.total ? Math.round((counts.completed / counts.total) * 100) : 0;
     return h('div', [
       this.renderStatus(plan),
+      plan.openingError
+        ? h(
+            'div.alert.alert-warning',
+            `Opening training could not fully refresh: ${plan.openingError} Other daily sections remain available.`,
+          )
+        : undefined,
       h('div.card.mb-4', [
         h('div.card-body', [
           h('div.d-flex.flex-wrap.justify-content-between.align-items-center.gap-2.mb-2', [
@@ -212,6 +230,14 @@ export class DailyPlanPage {
             'p.mb-3',
             `${counts.completed} of ${counts.total} tasks complete · ${counts.solved} solved · ${counts.failed} failed · ${formatPercent(accuracy)} accuracy`,
           ),
+          plan.openingIncluded
+            ? h(
+                'p.mb-3',
+                counts.opening.total
+                  ? `Opening repertoire: ${counts.opening.completed} of ${counts.opening.total} complete.`
+                  : 'Opening repertoire: no current mistakes, due reviews, or unstudied decisions are available.',
+              )
+            : undefined,
           plan.mistakeExplanation
             ? h('div.alert.alert-light', [
                 h('h3.h6', 'Game mistake review selection'),
@@ -405,6 +431,34 @@ export class DailyPlanPage {
           ),
         ),
         h('hr.my-4'),
+        h('h3.h5', 'Opening repertoire'),
+        h(
+          'p.text-body-secondary',
+          'Uses current Lichess study content. Daily tasks are references, not copied lines; a changed study requires an explicit refresh.',
+        ),
+        !plan.openingAvailable && !this.settings?.openingEnabled
+          ? h('p.form-text', [
+              'Generate your repertoire before enabling daily opening training. ',
+              h('a', { attrs: href('/endpoint/repertoire') }, 'Open repertoire setup'),
+              '.',
+            ])
+          : undefined,
+        h('div.form-check.mb-3', [
+          h('input.form-check-input', {
+            attrs: {
+              id: 'daily-plan-opening-enabled',
+              type: 'checkbox',
+              checked: this.settings?.openingEnabled ?? plan.settings.openingEnabled,
+              ...(!plan.openingAvailable && !this.settings?.openingEnabled ? { disabled: 'disabled' } : {}),
+            },
+            on: { change: this.updateOpeningEnabled },
+          }),
+          h(
+            'label.form-check-label.fw-semibold',
+            { attrs: { for: 'daily-plan-opening-enabled' } },
+            'Include opening repertoire training',
+          ),
+        ]),
         h('h3.h5', 'Weekly endgame'),
         h(
           'p.text-body-secondary',

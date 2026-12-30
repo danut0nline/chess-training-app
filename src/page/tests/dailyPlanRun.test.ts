@@ -27,6 +27,7 @@ const counts: DailyPlanCounts = {
   blind: { total: 5, completed: 0, solved: 0, failed: 0 },
   hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
   endgame: { total: 0, completed: 0, solved: 0, failed: 0 },
+  opening: { total: 0, completed: 0, solved: 0, failed: 0 },
 };
 
 const summary: DailyPlanSummary = {
@@ -36,6 +37,8 @@ const summary: DailyPlanSummary = {
   ratingMin: 1400,
   ratingMax: 1600,
   needsReconnect: false,
+  openingAvailable: true,
+  openingIncluded: false,
   counts,
 };
 
@@ -139,6 +142,7 @@ const done: DailyPlanNext = {
       blind: { total: 5, completed: 5, solved: 5, failed: 0 },
       hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
       endgame: { total: 0, completed: 0, solved: 0, failed: 0 },
+      opening: { total: 0, completed: 0, solved: 0, failed: 0 },
     },
   },
 };
@@ -244,6 +248,39 @@ describe('DailyPlanRunPage', () => {
     await vi.waitFor(() =>
       expect(page).toHaveBeenCalledWith(
         `/endpoint/endgame/runs/${encodeURIComponent(challengeId)}?dailyPlanDate=${encodeURIComponent(run.planDate)}`,
+      ),
+    );
+  });
+
+  it('routes opening tasks into the repertoire trainer with the current plan session', async () => {
+    vi.mocked(apiGet).mockImplementation(
+      async (path: string) =>
+        (path === '/submissions'
+          ? undefined
+          : {
+              done: false,
+              plan: { ...summary, sessionId: 'session-1' },
+              opening: {
+                attemptId: 'opening-1',
+                decisionKey: 'white|root',
+                color: 'white',
+                fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+                studyId: 'study001',
+                chapterId: 'chapter1',
+                priority: 'new',
+                remaining: 1,
+                sources: [],
+                position: 0,
+                index: 1,
+                total: 1,
+              },
+            }) as never,
+    );
+
+    const run = new DailyPlanRunPage(app());
+    await vi.waitFor(() =>
+      expect(page).toHaveBeenCalledWith(
+        `/endpoint/repertoire/run?dailyPlanDate=${encodeURIComponent(run.planDate)}&sessionId=session-1`,
       ),
     );
   });

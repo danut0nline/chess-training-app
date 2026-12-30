@@ -3,6 +3,7 @@
 import type { HangingExercise, HangingExerciseType } from './hanging';
 import type { PuzzleAttemptInput, PuzzleResult, PuzzleRunItem, SectionCount } from './puzzle';
 import type { EndgameObjective, EndgameSide, GeneratedMaterialFamily } from './endgame';
+import type { OpeningPriority, OpeningSource, OpeningTask } from './repertoireTraining';
 
 export type DailyPlanKind =
   | 'review'
@@ -11,8 +12,9 @@ export type DailyPlanKind =
   | 'calculation'
   | 'blind'
   | 'hanging'
-  | 'endgame';
-export type DailyPlanResult = PuzzleResult;
+  | 'endgame'
+  | 'opening';
+export type DailyPlanResult = PuzzleResult | 'skipped';
 export type DailyPlanMode = 'normal' | 'completeCalculation';
 
 export type DailyPlanSectionCount = SectionCount;
@@ -25,6 +27,7 @@ export interface DailyPlanCounts extends SectionCount {
   blind: DailyPlanSectionCount;
   hanging: DailyPlanSectionCount;
   endgame: DailyPlanSectionCount;
+  opening: DailyPlanSectionCount;
 }
 
 export interface DailyPlanSettings {
@@ -38,6 +41,8 @@ export interface DailyPlanSettings {
   endgameMaterialFamily: GeneratedMaterialFamily;
   endgameSide: EndgameSide;
   endgameObjective: EndgameObjective;
+  openingEnabled: boolean;
+  openingCount: number;
 }
 
 export interface DailyPlanSummary {
@@ -49,6 +54,9 @@ export interface DailyPlanSummary {
   ratingMax?: number;
   randomError?: string;
   needsReconnect: boolean;
+  openingAvailable: boolean;
+  openingIncluded: boolean;
+  openingError?: string;
   counts: DailyPlanCounts;
 }
 
@@ -77,6 +85,31 @@ export interface DailyPlanItem {
   completed: boolean;
   result?: DailyPlanResult;
   completedAt?: number;
+  opening?: DailyPlanOpeningReference;
+}
+
+export interface DailyPlanOpeningReference {
+  decisionKey: string;
+  color: 'white' | 'black';
+  studyId: string;
+  chapterId: string;
+  studyRevision: string;
+  decisionSignature: string;
+  priority: OpeningPriority;
+}
+
+export interface DailyPlanOpeningRun extends OpeningTask {
+  position: number;
+  index: number;
+  total: number;
+}
+
+export interface DailyPlanOpeningNext {
+  task: DailyPlanOpeningRun | null;
+  plan: DailyPlanSummary;
+  error?: string;
+  processingWarning?: string;
+  unresolved?: OpeningSource[];
 }
 
 export interface DailyPlan extends DailyPlanSummary {
@@ -99,6 +132,7 @@ export interface DailyPlanNext {
   done: boolean;
   plan: DailyPlanSummary;
   puzzle?: DailyPlanRunPuzzle;
+  opening?: DailyPlanOpeningRun;
   endgame?: {
     challengeId: string;
     position: number;
@@ -126,12 +160,15 @@ export const DEFAULT_DAILY_PLAN_SETTINGS: DailyPlanSettings = {
   calculation: DAILY_PLAN_RANDOM_COUNT,
   blind: DAILY_PLAN_RANDOM_COUNT,
   hanging: DAILY_PLAN_RANDOM_COUNT,
+  openingEnabled: false,
+  openingCount: 10,
   endgameEnabled: true,
   endgameMaterialFamily: 'KPvK',
   endgameSide: 'white',
   endgameObjective: 'win',
 };
 export const DAILY_PLAN_SETTING_MAX = 50;
+export const DAILY_PLAN_OPENING_MAX = DAILY_PLAN_SETTING_MAX;
 export const DAILY_PLAN_BAND = 100;
 
 export const localPlanDate = (date = new Date()): string => {

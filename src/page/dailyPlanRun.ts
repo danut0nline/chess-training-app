@@ -42,7 +42,9 @@ const kindLabel = (kind: DailyPlanKind): string =>
             ? 'Blind tactics'
             : kind === 'endgame'
               ? 'Weekly endgame'
-              : 'Hanging pieces';
+              : kind === 'opening'
+                ? 'Opening repertoire'
+                : 'Hanging pieces';
 
 export class DailyPlanRunPage extends PuzzleRunCore {
   planDate = localPlanDate();
@@ -108,6 +110,12 @@ export class DailyPlanRunPage extends PuzzleRunCore {
       );
       if (!this.isActive) return;
       this.next = next;
+      if (next.opening) {
+        const query = new URLSearchParams({ dailyPlanDate: this.planDate });
+        if (next.plan.sessionId) query.set('sessionId', next.plan.sessionId);
+        page(`/endpoint/repertoire/run?${query.toString()}`);
+        return;
+      }
       if (next.endgame) {
         page(
           `/endpoint/endgame/runs/${encodeURIComponent(next.endgame.challengeId)}?dailyPlanDate=${encodeURIComponent(this.planDate)}`,

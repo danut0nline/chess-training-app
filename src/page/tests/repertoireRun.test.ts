@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { attributesModule, classModule, eventListenersModule, h, init, type VNode } from 'snabbdom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import page from 'page';
 import type { Config } from '@lichess-org/chessground/config';
 import type { App } from '../../app';
 import { apiFetch } from '../../auth';
+import { apiGet as dailyPlanGet, apiPost as dailyPlanPost } from '../../dailyPlan/api';
 import { RepertoireRunPage } from '../repertoireRun';
 
 const ground = vi.hoisted(() => ({ config: undefined as Config | undefined, destroy: vi.fn() }));
@@ -19,8 +21,10 @@ vi.mock('@lichess-org/chessground', () => ({
   },
 }));
 vi.mock('../../auth', () => ({ apiFetch: vi.fn(), apiUrl: (path: string) => path }));
+vi.mock('page', () => ({ default: vi.fn() }));
+vi.mock('../../dailyPlan/api', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
 
-const mount = () => {
+const mount = (date?: string, sessionId?: string) => {
   document.body.innerHTML = '<div id="app"></div>';
   const patch = init([attributesModule, eventListenersModule, classModule]);
   let tree: VNode | Element = document.getElementById('app')!;
@@ -30,9 +34,9 @@ const mount = () => {
       tree = patch(tree, next);
     },
   } as unknown as App;
-  const page = new RepertoireRunPage(app);
-  page.redraw();
-  return { app, page };
+  const runPage = new RepertoireRunPage(app, date, sessionId);
+  runPage.redraw();
+  return { app, page: runPage };
 };
 
 const button = (label: string) =>
@@ -117,6 +121,57 @@ describe('opening training page', () => {
         fen: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
         opponentSan: null,
         moves: [{ san: 'e5', notes: ['Secret note'] }],
+      });
+
+      it('uses the same hint-only disclosure in a daily run and returns to the daily plan', async () => {
+        vi.mocked(apiFetch).mockResolvedValue(
+          Response.json({ pending: 0, games: [], ineligible: 0, ineligibleGames: [] }),
+        );
+        vi.mocked(dailyPlanGet).mockResolvedValue({
+          task: {
+            attemptId: 'daily-opening-1',
+            decisionKey: 'white|root',
+            color: 'white',
+            fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+            studyId: 'study001',
+            chapterId: 'chapter1',
+            priority: 'new',
+            remaining: 1,
+            sources: [],
+            position: 0,
+            index: 1,
+            total: 1,
+          },
+          plan: { date: '2026-12-30' },
+        } as never);
+        vi.mocked(dailyPlanPost).mockImplementation(async path =>
+          path.endsWith('/hint')
+            ? ({ moves: [{ san: 'e4', notes: ['Daily note'] }] } as never)
+            : ({
+                result: {
+                  outcome: 'correct',
+                  usedHint: false,
+                  dueAt: 100,
+                  fen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+                  opponentSan: null,
+                  moves: [],
+                },
+              } as never),
+        );
+        const { page: run } = mount('2026-12-30', 'session-1');
+        await vi.waitFor(() => expect(ground.config?.orientation).toBe('white'));
+        expect(document.body.textContent).not.toContain('Daily note');
+        button('Show hint').click();
+        await vi.waitFor(() => expect(document.body.textContent).toContain('Daily note'));
+        ground.config!.movable!.events!.after!('e2', 'e4', {} as never);
+        await vi.waitFor(() => expect(document.body.textContent).toContain('Saved repertoire move'));
+        expect(dailyPlanPost).toHaveBeenLastCalledWith(
+          '/openings/daily-opening-1/attempt',
+          expect.objectContaining({ date: '2026-12-30', sessionId: 'session-1', uci: 'e2e4' }),
+        );
+        button('Continue daily plan').click();
+        expect(page).toHaveBeenCalledWith('/endpoint/daily-plan/run');
+        expect(run.dailyPlanDate).toBe('2026-12-30');
       });
     });
     const { app } = mount();

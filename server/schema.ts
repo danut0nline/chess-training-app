@@ -575,6 +575,10 @@ export const dailyPlans = pgTable(
     hangingReady: integer('hanging_ready').notNull().default(0),
     blindReady: integer('blind_ready').notNull().default(0),
     settingsApplied: integer('settings_applied').notNull().default(1),
+    openingEnabled: integer('opening_enabled').notNull().default(0),
+    openingCount: integer('opening_count').notNull().default(10),
+    openingReady: integer('opening_ready').notNull().default(0),
+    openingError: text('opening_error'),
     mistakeExplanation: text('mistake_explanation'),
     createdAt: epochMs('created_at').notNull(),
     updatedAt: epochMs('updated_at').notNull(),
@@ -603,6 +607,8 @@ export const dailyPlanSettings = pgTable('daily_plan_settings', {
   calculationCount: integer('calculation_count').notNull().default(5),
   blindCount: integer('blind_count').notNull().default(5),
   hangingCount: integer('hanging_count').notNull().default(5),
+  openingEnabled: integer('opening_enabled').notNull().default(0),
+  openingCount: integer('opening_count').notNull().default(10),
   endgameEnabled: integer('endgame_enabled').notNull().default(1),
   endgameMaterialFamily: text('endgame_material_family').notNull().default('KPvK'),
   endgameSide: text('endgame_side').notNull().default('white'),
@@ -633,6 +639,33 @@ export const dailyPlanItems = pgTable(
     uniqueIndex('daily_plan_items_user_date_puzzle').on(t.userId, t.planDate, t.puzzleId),
     index('idx_daily_plan_items_plan').on(t.userId, t.planDate, t.position),
     index('idx_daily_plan_items_user_date_completed').on(t.userId, t.planDate, t.completedAt),
+  ],
+);
+
+export const dailyPlanOpenings = pgTable(
+  'daily_plan_openings',
+  {
+    userId: text('user_id').notNull(),
+    planDate: text('plan_date').notNull(),
+    position: integer('position').notNull(),
+    decisionKey: text('decision_key').notNull(),
+    color: text('color').notNull(),
+    studyId: text('study_id').notNull(),
+    chapterId: text('chapter_id').notNull(),
+    studyRevision: text('study_revision').notNull(),
+    decisionSignature: text('decision_signature').notNull(),
+    priority: text('priority').notNull(),
+    attemptId: text('attempt_id'),
+  },
+  t => [
+    primaryKey({ columns: [t.userId, t.planDate, t.position] }),
+    foreignKey({
+      columns: [t.userId, t.planDate, t.position],
+      foreignColumns: [dailyPlanItems.userId, dailyPlanItems.planDate, dailyPlanItems.position],
+    })
+      .onDelete('cascade')
+      .onUpdate('cascade'),
+    index('daily_plan_openings_decision').on(t.userId, t.decisionKey),
   ],
 );
 

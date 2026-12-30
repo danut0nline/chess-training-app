@@ -35,4 +35,21 @@ describe('Help page', () => {
     expect(document.body.textContent).toContain('32 plies');
     expect(document.body.textContent).toContain('position progress and recent sessions');
   });
+
+  it('documents daily opening settings, study limits, repair safety, consent, and incomplete notes', () => {
+    const app = { auth: { me: null }, redraw } as unknown as App;
+    new Help(app).redraw();
+
+    const heading = [...document.querySelectorAll('h2')].find(
+      item => item.textContent === 'Opening repertoire',
+    );
+    expect(heading?.closest('.card')?.querySelector('a')?.getAttribute('href')).toBe(
+      '/endpoint/repertoire',
+    );
+    expect(document.body.textContent).toContain('default to 10');
+    expect(document.body.textContent).toContain('latest 100 analyzed imported games');
+    expect(document.body.textContent).toContain('study:read and study:write');
+    expect(document.body.textContent).toContain('Pending or conflicting work');
+    expect(document.body.textContent).toContain('maintenance can remain incomplete');
+  });
 });

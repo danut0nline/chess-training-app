@@ -106,9 +106,19 @@ export function dailyPlanSessionRoutes(deps: { db: Db; config: Config; fetch: ty
         {
           sql: `UPDATE daily_plans SET session_id = ?, created_at = ?, updated_at = ?,
                 puzzle_rating = NULL, rating_min = NULL, rating_max = NULL, hanging_ready = 0,
-                blind_ready = 0, settings_applied = 1, mistake_explanation = ?
+                blind_ready = 0, settings_applied = 1, opening_enabled = ?, opening_count = ?,
+                opening_ready = 0, opening_error = NULL, mistake_explanation = ?
                 WHERE user_id = ? AND plan_date = ?`,
-          args: [requestId, now, now, JSON.stringify(reviews.explanation), userId, date],
+          args: [
+            requestId,
+            now,
+            now,
+            settings.openingEnabled ? 1 : 0,
+            settings.openingCount,
+            JSON.stringify(reviews.explanation),
+            userId,
+            date,
+          ],
         },
         ...reviews.statements,
       ]);

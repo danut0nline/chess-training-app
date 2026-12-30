@@ -14,7 +14,7 @@ import { isValidPlanDate, type DailyPlanNext } from '../../shared/dailyPlan.ts';
 import type { HangingExercise } from '../../shared/hanging.ts';
 import { ensurePlan, isPlanGenerationInFlight, regeneratePlan } from './generation.ts';
 import { loadFor, loadPlan, loadSummaryFor, parseKind } from './serving.ts';
-import { getPlan, saveSettings } from './store.ts';
+import { getPlan, hasGeneratedRepertoire, saveSettings } from './store.ts';
 import { validateSettingsUpdate } from './validation.ts';
 import { handleHangingAttempt, handlePlanAttempt, type AttemptDeps } from './attempts.ts';
 import { getEndgameChallenge } from '../endgameRepository.ts';
@@ -22,6 +22,19 @@ import { resetUnattemptedWeeklyEndgame } from './endgame.ts';
 import { selectPlanReviews } from './reviews.ts';
 import type { PlanError } from './types.ts';
 import { dailyPlanSessionRoutes } from './sessions.ts';
+import {
+  openingPosition,
+  openingReference,
+  openDailyPlanOpening,
+  refreshDailyPlanOpening,
+  skipDailyPlanOpening,
+} from './openings.ts';
+import { StudyError } from '../repertoireRemote.ts';
+import { withStudyService } from '../repertoireStudies.ts';
+import { hintOpeningTask, submitOpeningTask } from '../repertoireTraining.ts';
+import { analyzedMistakes } from '../repertoireTrainingSources.ts';
+import { readOpeningOccurrences } from '../repertoireIncremental.ts';
+import type { DailyPlanOpeningNext } from '../../shared/dailyPlan.ts';
 
 export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fetch }): Hono<Env> {
   const { db, config, fetch: fetchImpl } = deps;
@@ -30,7 +43,8 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
   app.use('*', async (c, next) => {
     const mutable =
       c.req.method === 'POST' &&
-      ['/attempts', '/hanging-attempts', '/settings'].some(path => c.req.path.endsWith(path));
+      (['/attempts', '/hanging-attempts', '/settings'].some(path => c.req.path.endsWith(path)) ||
+        c.req.path.startsWith('/openings/'));
     const readingNext = c.req.method === 'GET' && c.req.path.endsWith('/next');
     if (mutable || readingNext) {
       let date: unknown = c.req.query('date');
@@ -92,6 +106,8 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     if ('error' in parsed) return c.json({ error: parsed.error }, 422);
 
     const userId = c.get('user').id;
+    if (parsed.settings.openingEnabled && !(await hasGeneratedRepertoire(db, userId)))
+      return c.json({ error: 'Generate a repertoire before enabling daily opening training.' }, 422);
     // A concurrent load may be generating this plan right now; let that
     // generation finish instead of deleting rows it is about to insert.
     const existingRow = await getPlan(db, userId, parsed.date);
@@ -100,8 +116,11 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     let generationError: PlanError | undefined;
     if (existing) {
       const completed = await db.execute({
-        sql: `SELECT COUNT(*) AS n FROM daily_plan_items
-              WHERE user_id = ? AND plan_date = ? AND completed_at IS NOT NULL`,
+        sql: `SELECT COUNT(*) AS n FROM daily_plan_items i
+              LEFT JOIN daily_plan_openings o
+                ON o.user_id=i.user_id AND o.plan_date=i.plan_date AND o.position=i.position
+              WHERE i.user_id = ? AND i.plan_date = ?
+                AND (i.completed_at IS NOT NULL OR (i.kind='opening' AND o.attempt_id IS NOT NULL))`,
         args: [userId, parsed.date],
       });
       appliedToCurrentPlan = Number(completed.rows[0]?.n ?? 0) === 0;
@@ -118,11 +137,17 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
           const reviews = await selectPlanReviews(db, userId, parsed.date, now, parsed.settings);
           return db.transaction('write', async tx => {
             const items = await tx.execute({
-              sql: `SELECT completed_at FROM daily_plan_items
-                    WHERE user_id = ? AND plan_date = ? FOR UPDATE`,
+              sql: `SELECT i.completed_at, o.attempt_id FROM daily_plan_items i
+                    LEFT JOIN daily_plan_openings o
+                      ON o.user_id=i.user_id AND o.plan_date=i.plan_date AND o.position=i.position
+                    WHERE i.user_id = ? AND i.plan_date = ? FOR UPDATE OF i`,
               args: [userId, parsed.date],
             });
-            if (items.rows.some(item => item.completed_at != null)) {
+            if (
+              items.rows.some(
+                item => item.completed_at != null || (item.attempt_id != null && item.attempt_id !== ''),
+              )
+            ) {
               appliedToCurrentPlan = false;
               await tx.execute({
                 sql: 'UPDATE daily_plans SET settings_applied = 0, updated_at = ? WHERE user_id = ? AND plan_date = ?',
@@ -142,9 +167,18 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
               {
                 sql: `UPDATE daily_plans
                     SET puzzle_rating = NULL, rating_min = NULL, rating_max = NULL,
-                        hanging_ready = 0, blind_ready = 0, settings_applied = 1, mistake_explanation = ?, updated_at = ?
+                        hanging_ready = 0, blind_ready = 0, settings_applied = 1,
+                        opening_enabled = ?, opening_count = ?, opening_ready = 0, opening_error = NULL,
+                        mistake_explanation = ?, updated_at = ?
                     WHERE user_id = ? AND plan_date = ?`,
-                args: [JSON.stringify(reviews.explanation), now, userId, parsed.date],
+                args: [
+                  parsed.settings.openingEnabled ? 1 : 0,
+                  parsed.settings.openingCount,
+                  JSON.stringify(reviews.explanation),
+                  now,
+                  userId,
+                  parsed.date,
+                ],
               },
               ...reviews.statements,
             ]);
@@ -192,6 +226,11 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
     const puzzleId = String(row.puzzle_id);
     const kind = parseKind(row.kind);
     const position = Number(row.position);
+    if (kind === 'opening') {
+      const task = await loadOpeningTask(userId, date, position, plan.counts.total);
+      if ('error' in task) return c.json(task, task.status as 409 | 502);
+      return c.json({ done: false, plan, opening: task });
+    }
     if (kind === 'hanging') {
       const exerciseRes = await db.execute({
         sql: `SELECT * FROM daily_plan_hanging_exercises
@@ -284,6 +323,211 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
       } satisfies DailyPlanNext);
     }
     return c.json({ error: 'Puzzle missing from library' }, 500);
+  });
+
+  const loadOpeningTask = async (
+    userId: string,
+    date: string,
+    position: number,
+    total: number,
+  ) => {
+    const refResult = await db.execute({
+      sql: `SELECT o.*, i.position FROM daily_plan_openings o
+            JOIN daily_plan_items i ON i.user_id=o.user_id AND i.plan_date=o.plan_date AND i.position=o.position
+            WHERE o.user_id=? AND o.plan_date=? AND o.position=? AND i.kind='opening'`,
+      args: [userId, date, position],
+    });
+    const row = refResult.rows[0];
+    if (!row)
+      return {
+        error: 'Daily opening reference is missing. Refresh the daily plan.',
+        status: 409,
+      };
+    try {
+      const task = await withStudyService(db, config, fetchImpl, userId, service =>
+        openDailyPlanOpening(service, userId, openingReference(row), openingPosition(row), total),
+      );
+      await db.execute({
+        sql: `UPDATE daily_plan_openings SET attempt_id=?
+              WHERE user_id=? AND plan_date=? AND position=?`,
+        args: [task.attemptId, userId, date, position],
+      });
+      return task;
+    } catch (error) {
+      if (error instanceof StudyError)
+        return { error: error.message, code: error.code, status: error.status };
+      return { error: 'Opening training unavailable. Other daily sections remain available.', status: 502 };
+    }
+  };
+
+  app.get('/openings/next', async c => {
+    const guard = requireFetchHeader(c);
+    if (guard) return guard;
+    const date = c.req.query('date');
+    if (!date || !isValidPlanDate(date)) return c.json({ error: 'date must be YYYY-MM-DD' }, 422);
+    const userId = c.get('user').id;
+    const plan = await loadSummaryFor(db, config, fetchImpl, userId, date);
+    const pending = await db.execute({
+      sql: `SELECT position FROM daily_plan_items
+            WHERE user_id=? AND plan_date=? AND kind='opening' AND completed_at IS NULL
+            ORDER BY position LIMIT 1`,
+      args: [userId, date],
+    });
+    const row = pending.rows[0];
+    if (!row) return c.json({ task: null, plan } satisfies DailyPlanOpeningNext);
+    const task = await loadOpeningTask(userId, date, Number(row.position), plan.counts.total);
+    if ('error' in task) return c.json(task, task.status as 409 | 502);
+    return c.json({
+      task,
+      plan,
+      ...(plan.openingError ? { error: plan.openingError } : {}),
+    } satisfies DailyPlanOpeningNext);
+  });
+
+  app.post('/openings/:attemptId/hint', async c => {
+    const guard = requireFetchHeader(c);
+    if (guard) return guard;
+    const json = await readJsonBody(c);
+    if ('response' in json) return json.response;
+    const body = json.body as Record<string, unknown> | null;
+    const date = body?.date;
+    if (typeof date !== 'string' || !isValidPlanDate(date))
+      return c.json({ error: 'date must be YYYY-MM-DD' }, 422);
+    const userId = c.get('user').id;
+    const row = await db.execute({
+      sql: `SELECT i.result FROM daily_plan_openings o
+            JOIN daily_plan_items i ON i.user_id=o.user_id AND i.plan_date=o.plan_date AND i.position=o.position
+            WHERE o.user_id=? AND o.plan_date=? AND o.attempt_id=?`,
+      args: [userId, date, c.req.param('attemptId')],
+    });
+    if (!row.rows[0]) return c.json({ error: 'Daily opening attempt not found.' }, 404);
+    if (row.rows[0].result === 'skipped') return c.json({ error: 'This opening task was skipped.' }, 409);
+    try {
+      return await withStudyService(db, config, fetchImpl, userId, async service =>
+        c.json(await hintOpeningTask(service, c.req.param('attemptId'))),
+      );
+    } catch (error) {
+      if (error instanceof StudyError) return c.json({ error: error.message, code: error.code }, error.status);
+      return c.json({ error: 'Opening hint unavailable. Other daily sections remain available.' }, 502);
+    }
+  });
+
+  app.post('/openings/:attemptId/attempt', async c => {
+    const guard = requireFetchHeader(c);
+    if (guard) return guard;
+    const json = await readJsonBody(c);
+    if ('response' in json) return json.response;
+    const body = json.body as Record<string, unknown> | null;
+    const date = body?.date;
+    if (typeof date !== 'string' || !isValidPlanDate(date))
+      return c.json({ error: 'date must be YYYY-MM-DD' }, 422);
+    if (typeof body?.uci !== 'string' || !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(body.uci))
+      return c.json({ error: 'Choose a legal move.' }, 422);
+    const userId = c.get('user').id;
+    const attemptId = c.req.param('attemptId');
+    const row = await db.execute({
+      sql: `SELECT i.position, i.completed_at, i.result, o.attempt_id
+            FROM daily_plan_openings o
+            JOIN daily_plan_items i ON i.user_id=o.user_id AND i.plan_date=o.plan_date AND i.position=o.position
+            WHERE o.user_id=? AND o.plan_date=? AND o.attempt_id=?`,
+      args: [userId, date, attemptId],
+    });
+    const item = row.rows[0];
+    if (!item) return c.json({ error: 'Daily opening attempt not found.' }, 404);
+    if (item.result === 'skipped') return c.json({ error: 'This opening task was skipped.' }, 409);
+    if (item.completed_at != null && item.result == null)
+      return c.json({ error: 'Daily opening task is already complete.' }, 409);
+    try {
+      const result = await withStudyService(db, config, fetchImpl, userId, async service => {
+        const attempt = await service.db.execute<{ decision_key: string }>({
+          sql: 'SELECT decision_key FROM repertoire_training_attempts WHERE user_id=? AND id=?',
+          args: [userId, attemptId],
+        });
+        const mistakes = await readOpeningOccurrences(service.db, userId);
+        const graded = await submitOpeningTask(
+          service,
+          attemptId,
+          body.uci as string,
+          Date.now(),
+          analyzedMistakes(mistakes, attempt.rows[0]?.decision_key ?? ''),
+        );
+        const now = Date.now();
+        await service.db.execute({
+          sql: `UPDATE daily_plan_items SET completed_at=?, result=?
+                WHERE user_id=? AND plan_date=? AND position=? AND kind='opening' AND completed_at IS NULL`,
+          args: [
+            now,
+            graded.outcome === 'correct' && !graded.usedHint ? 'solved' : 'failed',
+            userId,
+            date,
+            Number(item.position),
+          ],
+        });
+        await service.db.execute({
+          sql: 'UPDATE daily_plans SET updated_at=? WHERE user_id=? AND plan_date=?',
+          args: [now, userId, date],
+        });
+        return graded;
+      });
+      return c.json({ result, plan: await loadSummaryFor(db, config, fetchImpl, userId, date) });
+    } catch (error) {
+      if (error instanceof StudyError) return c.json({ error: error.message, code: error.code }, error.status);
+      return c.json({ error: 'Opening attempt unavailable. Other daily sections remain available.' }, 502);
+    }
+  });
+
+  app.post('/openings/refresh', async c => {
+    const guard = requireFetchHeader(c);
+    if (guard) return guard;
+    const json = await readJsonBody(c);
+    if ('response' in json) return json.response;
+    const body = json.body as Record<string, unknown> | null;
+    const date = body?.date;
+    if (typeof date !== 'string' || !isValidPlanDate(date))
+      return c.json({ error: 'date must be YYYY-MM-DD' }, 422);
+    const userId = c.get('user').id;
+    const position = await db.execute({
+      sql: `SELECT position FROM daily_plan_items
+            WHERE user_id=? AND plan_date=? AND kind='opening' AND completed_at IS NULL
+            ORDER BY position LIMIT 1`,
+      args: [userId, date],
+    });
+    if (!position.rows[0]) return c.json({ error: 'No pending daily opening task to refresh.' }, 409);
+    try {
+      const refreshed = await refreshDailyPlanOpening(
+        db,
+        config,
+        fetchImpl,
+        userId,
+        date,
+        Number(position.rows[0].position),
+      );
+      return c.json({ ...refreshed, plan: await loadFor(db, config, fetchImpl, userId, date) });
+    } catch (error) {
+      if (error instanceof StudyError) return c.json({ error: error.message, code: error.code }, error.status);
+      return c.json({ error: 'Could not refresh the opening reference. Other daily sections remain available.' }, 502);
+    }
+  });
+
+  app.post('/openings/skip', async c => {
+    const guard = requireFetchHeader(c);
+    if (guard) return guard;
+    const json = await readJsonBody(c);
+    if ('response' in json) return json.response;
+    const body = json.body as Record<string, unknown> | null;
+    const date = body?.date;
+    if (typeof date !== 'string' || !isValidPlanDate(date))
+      return c.json({ error: 'date must be YYYY-MM-DD' }, 422);
+    const userId = c.get('user').id;
+    const position = await db.execute({
+      sql: `SELECT position FROM daily_plan_items
+            WHERE user_id=? AND plan_date=? AND kind='opening' AND completed_at IS NULL
+            ORDER BY position LIMIT 1`,
+      args: [userId, date],
+    });
+    if (!position.rows[0]) return c.json({ error: 'No pending daily opening task to skip.' }, 409);
+    const skipped = await skipDailyPlanOpening(db, userId, date, Number(position.rows[0].position));
+    return c.json({ skipped, plan: await loadFor(db, config, fetchImpl, userId, date) });
   });
 
   app.get('/puzzles/:puzzleId/game', async c => {

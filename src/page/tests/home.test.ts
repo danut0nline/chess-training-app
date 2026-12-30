@@ -31,6 +31,7 @@ const planCounts = (completed: number, total: number): DailyPlanCounts => ({
   blind: emptySection(),
   hanging: emptySection(),
   endgame: emptySection(),
+  opening: emptySection(),
 });
 
 const planNext = (completed: number, total: number, done = false): DailyPlanNext => ({
@@ -39,6 +40,8 @@ const planNext = (completed: number, total: number, done = false): DailyPlanNext
     date: '2026-12-19',
     createdAt: 1,
     needsReconnect: false,
+    openingAvailable: false,
+    openingIncluded: false,
     counts: planCounts(completed, total),
   },
 });
