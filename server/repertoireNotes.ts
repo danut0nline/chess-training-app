@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Chess } from 'chess.js';
+import { Chess, type Square } from 'chess.js';
 import type { RepertoireNode, RepertoireNoteMaintenance } from '../shared/repertoire.ts';
 import { digest, parsePgn, writePgn } from './repertoirePgn.ts';
 import type { StudyService } from './repertoireStudies.ts';
@@ -19,7 +19,14 @@ export function visibleNote(comment: string): string {
   return owned(comment) ? comment.replace(marker, '') : comment;
 }
 
-function describe(parent: RepertoireNode, child: RepertoireNode): string {
+const centralSquares: Square[] = ['d4', 'e4', 'd5', 'e5'];
+const initialFen = new Chess().fen();
+const homeMinorPieceSquares = {
+  w: { n: ['b1', 'g1'], b: ['c1', 'f1'] },
+  b: { n: ['b8', 'g8'], b: ['c8', 'f8'] },
+} as const;
+
+function describe(rootFen: string, parent: RepertoireNode, child: RepertoireNode): string | undefined {
   const board = new Chess(parent.fen);
   const uci = child.uci!;
   const move = board.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
@@ -32,7 +39,13 @@ function describe(parent: RepertoireNode, child: RepertoireNode): string {
     k: 'king',
   };
   const side = move.color === 'w' ? 'White' : 'Black';
-  const facts = [`${side} moves the ${pieces[move.piece]} from ${move.from} to ${move.to}`];
+  const facts: string[] = [];
+  if (
+    rootFen === initialFen &&
+    (move.piece === 'n' || move.piece === 'b') &&
+    homeMinorPieceSquares[move.color][move.piece].some(square => square === move.from)
+  )
+    facts.push(`develops the ${pieces[move.piece]} from its original ${move.from} square to ${move.to}`);
   if (move.captured)
     facts.push(`captures a ${pieces[move.captured]}${move.flags.includes('e') ? ' en passant' : ''}`);
   if (move.san.startsWith('O-O'))
@@ -40,8 +53,32 @@ function describe(parent: RepertoireNode, child: RepertoireNode): string {
   if (move.promotion) facts.push(`promotes to a ${pieces[move.promotion]}`);
   if (move.san.endsWith('#')) facts.push('gives checkmate');
   else if (move.san.endsWith('+')) facts.push('gives check');
-  if (['d4', 'e4', 'd5', 'e5'].includes(move.to)) facts.push('occupies a central square');
-  return `Best-effort move facts: ${facts.join('; ')}. These facts alone do not establish the move's strategic merit.`;
+  if (move.piece === 'p' && centralSquares.includes(move.to as Square))
+    facts.push(`places a pawn on the central square ${move.to}`);
+  const attackedCentral = centralSquares.filter(square =>
+    board.attackers(square, move.color).includes(move.to as Square),
+  );
+  if (attackedCentral.length)
+    facts.push(
+      `the moved piece attacks central ${attackedCentral.length === 1 ? 'square' : 'squares'} ${attackedCentral.join(', ')}`,
+    );
+  else {
+    const attackedEnemyPieces = board
+      .board()
+      .flat()
+      .filter(
+        entry =>
+          entry &&
+          entry.color !== move.color &&
+          board.attackers(entry.square, move.color).includes(move.to as Square),
+      )
+      .map(entry => `${pieces[entry!.type]} on ${entry!.square}`);
+    if (attackedEnemyPieces.length)
+      facts.push(`the moved piece attacks the opposing ${attackedEnemyPieces.join(' and ')}`);
+  }
+  return facts.length
+    ? `Best-effort strategic observations: ${side} ${facts.join('; ')}. These position facts do not prove this is the best move.`
+    : undefined;
 }
 
 /** Mutates only missing notes and intact app-owned notes, never human prose. */
@@ -58,19 +95,22 @@ export function annotateMoves(
       const human = [...child.leadingComments, ...child.comments].some(
         comment => !owned(comment) && explanatory(comment),
       );
-      const text = describe(parent, child);
-      const generated = `${text} [ChessTrainingNote v1 ${digest(text)}]`;
+      const text = describe(root.fen, parent, child);
+      const generated = text ? `${text} [ChessTrainingNote v1 ${digest(text)}]` : undefined;
       const index = child.comments.findIndex(owned);
       if (index >= 0) {
-        if (child.comments[index] !== generated) {
+        if (generated && child.comments[index] !== generated) {
           child.comments[index] = generated;
           changed = true;
+        } else if (!generated) {
+          child.comments.splice(index, 1);
+          changed = true;
         }
-      } else if (!human || generatedTree) {
+      } else if (generated && (!human || generatedTree)) {
         child.comments.push(generated);
         changed = true;
       }
-      if (human || child.comments.some(owned)) annotated++;
+      if (human || (generated && child.comments.includes(generated))) annotated++;
       visit(child);
     }
   };
@@ -94,6 +134,7 @@ export async function maintainNotes(service: StudyService): Promise<RepertoireNo
     errors: [],
   };
   let writes = 0;
+  let unsupportedMoves = 0;
   const pending = await service.db.execute<{ id: string }>({
     sql: "SELECT id FROM repertoire_operations WHERE user_id = ? AND state = 'pending' LIMIT 1",
     args: [service.userId],
@@ -106,6 +147,7 @@ export async function maintainNotes(service: StudyService): Promise<RepertoireNo
       const parsed = parsePgn(chapter.pgn)[0]!;
       const summary = annotateMoves(parsed.root);
       result.moves += summary.moves;
+      unsupportedMoves += summary.moves - summary.annotated;
       if (!summary.changed) {
         result.annotated += summary.annotated;
         continue;
@@ -137,7 +179,12 @@ export async function maintainNotes(service: StudyService): Promise<RepertoireNo
       }
     }
   }
-  result.complete = display.studies.length > 0 && result.remainingChapters === 0 && !blocked;
+  if (unsupportedMoves)
+    result.errors.push(
+      `No useful grounded explanation is available for ${unsupportedMoves} move${unsupportedMoves === 1 ? '' : 's'}.`,
+    );
+  result.complete =
+    display.studies.length > 0 && result.remainingChapters === 0 && !blocked && unsupportedMoves === 0;
   if (!display.studies.length) result.errors.push('No repertoire studies are connected.');
   return result;
 }

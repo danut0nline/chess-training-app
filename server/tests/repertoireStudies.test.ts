@@ -8,9 +8,9 @@ import { encrypt } from '../crypto.ts';
 import { createSession } from '../sessions.ts';
 import { withStudyService, type StudyService } from '../repertoireStudies.ts';
 import { parsePgn, writePgn } from '../repertoirePgn.ts';
-import { maintainNotes } from '../repertoireNotes.ts';
+import { annotateMoves, maintainNotes } from '../repertoireNotes.ts';
 import { STUDY_USER_AGENT } from '../repertoireRemote.ts';
-import { DEFAULT_REPERTOIRE_SETTINGS } from '../../shared/repertoire.ts';
+import { DEFAULT_REPERTOIRE_SETTINGS, REPERTOIRE_MAX_PGN_BYTES } from '../../shared/repertoire.ts';
 import type { RepertoireGeneration } from '../../shared/repertoire.ts';
 
 const generation = async (response: Response) => (await response.json()) as RepertoireGeneration;
@@ -155,7 +155,7 @@ describe('study-backed repertoire', () => {
     expect(first.receipts[0]!.state).toBe('verified');
     let game = parsePgn(remote.chapters[0]!)[0]!;
     expect(game.root.children[0]!.comments).toEqual(['My own idea']);
-    expect(game.root.children[1]!.comments.join(' ')).toContain('d2 to d4');
+    expect(game.root.children[1]!.comments.join(' ')).toContain('places a pawn on the central square d4');
     expect((await run(maintainNotes)).receipts).toHaveLength(0);
     game.root.children[1]!.comments = ['Edited directly'];
     game.root.children[0]!.children[0]!.comments = [];
@@ -163,7 +163,9 @@ describe('study-backed repertoire', () => {
     expect((await run(maintainNotes)).complete).toBe(true);
     game = parsePgn(remote.chapters[0]!)[0]!;
     expect(game.root.children[1]!.comments).toEqual(['Edited directly']);
-    expect(game.root.children[0]!.children[0]!.comments.join(' ')).toContain('e7 to e5');
+    expect(game.root.children[0]!.children[0]!.comments.join(' ')).toContain(
+      'places a pawn on the central square e5',
+    );
   });
 
   it('does not claim coverage when remote note readback loses comments', async () => {
@@ -326,6 +328,22 @@ describe('study-backed repertoire', () => {
       init({ operationId: 'generate101' }),
     );
     expect((await generation(initial)).coverage[0]!.publication!.state).toBe('verified');
+    const generatedChapter = (await run(s => s.read('white'))).chapters.find(
+      chapter => chapter.root.children.length > 0,
+    )!;
+    const annotation = parsePgn(generatedChapter.pgn)[0]!;
+    annotation.root.children[0]!.comments.push('A human explanation for this move.');
+    const annotationUpdate = await run(s =>
+      s.updateChapter(
+        'white',
+        'noteedit1',
+        generatedChapter.id,
+        generatedChapter.revision,
+        writePgn(annotation),
+      ),
+    );
+    expect(annotationUpdate.state).toBe('verified');
+    expect((await run(s => s.undo(annotationUpdate.id, 'noteundo1'))).state).toBe('verified');
     await db.execute(`UPDATE chesscom_analyses
       SET analysis_json = jsonb_set(jsonb_set(analysis_json::jsonb, '{moves,0,classification}', '"blunder"'), '{moves,0,bestUci}', '"d2d4"')::text
       WHERE user_id = 'alice' AND game_id = 'game0001'`);
@@ -518,6 +536,64 @@ describe('study-backed repertoire', () => {
       'failed',
     );
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/import-pgn'))).toBe(false);
+  });
+
+  it('budgets note writes against the exact whole-study export size across chapters', async () => {
+    const { run, studies, fetchMock } = await setup();
+    await run(s => s.create('white', 'create001'));
+    const study = await run(s => s.read('white'));
+    const first = parsePgn(chapterPgn(study.id, 'initial1', '1. e4 *'))[0]!;
+    const secondPgn = parsePgn(chapterPgn(study.id, 'chapter2', '1. d4 *'))[0]!.pgn;
+    const candidateForPadding = parsePgn(writePgn(first))[0]!;
+    annotateMoves(candidateForPadding.root);
+    const targetChapterBytes =
+      REPERTOIRE_MAX_PGN_BYTES -
+      1024 -
+      Buffer.byteLength(secondPgn, 'utf8') -
+      Buffer.byteLength('\n\n\n', 'utf8');
+    const oneBytePadding = parsePgn(writePgn(first))[0]!;
+    oneBytePadding.root.comments.push('x');
+    annotateMoves(oneBytePadding.root);
+    const padding =
+      1 +
+      targetChapterBytes -
+      Buffer.byteLength(writePgn(candidateForPadding), 'utf8') -
+      (Buffer.byteLength(writePgn(oneBytePadding), 'utf8') -
+        Buffer.byteLength(writePgn(candidateForPadding), 'utf8'));
+    expect(padding).toBeGreaterThan(0);
+    first.root.comments.push('x'.repeat(padding));
+    const firstPgn = writePgn(first);
+    const chapters = studies.get(study.id)!.chapters;
+    chapters[0] = firstPgn;
+    chapters.push(secondPgn);
+    const expected = parsePgn(firstPgn)[0]!;
+    annotateMoves(expected.root);
+    expect(Buffer.byteLength([writePgn(expected), secondPgn].join('\n\n\n'), 'utf8') + 1024).toBe(
+      REPERTOIRE_MAX_PGN_BYTES,
+    );
+
+    const result = await run(maintainNotes);
+    expect(result.complete).toBe(false);
+    expect(result.receipts.map(receipt => receipt.state)).toEqual(['verified', 'failed']);
+    expect(result.errors.join(' ')).toContain('no remote write was sent');
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/moves'))).toHaveLength(1);
+    expect(studies.get(study.id)!.chapters).toHaveLength(2);
+  });
+
+  it('refuses generated chapter imports that exceed the whole-study export budget with metadata', async () => {
+    const { run, studies, fetchMock } = await setup();
+    await run(s => s.create('white', 'create001'));
+    const study = await run(s => s.read('white'));
+    const existing = parsePgn(chapterPgn(study.id, 'initial1', '1. e4 *'))[0]!;
+    existing.root.comments.push('x'.repeat(REPERTOIRE_MAX_PGN_BYTES - 1100));
+    studies.get(study.id)!.chapters[0] = writePgn(existing);
+    const current = await run(s => s.read('white'));
+    expect(Buffer.byteLength(current.chapters[0]!.pgn, 'utf8')).toBeLessThan(REPERTOIRE_MAX_PGN_BYTES);
+    const receipt = await run(s => s.importChapter('white', 'import003', current.revision, '1. d4 *'));
+    expect(receipt.state).toBe('failed');
+    expect(receipt.error).toContain('Projected whole-study export');
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/import-pgn'))).toBe(false);
+    expect(studies.get(study.id)!.chapters).toHaveLength(1);
   });
 
   it('preserves annotation/variation associations on updates and guarded undo', async () => {

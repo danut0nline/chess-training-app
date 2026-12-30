@@ -6,7 +6,7 @@ import type { Db, Tx } from './db.ts';
 import { gameColor, validatedOccurrences, verifiedRepair, type AnalyzedGame } from './repertoireEvidence.ts';
 import { digest, parsePgn, positionKey, writePgn } from './repertoirePgn.ts';
 import { RepertoireExplorer } from './repertoireExplorer.ts';
-import { StudyService } from './repertoireStudies.ts';
+import { annotationOnlyUndoOperations, StudyService } from './repertoireStudies.ts';
 import { StudyRemote } from './repertoireRemote.ts';
 import { getLichessToken } from './lichess.ts';
 
@@ -532,11 +532,12 @@ async function repairEligible(
         throw new Error('Analysis was superseded during publication.');
     }
     const operations = await service.db.execute<{
+      id: string;
       kind: string;
       before_pgn: string | null;
       published_revision: string | null;
     }>({
-      sql: `SELECT kind, before_pgn, published_revision FROM repertoire_operations
+      sql: `SELECT id, kind, before_pgn, published_revision FROM repertoire_operations
             WHERE user_id = ? AND color = ? AND chapter_id = ? AND state = 'verified'
               AND kind IN ('import', 'update', 'undo') ORDER BY created_at, id`,
       args: [service.userId, study.color, chapter.id],
@@ -549,9 +550,15 @@ async function repairEligible(
     if (!generated.rows.length) continue;
     let revision: string | null = null;
     let pristine = operations.rows.length > 0;
-    for (const operation of operations.rows) {
+    const annotationOnly = await annotationOnlyUndoOperations(
+      service.db,
+      service.userId,
+      study.color,
+      chapter.id,
+    );
+    for (const operation of operations.rows.filter(row => !annotationOnly.has(row.id))) {
       if (
-        operation.kind === 'undo' ||
+        (operation.kind === 'undo' && !annotationOnly.has(operation.id)) ||
         (!revision && operation.kind !== 'import') ||
         (revision && (!operation.before_pgn || parsePgn(operation.before_pgn)[0]?.revision !== revision))
       ) {

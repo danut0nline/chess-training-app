@@ -13,10 +13,32 @@ describe('study move notes', () => {
     expect(game.root.children[0]!.comments).toEqual(['human note']);
     const variation = game.root.children[1]!;
     expect(variation.comments[0]).toBe('[%clk 0:05:00]');
-    expect(visibleNote(variation.comments[1]!)).toContain('White moves the pawn from d2 to d4');
-    expect(visibleNote(variation.children[0]!.comments[0]!)).toContain('Black moves the pawn from d7 to d5');
+    expect(visibleNote(variation.comments[1]!)).toContain('places a pawn on the central square d4');
+    expect(visibleNote(variation.children[0]!.comments[0]!)).toContain(
+      'places a pawn on the central square d5',
+    );
     const roundtrip = parsePgn(writePgn(game))[0]!;
     expect(annotateMoves(roundtrip.root)).toEqual({ changed: false, moves: 6, annotated: 6 });
+  });
+
+  it('explains developing moves and central control for both colors, including a variation', () => {
+    const game = parsePgn('1. e4 e5 2. Nf3 Nc6 (2... Nf6) *')[0]!;
+    annotateMoves(game.root);
+    const whiteKnight = game.root.children[0]!.children[0]!.children[0]!;
+    const blackKnight = whiteKnight.children[0]!;
+    const blackVariation = whiteKnight.children[1]!;
+    expect(visibleNote(whiteKnight.comments[0]!)).toContain(
+      'develops the knight from its original g1 square to f3',
+    );
+    expect(visibleNote(whiteKnight.comments[0]!)).toContain('attacks central squares d4, e5');
+    expect(visibleNote(blackKnight.comments[0]!)).toContain(
+      'develops the knight from its original b8 square to c6',
+    );
+    expect(visibleNote(blackKnight.comments[0]!)).toContain('attacks central squares d4, e5');
+    expect(visibleNote(blackVariation.comments[0]!)).toContain(
+      'develops the knight from its original g8 square to f6',
+    );
+    expect(visibleNote(blackVariation.comments[0]!)).toContain('attacks central squares e4, d5');
   });
 
   it('refreshes intact generated notes for a changed move but not edited prose', () => {
@@ -25,7 +47,9 @@ describe('study move notes', () => {
     const changed = parsePgn('1. d4 *')[0]!;
     changed.root.children[0]!.comments = [...old.root.children[0]!.comments];
     annotateMoves(changed.root);
-    expect(visibleNote(changed.root.children[0]!.comments[0]!)).toContain('d2 to d4');
+    expect(visibleNote(changed.root.children[0]!.comments[0]!)).toContain(
+      'places a pawn on the central square d4',
+    );
     const human = `${changed.root.children[0]!.comments[0]!} My own edit`;
     changed.root.children[0]!.comments = [human];
     expect(annotateMoves(changed.root).changed).toBe(false);
@@ -113,6 +137,29 @@ describe('study move notes', () => {
     const result = await maintainNotes(service);
     expect(result.complete).toBe(false);
     expect(result.errors.join(' ')).toContain('pending01');
+    expect(updateChapter).not.toHaveBeenCalled();
+  });
+
+  it('reports incomplete maintenance when no useful grounded explanation is available', async () => {
+    const game = parsePgn('1. a3 *')[0]!;
+    expect(annotateMoves(game.root)).toEqual({ changed: false, moves: 1, annotated: 0 });
+    const study = {
+      id: 'study001',
+      name: 'Test',
+      color: 'white',
+      revision: 'r',
+      chapters: [{ ...game, pgn: writePgn(game), id: 'chapter1', name: 'Test' }],
+    } as RepertoireStudy;
+    const updateChapter = vi.fn();
+    const service = {
+      display: async () => ({ studies: [study] }),
+      db: { execute: async () => ({ rows: [] }) },
+      userId: 'alice',
+      updateChapter,
+    } as unknown as StudyService;
+    const result = await maintainNotes(service);
+    expect(result.complete).toBe(false);
+    expect(result.errors.join(' ')).toContain('No useful grounded explanation is available for 1 move');
     expect(updateChapter).not.toHaveBeenCalled();
   });
 });

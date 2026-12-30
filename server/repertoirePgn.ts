@@ -6,6 +6,15 @@ import { REPERTOIRE_MAX_PGN_BYTES } from '../shared/repertoire.ts';
 export const digest = (value: unknown): string =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
+export function moveTreeDigest(root: RepertoireNode): string {
+  const tree = (current: RepertoireNode): unknown => [
+    current.uci ?? null,
+    current.fen,
+    current.children.map(tree),
+  ];
+  return digest(tree(root));
+}
+
 export interface ParsedPgn {
   tags: Record<string, string>;
   root: RepertoireNode;

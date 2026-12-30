@@ -471,6 +471,22 @@ describe('incremental opening evidence', () => {
         }
         throw new Error(`Unexpected remote path: ${path}`);
       };
+      ambiguous = false;
+      const annotated = parsePgn(pgn)[0]!;
+      annotated.root.children[0]!.comments.push('A human explanation for this move.');
+      const { withStudyService } = await import('../repertoireStudies.ts');
+      const annotationUpdate = await withStudyService(db, config, remote as typeof fetch, 'alice', service =>
+        service.updateChapter('white', 'noteedit1', 'chapter1', chapter.revision, writePgn(annotated)),
+      );
+      expect(annotationUpdate.state).toBe('verified');
+      expect(
+        (
+          await withStudyService(db, config, remote as typeof fetch, 'alice', service =>
+            service.undo(annotationUpdate.id, 'noteundo1'),
+          )
+        ).state,
+      ).toBe('verified');
+      ambiguous = true;
       remotePgn = pgn.replace('1. e4 e5', '1. e4 { Human note } e5');
       await queueAnalysisReceipt(db, 'alice', 'first', 'manual-version');
       expect(await processPendingOpeningGames(db, config, remote as typeof fetch, 'alice')).toEqual({
@@ -498,7 +514,6 @@ describe('incremental opening evidence', () => {
         })
       ).rows[0]!;
       expect(operation.state).toBe('verified');
-      const { withStudyService } = await import('../repertoireStudies.ts');
       expect(
         (
           await withStudyService(db, config, remote as typeof fetch, 'alice', s =>
