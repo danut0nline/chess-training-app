@@ -6,6 +6,11 @@ interface Endpoint {
 
 export const endpoints: Endpoint[] = [
   {
+    name: 'Opening repertoire',
+    desc: 'Display and learn from your private Lichess studies',
+    path: '/endpoint/repertoire',
+  },
+  {
     name: 'Training Room',
     desc: 'Explore your training modes',
     path: '/endpoint/training-room',
@@ -98,7 +103,7 @@ export const homeEndpoints = endpoints.filter(
 );
 
 export const trainingGroups = [
-  { title: 'Your plan', paths: ['/endpoint/daily-plan', '/endpoint/trainer-360'] },
+  { title: 'Your plan', paths: ['/endpoint/daily-plan', '/endpoint/trainer-360', '/endpoint/repertoire'] },
   { title: 'Puzzles', paths: ['/endpoint/solve', '/endpoint/blind', '/endpoint/woodpecker'] },
   { title: 'Review', paths: ['/endpoint/review', '/endpoint/review-mistakes'] },
   {

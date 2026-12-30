@@ -1,0 +1,475 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import { createTestDb } from './helpers/testDb.ts';
+import { createApp } from '../app.ts';
+import { loadConfig } from '../config.ts';
+import { encrypt } from '../crypto.ts';
+import { createSession } from '../sessions.ts';
+import { withStudyService, type StudyService } from '../repertoireStudies.ts';
+import { parsePgn, writePgn } from '../repertoirePgn.ts';
+import { STUDY_USER_AGENT } from '../repertoireRemote.ts';
+import { DEFAULT_REPERTOIRE_SETTINGS } from '../../shared/repertoire.ts';
+
+const chapterPgn = (
+  study: string,
+  chapter: string,
+  moves = '1. e4 { Original } (1. d4 { Queen pawn } d5) e5 *',
+  name = 'Chapter',
+) =>
+  `[Event "Repertoire"]\n[Result "*"]\n[Variant "Standard"]\n[ChapterName "${name}"]\n[ChapterURL "https://lichess.org/study/${study}/${chapter}"]\n\n${moves}`;
+
+async function setup() {
+  const db = await createTestDb();
+  const config = loadConfig({ COOKIE_SECURE: 'false', OAUTH_SCOPES: 'puzzle:read' });
+  for (const user of ['alice', 'bob'])
+    await db.execute({
+      sql: 'INSERT INTO users (id, username, access_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+      args: [user, user, encrypt(`token-${user}`, config.tokenEncryptionKey), Date.now(), Date.now()],
+    });
+  const studies = new Map<string, { name: string; owner: string; chapters: string[] }>();
+  const remote = {
+    scopes: 'study:read,study:write',
+    timeoutCreate: false,
+    timeoutImport: false,
+    timeoutUpdate: false,
+    readFailures: 0,
+    dropComments: false,
+    rejection: 0,
+    active: 0,
+    maxActive: 0,
+  };
+  let nextStudy = 1;
+  let nextChapter = 1;
+  const fetchMock = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    const headers = new Headers(init.headers);
+    expect(headers.get('User-Agent')).toBe(STUDY_USER_AGENT);
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    const owner = headers.get('Authorization')!.replace('Bearer token-', '');
+    remote.active++;
+    remote.maxActive = Math.max(remote.maxActive, remote.active);
+    await new Promise(resolve => setTimeout(resolve, 2));
+    try {
+      if (url.pathname === '/api/token/test')
+        return Response.json({ [`token-${owner}`]: { userId: owner, scopes: remote.scopes } });
+      if (remote.rejection)
+        return new Response('', { status: remote.rejection, headers: { 'Retry-After': '1' } });
+      if (url.pathname.startsWith('/api/study/by/'))
+        return new Response(
+          [...studies]
+            .filter(([, s]) => s.owner === owner)
+            .map(([id, s]) => JSON.stringify({ id, name: s.name }))
+            .join('\n'),
+        );
+      const body = new URLSearchParams(String(init.body ?? ''));
+      if (url.pathname === '/api/study') {
+        expect(body.get('visibility')).toBe('private');
+        expect(body.get('cloneable')).toBe('nobody');
+        const id = `study${String(nextStudy++).padStart(3, '0')}`;
+        studies.set(id, { name: body.get('name')!, owner, chapters: [chapterPgn(id, 'initial1', '*')] });
+        if (remote.timeoutCreate) throw new Error('Timed out after remote create');
+        return Response.json({ id });
+      }
+      const studyId = url.pathname.split('/')[3]!.replace(/\.pgn$/, '');
+      const study = studies.get(studyId);
+      if (!study || study.owner !== owner) return new Response('', { status: 403 });
+      if (url.pathname.endsWith('.pgn')) {
+        expect(url.searchParams.get('comments')).toBe('true');
+        expect(url.searchParams.get('variations')).toBe('true');
+        if (remote.readFailures-- > 0) throw new Error('Export temporarily unavailable');
+        return new Response(study.chapters.join('\n\n\n'), {
+          headers: { 'Content-Type': 'application/x-chess-pgn' },
+        });
+      }
+      if (url.pathname.endsWith('/import-pgn')) {
+        const game = parsePgn(body.get('pgn')!)[0]!;
+        const id = `chap${String(nextChapter++).padStart(4, '0')}`;
+        game.tags.ChapterName = body.get('name')!;
+        game.tags.ChapterURL = `https://lichess.org/study/${studyId}/${id}`;
+        study.chapters.push(writePgn(game));
+        if (remote.timeoutImport) throw new Error('Timed out after remote import');
+        return Response.json({ chapters: [{ id }] });
+      }
+      if (url.pathname.endsWith('/moves')) {
+        const chapterId = url.pathname.split('/')[4]!;
+        const index = study.chapters.findIndex(pgn => parsePgn(pgn)[0]!.tags.ChapterURL!.endsWith(chapterId));
+        if (index < 0) return new Response('', { status: 400 });
+        const before = parsePgn(study.chapters[index]!)[0]!;
+        const after = parsePgn(body.get('pgn')!)[0]!;
+        if (remote.dropComments) after.root.children[0]!.comments = [];
+        before.root = after.root;
+        study.chapters[index] = writePgn(before);
+        if (remote.timeoutUpdate) throw new Error('Timed out after remote update');
+        return new Response(null, { status: 204 });
+      }
+      throw new Error('Unexpected request');
+    } finally {
+      remote.active--;
+    }
+  });
+  const run = <T>(fn: (service: StudyService) => Promise<T>, user = 'alice') =>
+    withStudyService(db, config, fetchMock as typeof fetch, user, fn);
+  const app = createApp({ db, config, fetch: fetchMock as typeof fetch });
+  const cookie = `liu_session=${await createSession(db, 'alice', 60000)}`;
+  const init = (body?: unknown) => ({
+    method: body ? 'POST' : 'GET',
+    headers: { Cookie: cookie, 'X-Requested-With': 'fetch', 'Content-Type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  return { db, run, app, init, cookie, studies, remote, fetchMock };
+}
+
+describe('study-backed repertoire', () => {
+  it('requires explicit study consent without broadening normal OAuth login', async () => {
+    const { app, run, remote, studies } = await setup();
+    const normal = await app.request('http://localhost/api/auth/login');
+    expect(new URL(normal.headers.get('location')!).searchParams.get('scope')).toBe('puzzle:read');
+    const consent = await app.request('http://localhost/api/auth/login?repertoire=1');
+    expect(new URL(consent.headers.get('location')!).searchParams.get('scope')).toBe(
+      'puzzle:read study:read study:write',
+    );
+    remote.scopes = 'study:read';
+    await expect(run(s => s.create('white', 'create001'))).rejects.toMatchObject({ code: 'reconnect' });
+    expect(studies.size).toBe(0);
+  });
+
+  it('creates private White and Black studies once and displays direct remote edits on every read', async () => {
+    const { run, studies, db } = await setup();
+    expect((await run(s => s.create('white', 'create001'))).state).toBe('verified');
+    expect((await run(s => s.create('black', 'create002'))).state).toBe('verified');
+    expect((await run(s => s.create('white', 'create001'))).state).toBe('verified');
+    expect(studies.size).toBe(2);
+    const first = await run(s => s.display());
+    const white = first.studies.find(s => s.color === 'white')!;
+    studies.get(white.id)!.chapters[0] = chapterPgn(white.id, 'initial1', '1. d4 { Edited on Lichess } d5 *');
+    const next = await run(s => s.display());
+    expect(next.studies.find(s => s.color === 'white')!.chapters[0]!.root.children[0]!.comments).toEqual([
+      'Edited on Lichess',
+    ]);
+    expect(next.studies.find(s => s.color === 'white')!.revision).not.toBe(white.revision);
+    const metadata = await db.execute('SELECT * FROM repertoire_chapters');
+    expect(Object.keys(metadata.rows[0]!)).toEqual(['user_id', 'study_id', 'chapter_id', 'revision']);
+  });
+
+  it('isolates users and unrelated studies, requires auth and CSRF, and never accepts client study IDs', async () => {
+    const { app, init, run, studies, db } = await setup();
+    studies.set('unrelate', { name: 'Personal study', owner: 'alice', chapters: [] });
+    await run(s => s.create('white', 'create001'));
+    expect((await run(s => s.display(), 'bob')).studies).toEqual([]);
+    await expect(run(s => s.reconcile('create001'), 'bob')).rejects.toMatchObject({ code: 'invalid' });
+    expect(studies.get('unrelate')!.chapters).toEqual([]);
+    expect((await app.request('http://localhost/api/repertoire')).status).toBe(401);
+    expect((await app.request('http://localhost/api/repertoire/studies', { method: 'POST' })).status).toBe(
+      403,
+    );
+    expect(
+      (
+        await app.request(
+          'http://localhost/api/repertoire/studies',
+          init({ color: 'red', operationId: 'create003' }),
+        )
+      ).status,
+    ).toBe(400);
+    expect((await db.execute("SELECT * FROM repertoire_studies WHERE user_id = 'bob'")).rows).toHaveLength(0);
+  });
+
+  it('reconciles ambiguous creates and remote-success/local-failure without repeating creation', async () => {
+    const { run, remote, studies } = await setup();
+    remote.timeoutCreate = true;
+    expect((await run(s => s.create('white', 'create001'))).state).toBe('pending');
+    expect((await run(s => s.create('white', 'create001'))).state).toBe('verified');
+    expect(studies.size).toBe(1);
+    remote.timeoutCreate = false;
+    expect(
+      (
+        await run(async s => {
+          const original = s.db.execute.bind(s.db);
+          vi.spyOn(s.db, 'execute').mockImplementation(async (stmt, args) => {
+            if (typeof stmt !== 'string' && stmt.sql.startsWith('INSERT INTO repertoire_studies'))
+              throw new Error('Local storage unavailable');
+            return original(stmt, args);
+          });
+          return s.create('black', 'create002');
+        })
+      ).state,
+    ).toBe('pending');
+    expect((await run(s => s.reconcile('create002'))).state).toBe('verified');
+    expect(studies.size).toBe(2);
+  });
+
+  it('never blindly repeats an unconfirmed create and blocks later writes for that color', async () => {
+    const { run, fetchMock } = await setup();
+    fetchMock
+      .mockImplementationOnce(async () =>
+        Response.json({ 'token-alice': { userId: 'alice', scopes: 'study:read,study:write' } }),
+      )
+      .mockImplementationOnce(async () => {
+        throw new Error('Timeout before outcome known');
+      });
+    expect((await run(s => s.create('white', 'create001'))).state).toBe('pending');
+    expect((await run(s => s.reconcile('create001'))).state).toBe('pending');
+    await expect(run(s => s.create('white', 'create002'))).rejects.toMatchObject({ code: 'pending' });
+  });
+
+  it('imports one legal chapter with all comments and variations and reconciles timeouts idempotently', async () => {
+    const { run, remote } = await setup();
+    await run(s => s.create('white', 'create001'));
+    const study = await run(s => s.read('white'));
+    const pgn = '[Result "*"]\n\n{ Root } 1. e4 { Main } (1. d4 { Variation } d5 (1... Nf6 { Nested })) e5 *';
+    remote.timeoutImport = true;
+    expect((await run(s => s.importChapter('white', 'import001', study.revision, pgn))).state).toBe(
+      'pending',
+    );
+    const result = await run(s => s.importChapter('white', 'import001', study.revision, pgn));
+    expect(result.state).toBe('verified');
+    const after = await run(s => s.read('white'));
+    expect(after.chapters).toHaveLength(2);
+    expect(after.chapters[1]!.treeRevision).toBe(parsePgn(pgn)[0]!.treeRevision);
+    await expect(
+      run(s => s.importChapter('white', 'import001', study.revision, '1. c4 *')),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    await expect(run(s => s.importChapter('white', 'illegal1', after.revision, '1. e5 *'))).rejects.toThrow();
+  });
+
+  it('enforces the 64-chapter ceiling and stale study preflight before importing', async () => {
+    const { run, studies, fetchMock } = await setup();
+    await run(s => s.create('white', 'create001'));
+    const study = await run(s => s.read('white'));
+    studies.get(study.id)!.chapters = Array.from({ length: 64 }, (_, i) =>
+      chapterPgn(study.id, `chap${String(i).padStart(4, '0')}`, '*'),
+    );
+    expect((await run(s => s.importChapter('white', 'import001', study.revision, '1. e4 *'))).state).toBe(
+      'conflict',
+    );
+    const current = await run(s => s.read('white'));
+    expect((await run(s => s.importChapter('white', 'import002', current.revision, '1. e4 *'))).state).toBe(
+      'failed',
+    );
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/import-pgn'))).toBe(false);
+  });
+
+  it('preserves annotation/variation associations on updates and guarded undo', async () => {
+    const { run, studies, db } = await setup();
+    await run(s => s.create('white', 'create001'));
+    const study = await run(s => s.read('white'));
+    studies.get(study.id)!.chapters[0] = chapterPgn(study.id, 'initial1');
+    const chapter = (await run(s => s.read('white'))).chapters[0]!;
+    const modified = chapter.pgn
+      .replace('Original', 'Repaired plan')
+      .replace('Queen pawn', 'Preserved variation');
+    expect(
+      (await run(s => s.updateChapter('white', 'update001', chapter.id, chapter.revision, modified))).state,
+    ).toBe('verified');
+    const updated = (await run(s => s.read('white'))).chapters[0]!;
+    expect(updated.root.children[1]!.comments).toEqual(['Preserved variation']);
+    expect((await run(s => s.undo('update001', 'undo0001'))).state).toBe('verified');
+    expect((await run(s => s.read('white'))).chapters[0]!.treeRevision).toBe(chapter.treeRevision);
+    const rows = await db.execute(
+      "SELECT before_pgn, target_revision FROM repertoire_operations WHERE kind = 'update'",
+    );
+    expect(rows.rows[0]!.before_pgn).toBe(chapter.pgn);
+    expect(rows.rows[0]!.target_revision).toBe(updated.treeRevision);
+  });
+
+  it('refuses comment-only concurrent edits, tag changes, foreign chapter IDs, and stale undo', async () => {
+    const { run, studies, fetchMock } = await setup();
+    await run(s => s.create('white', 'create001'));
+    const study = await run(s => s.read('white'));
+    studies.get(study.id)!.chapters[0] = chapterPgn(study.id, 'initial1');
+    const chapter = (await run(s => s.read('white'))).chapters[0]!;
+    studies.get(study.id)!.chapters[0] = chapter.pgn.replace('Original', 'Manual note');
+    expect(
+      (await run(s => s.updateChapter('white', 'update001', chapter.id, chapter.revision, chapter.pgn)))
+        .state,
+    ).toBe('conflict');
+    const current = (await run(s => s.read('white'))).chapters[0]!;
+    expect(
+      (
+        await run(s =>
+          s.updateChapter(
+            'white',
+            'update002',
+            current.id,
+            current.revision,
+            current.pgn.replace('Repertoire', 'Changed tag'),
+          ),
+        )
+      ).state,
+    ).toBe('failed');
+    expect(
+      (await run(s => s.updateChapter('white', 'update003', 'foreign1', current.revision, current.pgn)))
+        .state,
+    ).toBe('conflict');
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/moves'))).toBe(false);
+    expect(
+      (
+        await run(s =>
+          s.updateChapter(
+            'white',
+            'update004',
+            current.id,
+            current.revision,
+            current.pgn.replace('Manual note', 'App repair'),
+          ),
+        )
+      ).state,
+    ).toBe('verified');
+    studies.get(study.id)!.chapters[0] = current.pgn.replace('Manual note', 'Newer manual edit');
+    expect((await run(s => s.undo('update004', 'undo0001'))).state).toBe('conflict');
+  });
+
+  it('exposes incomplete readback and detects annotation loss rather than silently claiming success', async () => {
+    const { run, studies, remote } = await setup();
+    await run(s => s.create('white', 'create001'));
+    const study = await run(s => s.read('white'));
+    studies.get(study.id)!.chapters[0] = chapterPgn(study.id, 'initial1');
+    const chapter = (await run(s => s.read('white'))).chapters[0]!;
+    remote.timeoutUpdate = true;
+    expect(
+      (
+        await run(s =>
+          s.updateChapter(
+            'white',
+            'update001',
+            chapter.id,
+            chapter.revision,
+            chapter.pgn.replace('Original', 'Repair'),
+          ),
+        )
+      ).state,
+    ).toBe('pending');
+    remote.readFailures = 1;
+    expect((await run(s => s.reconcile('update001'))).state).toBe('pending');
+    expect((await run(s => s.reconcile('update001'))).state).toBe('verified');
+    const current = (await run(s => s.read('white'))).chapters[0]!;
+    remote.timeoutUpdate = false;
+    remote.dropComments = true;
+    expect(
+      (
+        await run(s =>
+          s.updateChapter(
+            'white',
+            'update002',
+            current.id,
+            current.revision,
+            current.pgn.replace('Repair', 'Next repair'),
+          ),
+        )
+      ).state,
+    ).toBe('conflict');
+  });
+
+  it('serializes remote requests across users and deduplicates simultaneous creates', async () => {
+    const { run, remote, studies } = await setup();
+    const results = await Promise.all([
+      run(s => s.create('white', 'create001')),
+      run(s => s.create('white', 'create001')),
+      run(s => s.create('black', 'create002'), 'bob'),
+    ]);
+    expect(results.every(r => r.state === 'verified')).toBe(true);
+    expect(studies.size).toBe(2);
+    expect(remote.maxActive).toBe(1);
+  });
+
+  it('persists 429 cooldowns across service instances and leaves receipts readable without remote access', async () => {
+    const { run, app, init, remote, db, fetchMock } = await setup();
+    remote.rejection = 429;
+    expect((await run(s => s.create('white', 'create001'))).state).toBe('failed');
+    const calls = fetchMock.mock.calls.length;
+    await expect(run(s => s.create('black', 'create002'))).rejects.toMatchObject({ code: 'cooldown' });
+    expect(fetchMock.mock.calls).toHaveLength(calls);
+    expect(
+      Number(
+        (await db.execute('SELECT cooldown_until FROM repertoire_remote_state')).rows[0]!.cooldown_until,
+      ),
+    ).toBeGreaterThan(Date.now() + 50000);
+    const response = await app.request('http://localhost/api/repertoire/operations', init());
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as Array<{ state: string }>)[0]!.state).toBe('failed');
+  });
+
+  it('provides validated downstream settings without adding generation, training, or daily behavior', async () => {
+    const { run } = await setup();
+    expect(await run(s => s.settings())).toEqual(DEFAULT_REPERTOIRE_SETTINGS);
+    expect(
+      await run(s => s.saveSettings({ ...DEFAULT_REPERTOIRE_SETTINGS, depthFullMoves: 20 })),
+    ).toMatchObject({ depthFullMoves: 20, dailyEnabled: false });
+    await expect(
+      run(s => s.saveSettings({ ...DEFAULT_REPERTOIRE_SETTINGS, depthFullMoves: 31 })),
+    ).rejects.toMatchObject({ code: 'invalid' });
+  });
+
+  it('recovers imports by returned ID after a chapter rename and rejects tag loss in readback', async () => {
+    const { run, studies, remote, fetchMock } = await setup();
+    await run(s => s.create('white', 'create001'));
+    const study = await run(s => s.read('white'));
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const response = await original(input, init);
+      if (String(input).endsWith('/import-pgn')) {
+        studies.get(study.id)!.chapters[1] = studies
+          .get(study.id)!
+          .chapters[1]!.replace(/\[ChapterName "[^"]*"\]/, '[ChapterName "Renamed on Lichess"]');
+        remote.readFailures = 1;
+      }
+      return response;
+    });
+    expect(
+      (
+        await run(s =>
+          s.importChapter('white', 'import001', study.revision, '[Event "Original event"]\n\n1. e4 *'),
+        )
+      ).state,
+    ).toBe('pending');
+    expect((await run(s => s.reconcile('import001'))).state).toBe('verified');
+    const current = await run(s => s.read('white'));
+    fetchMock.mockImplementation(async (input, init) => {
+      const response = await original(input, init);
+      if (String(input).endsWith('/import-pgn'))
+        studies.get(study.id)!.chapters[2] = studies
+          .get(study.id)!
+          .chapters[2]!.replace('Original event', 'Lost event');
+      return response;
+    });
+    expect(
+      (
+        await run(s =>
+          s.importChapter('white', 'import002', current.revision, '[Event "Original event"]\n\n1. d4 *'),
+        )
+      ).state,
+    ).toBe('conflict');
+  });
+
+  it('safely fails undispatched receipts and never exposes historical PGN to another user', async () => {
+    const { db, run, app } = await setup();
+    await db.execute({
+      sql: `INSERT INTO repertoire_operations (id, user_id, color, kind, state, marker, created_at, before_pgn)
+        VALUES ('stopped1', 'alice', 'white', 'create', 'pending', 'Stopped marker', ?, 'Private history')`,
+      args: [Date.now()],
+    });
+    expect((await run(s => s.reconcile('stopped1'))).state).toBe('failed');
+    expect((await run(s => s.create('white', 'create001'))).state).toBe('verified');
+    const bobCookie = `liu_session=${await createSession(db, 'bob', 60000)}`;
+    const other = await app.request('http://localhost/api/repertoire/operations', {
+      headers: { Cookie: bobCookie },
+    });
+    expect(await other.json()).toEqual([]);
+    const aliceCookie = `liu_session=${await createSession(db, 'alice', 60000)}`;
+    const own = await app.request('http://localhost/api/repertoire/operations', {
+      headers: { Cookie: aliceCookie },
+    });
+    expect(await own.text()).not.toContain('Private history');
+  });
+
+  it('treats oversized success responses as ambiguous instead of enabling duplicate creation', async () => {
+    const { run, studies, fetchMock } = await setup();
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const response = await original(input, init);
+      return String(input).endsWith('/api/study') ? new Response('x'.repeat(512 * 1024 + 1)) : response;
+    });
+    expect((await run(s => s.create('white', 'create001'))).state).toBe('pending');
+    expect((await run(s => s.create('white', 'create001'))).state).toBe('verified');
+    expect(studies.size).toBe(1);
+  });
+});

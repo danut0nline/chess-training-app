@@ -1,0 +1,71 @@
+import { Hono } from 'hono';
+import type { Config } from './config.ts';
+import type { Db } from './db.ts';
+import { requireUser, type Env } from './middleware.ts';
+import type { RepertoireColor, RepertoireSettings } from '../shared/repertoire.ts';
+import { StudyError } from './repertoireRemote.ts';
+import { listStudyReceipts, withStudyService } from './repertoireStudies.ts';
+
+export function repertoireRoutes({
+  db,
+  config,
+  fetch,
+}: {
+  db: Db;
+  config: Config;
+  fetch: typeof globalThis.fetch;
+}): Hono<Env> {
+  const app = new Hono<Env>();
+  app.use('*', requireUser(db));
+  app.onError((error, c) => {
+    if (error instanceof StudyError) return c.json({ error: error.message, code: error.code }, error.status);
+    return c.json(
+      { error: 'Study operation unavailable. Check operation receipts before retrying.', code: 'remote' },
+      502,
+    );
+  });
+  const color = (value: unknown): RepertoireColor => {
+    if (value !== 'white' && value !== 'black')
+      throw new StudyError('Choose White or Black.', 'invalid', 400);
+    return value;
+  };
+  const text = (value: unknown): string => {
+    if (typeof value !== 'string') throw new StudyError('Missing string field.', 'invalid', 400);
+    return value;
+  };
+  app.get('/', c =>
+    withStudyService(db, config, fetch, c.get('user').id, async service => c.json(await service.display())),
+  );
+  app.get('/operations', async c => c.json(await listStudyReceipts(db, c.get('user').id)));
+  app.put('/settings', async c => {
+    const body = await c.req.json<RepertoireSettings>().catch(() => null);
+    if (!body) return c.json({ error: 'Invalid JSON body.' }, 400);
+    return withStudyService(db, config, fetch, c.get('user').id, async service =>
+      c.json(await service.saveSettings(body)),
+    );
+  });
+  app.post('/studies', async c => {
+    const body = await c.req.json<Record<string, unknown>>().catch(() => null);
+    if (!body || Array.isArray(body)) return c.json({ error: 'Invalid JSON body.' }, 400);
+    const selectedColor = color(body.color);
+    const operationId = text(body.operationId);
+    return withStudyService(db, config, fetch, c.get('user').id, async service =>
+      c.json(await service.create(selectedColor, operationId)),
+    );
+  });
+  app.post('/reconcile/:id', c =>
+    withStudyService(db, config, fetch, c.get('user').id, async service =>
+      c.json(await service.reconcile(c.req.param('id'))),
+    ),
+  );
+  app.post('/undo/:id', async c => {
+    const body = await c.req.json<Record<string, unknown>>().catch(() => null);
+    if (!body || Array.isArray(body)) return c.json({ error: 'Invalid JSON body.' }, 400);
+    const operationId = text(body.operationId);
+    return withStudyService(db, config, fetch, c.get('user').id, async service =>
+      c.json(await service.undo(c.req.param('id'), operationId)),
+    );
+  });
+  // Mutations are service contracts for generation/repair, not a local PGN editor.
+  return app;
+}

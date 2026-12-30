@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Study-backed opening repertoire</title>
+    <style>
+      body {
+        font:
+          16px system-ui,
+          sans-serif;
+        line-height: 1.6;
+        max-width: 960px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+      }
+      code,
+      pre {
+        font-family: Consolas, monospace;
+        overflow-wrap: anywhere;
+      }
+      pre {
+        background: #f2f4f6;
+        padding: 1rem;
+        overflow-x: auto;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      th,
+      td {
+        border: 1px solid #bbb;
+        padding: 0.5rem;
+        text-align: left;
+        vertical-align: top;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Study-backed opening repertoire</h1>
+    <p>
+      The app displays your dedicated White and Black Lichess studies. Lichess is the sole active repertoire
+      source: edit moves, chapter names, variations, and comments directly there. Refresh the Opening
+      repertoire screen in Training Room to read those edits immediately. There is no local PGN editor, import
+      step, or active line-tree mirror.
+    </p>
+    <h2>Connection and privacy</h2>
+    <ol>
+      <li>
+        Choose <strong>Connect / reconnect Lichess studies</strong>. This explicitly requests
+        <code>study:read</code> and <code>study:write</code> in addition to configured OAuth scopes. Normal
+        sign-in does not silently request study access.
+      </li>
+      <li>
+        After consent, create a private White study and a private Black study. Creation disables cloning and
+        sharing. Lichess permits up to 30 study creations per day.
+      </li>
+      <li>
+        Keep those studies dedicated to this app. Only stored user-owned managed study IDs and IDs recovered
+        from durable creation receipts are eligible for operations. Arbitrary existing studies cannot be
+        attached or edited by supplying an ID.
+      </li>
+      <li>
+        Edit the studies on Lichess and refresh the app. Missing, expired, revoked, or insufficient tokens
+        require reconnection; tokens remain encrypted server-side.
+      </li>
+    </ol>
+    <p>
+      Creation requests <code>visibility=private</code>. Changing visibility or membership directly on Lichess
+      changes who can access the study. The documented metadata API does not expose visibility, so the app
+      cannot assert that a manually changed study is still private or forcibly restore privacy. Keep
+      visibility private on Lichess.
+    </p>
+    <h2>Documented remote API operations</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Operation</th>
+          <th>API and constraints</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Create</td>
+          <td>
+            <code>POST /api/study</code>, form-encoded settings, private visibility. It creates one empty
+            chapter.
+          </td>
+        </tr>
+        <tr>
+          <td>Export</td>
+          <td>
+            <code
+              >GET
+              /api/study/{studyId}.pgn?comments=true&amp;variations=true&amp;clocks=true&amp;orientation=true</code
+            >. Every read is authenticated and fresh. Chapter IDs come from matching
+            <code>ChapterURL</code> tags.
+          </td>
+        </tr>
+        <tr>
+          <td>Import</td>
+          <td>
+            <code>POST /api/study/{studyId}/import-pgn</code> creates new chapters; it does not update an
+            existing chapter. The service deliberately accepts one legal standard-chess game per operation,
+            with a unique receipt marker as chapter name. Read the current study revision first. At most 64
+            chapters, including the initial chapter, may exist. For multiple games, issue separate bounded
+            operations with fresh revisions.
+          </td>
+        </tr>
+        <tr>
+          <td>Update</td>
+          <td>
+            <code>POST /api/study/{studyId}/{chapterId}/moves</code> replaces the complete move tree,
+            returning 204. It does not modify tags. Preserve every tag and the initial FEN; the service
+            rejects tag changes. Comments, glyphs, root notes, and nested variations must round-trip in
+            readback.
+          </td>
+        </tr>
+        <tr>
+          <td>Recovery</td>
+          <td>
+            <code>GET /api/study/by/{username}</code> lists authenticated study metadata for matching the
+            exact randomized creation marker. Import recovery uses returned chapter IDs or the exact chapter
+            marker, never a guessed chapter or a repeated import.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      PGN is parsed in memory using a recursive variation parser and chess.js legality checks for every
+      branch. Limits: 512 KiB per PGN/remote response, 64 games, 30,000 tokens, 10,000 move nodes, 512 plies
+      per line, and 32 nested variations. Unsupported variants, illegal branch moves, malformed syntax,
+      duplicate tags, and inconsistent results are rejected. Import readback checks original non-generated tag
+      values, as well as the entire annotated move tree. Export-generated identity, name, annotator, and
+      orientation tags are intentionally controlled by Lichess/import parameters.
+    </p>
+    <h2>Publication, conflicts, and undo</h2>
+    <ul>
+      <li>
+        All operations are user-scoped. A dedicated PostgreSQL connection holds a user advisory lock across
+        each service call. A second global advisory lock serializes study HTTP requests across app instances,
+        including response-body consumption.
+      </li>
+      <li>
+        Requests identify <code>ChessTrainingApp/1.0</code> with its repository URL and have a 15-second
+        timeout. A 429 stores a database-backed cooldown of at least one minute (or longer
+        <code>Retry-After</code>). No request is sent during cooldown. Read/reconciliation retries are
+        explicit; writes are never blindly retried.
+      </li>
+      <li>
+        A durable receipt is committed before dispatch. The same operation ID with the same request
+        returns/reconciles that receipt; reusing it for different content is a conflict. One unresolved
+        operation blocks other writes for that color. A receipt interrupted before dispatch can be failed
+        safely; an uncertain dispatched operation remains pending until reconciliation.
+      </li>
+      <li>
+        Before import, compare the full study revision; before replacement, compare the chapter revision,
+        including comments, variations, and tags. Store the pre-change PGN only as guarded undo history. Read
+        back after every mutation before marking it verified.
+      </li>
+      <li>
+        Timeouts, 5xx errors, interrupted imports, and remote success followed by local persistence failure
+        remain pending. Reconciliation only reads remote state and completes missing local metadata. An absent
+        ambiguous create/import never automatically creates another study/chapter. If a marker was manually
+        renamed before its ID was recovered, manual inspection may be necessary; preserve the receipt rather
+        than guessing.
+      </li>
+      <li>
+        Readback mismatch, annotation loss, chapter deletion, or newer revisions produce conflict, not a
+        silent overwrite or false success. A confirmed rejected request is failed. Pending/conflict/failed
+        receipts remain visible even when remote permission or availability is lost.
+      </li>
+      <li>
+        Undo applies a verified repair's stored snapshot to Lichess only when the current full chapter
+        revision still matches the verified publication. Newer manual edits are never knowingly overwritten.
+        Undo itself has a durable receipt and readback.
+      </li>
+    </ul>
+    <p>
+      <strong>Concurrency limitation:</strong> Lichess documents neither compare-and-swap nor a cross-system
+      transaction. A manual edit between preflight and mutation can still be overwritten. Readback detects
+      differing outcomes, but cannot prove that a simultaneous edit was not lost when the resulting tree
+      matches the app write. These checks reduce the race; they do not eliminate it.
+    </p>
+    <h2>Service and downstream contracts</h2>
+    <p>
+      <code>withStudyService(db, config, fetch, userId, callback)</code> is the required service entry point.
+      It checks live token scope/user identity and provides connection-scoped locking. Within the callback use
+      <code>create</code>, <code>read</code>, <code>display</code>, <code>importChapter</code>,
+      <code>updateChapter</code>, <code>reconcile</code>, <code>undo</code>, <code>settings</code>, and
+      <code>saveSettings</code>. Import/update are internal contracts for generation and repair, not browser
+      editing endpoints. Pass a stable operation ID and the revision from a fresh read; never treat the
+      returned receipt as success unless its state is <code>verified</code>.
+    </p>
+    <p>
+      HTTP routes require the authenticated session. Mutations also require
+      <code>X-Requested-With: fetch</code>: <code>GET /api/repertoire</code>,
+      <code>GET /api/repertoire/operations</code>, <code>POST /api/repertoire/studies</code>,
+      <code>POST /api/repertoire/reconcile/{id}</code>, <code>POST /api/repertoire/undo/{id}</code>, and
+      <code>PUT /api/repertoire/settings</code>.
+    </p>
+    <p>
+      <code>shared/repertoire.ts</code> defines transient chapter/tree/position/decision contracts,
+      publication receipts, and progress/settings contracts for #199, #198, #200, and #202. A position key
+      keeps board, side to move, castling rights, and legal en-passant state. Decisions reference current
+      revisions and accepted legal UCI alternatives. This foundation does not generate repairs, schedule
+      training, process games, generate move notes, or add Daily plan behavior.
+    </p>
+    <p>
+      Defaults: 15 full moves, 5% opponent frequency, initial 100 analyzed games, Daily plan off, and 10 daily
+      tasks. Settings validation permits depth 1–30, frequency 1–100%, and daily count 1–50; initial game
+      count stays 100. Persisted tables contain settings, study/chapter IDs and revisions, progress, operation
+      hashes/markers/status, and historical repair/undo snapshots only. No active PGN or annotation mirror is
+      persisted.
+    </p>
+    <h2>Verification and sources</h2>
+    <p>
+      Focused tests cover full annotated PGN round-trip, nested variations and setup FEN, consent, private
+      creation, isolation, direct edits, revision conflicts, 64-chapter limits, durable recovery, cooldowns,
+      serialized requests, annotation loss, and undo. Tests use an API-shaped remote simulator with a real
+      isolated PostgreSQL database. Live private-study mutation requires the player's explicit OAuth consent
+      and is not performed by automated tests.
+    </p>
+    <ul>
+      <li><a href="https://lichess.org/api#tag/Studies">Official Lichess study API</a></li>
+      <li>
+        <a href="https://github.com/lichess-org/api/tree/master/doc/specs/tags/studies"
+          >Official public study API definitions</a
+        >
+      </li>
+      <li>
+        <a href="https://github.com/lichess-org/api/blob/master/doc/specs/tags/oauth/api-token-test.yaml"
+          >Official token scope test definition</a
+        >
+      </li>
+      <li>
+        <a href="https://lichess.org/api#section/Introduction/Rate-limiting"
+          >Official rate-limiting guidance</a
+        >
+      </li>
+    </ul>
+  </body>
+</html>

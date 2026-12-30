@@ -34,6 +34,7 @@ describe('Training Room', () => {
         '/endpoint/review-mistakes',
         '/endpoint/games',
         '/endpoint/trainer-360',
+        '/endpoint/repertoire',
         '/endpoint/blind',
         '/endpoint/woodpecker',
         '/endpoint/visualization',
