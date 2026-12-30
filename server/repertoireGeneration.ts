@@ -16,6 +16,7 @@ import type { ValidatedOccurrence } from './repertoireEvidence.ts';
 import { RepertoireExplorer } from './repertoireExplorer.ts';
 import type { ExplorerPosition } from './repertoireExplorer.ts';
 import { parsePgn, positionKey, writePgn } from './repertoirePgn.ts';
+import { annotateGeneratedMove, annotateMoves } from './repertoireNotes.ts';
 import { StudyError } from './repertoireRemote.ts';
 import { getStudyReceipt, type StudyService } from './repertoireStudies.ts';
 
@@ -55,6 +56,7 @@ function add(parent: RepertoireNode, uci: string, comment: string): RepertoireNo
     );
     child.uci = move.from + move.to + (move.promotion ?? '');
     child.san = move.san;
+    annotateGeneratedMove(parent, child);
     if (comment) child.comments.push(comment);
     parent.children.push(child);
     return child;
@@ -206,6 +208,7 @@ export async function buildRepertoire(
       queue.push(child);
     }
   }
+  annotateMoves(root, true);
   return { root, coverage, occurrences };
 }
 
@@ -409,7 +412,8 @@ export async function generateRepertoire(
           if (repairs.conflicting)
             built.coverage.unresolved.push('Conflicting stored analysis prevented an automatic replacement.');
           const additions = mergeGenerated(initial.root, built.root);
-          if (repairs.changed || additions)
+          const notes = annotateMoves(initial.root);
+          if (repairs.changed || additions || notes.changed)
             built.coverage.publication = await service.updateChapter(
               color,
               `${id}_repair`,
@@ -449,7 +453,8 @@ export async function generateRepertoire(
           'A verified repair affects a manually edited chapter; the existing move was preserved for review.',
         );
       const additions = mergeGenerated(game.root, built.root);
-      if (repairs.changed || additions)
+      const notes = annotateMoves(game.root);
+      if (repairs.changed || additions || notes.changed)
         built.coverage.publication = await service.updateChapter(
           color,
           id,

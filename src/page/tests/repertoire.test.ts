@@ -32,6 +32,37 @@ describe('study display', () => {
     vi.clearAllMocks();
   });
 
+  it('surfaces incomplete note publication during explicit refresh', async () => {
+    vi.mocked(apiFetch).mockImplementation(async path => {
+      if (path.endsWith('/notes/refresh'))
+        return Response.json({
+          complete: false,
+          moves: 2,
+          annotated: 0,
+          remainingChapters: 1,
+          receipts: [],
+          errors: ['Reconcile the pending operation.'],
+        });
+      if (path.endsWith('/operations')) return Response.json([]);
+      if (path.endsWith('/generation')) return Response.json(null);
+      return Response.json({ settings: DEFAULT_REPERTOIRE_SETTINGS, receipts: [], studies: [] });
+    });
+    mount();
+    await vi.waitFor(() => {
+      expect(vi.mocked(apiFetch).mock.calls.length).toBeGreaterThanOrEqual(3);
+      expect(
+        [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+          b => b.textContent === 'Refresh from Lichess',
+        )?.disabled,
+      ).toBe(false);
+    });
+    [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find(b => b.textContent === 'Refresh from Lichess')!
+      .click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Notes incomplete'));
+    expect(document.body.textContent).toContain('Reconcile the pending operation.');
+  });
+
   it('reads current studies, escapes private notes, preserves base-path reconnect, and refreshes direct edits', async () => {
     const root = {
       path: '',

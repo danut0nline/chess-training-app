@@ -6,6 +6,7 @@ import type {
   RepertoireDisplay,
   RepertoireGeneration,
   RepertoireNode,
+  RepertoireNoteMaintenance,
   RepertoireReceipt,
   RepertoireSettings,
 } from '../../shared/repertoire';
@@ -22,6 +23,7 @@ export class RepertoirePage {
   private busy = false;
   private started = false;
   private generation?: RepertoireGeneration;
+  private noteStatus = '';
   private depth = 15;
   private frequency = 5;
 
@@ -103,6 +105,7 @@ export class RepertoirePage {
         depthFullMoves: this.depth,
         opponentFrequencyPercent: this.frequency,
       };
+
       await this.request('/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -122,6 +125,25 @@ export class RepertoirePage {
       this.error = error;
       this.redraw();
     }
+  };
+
+  private refreshNotes = async (): Promise<void> => {
+    if (this.busy || this.controller.signal.aborted) return;
+    this.busy = true;
+    this.error = '';
+    this.noteStatus = '';
+    this.redraw();
+    try {
+      const result = (await this.request('/notes/refresh', {
+        method: 'POST',
+      })) as RepertoireNoteMaintenance;
+      this.noteStatus = result.complete
+        ? `Notes verified for ${result.annotated} of ${result.moves} moves.`
+        : `Notes incomplete: ${result.remainingChapters} chapters remain. ${result.errors.join(' ')}`;
+    } catch (error) {
+      this.noteStatus = error instanceof Error ? error.message : 'Note maintenance failed.';
+    }
+    await this.refresh();
   };
 
   private tree(node: RepertoireNode): VNode {
@@ -192,11 +214,12 @@ export class RepertoirePage {
             'button.btn.btn-outline-secondary',
             {
               attrs: { type: 'button', disabled: this.busy },
-              on: { click: () => void this.refresh() },
+              on: { click: () => void this.refreshNotes() },
             },
             this.busy ? 'Reading studies…' : 'Refresh from Lichess',
           ),
           ...(this.error ? [h('p.alert.alert-warning.mt-3', { attrs: { role: 'alert' } }, this.error)] : []),
+          ...(this.noteStatus ? [h('p.mt-3', this.noteStatus)] : []),
           h('section.card.card-body.mt-3', [
             h('h2.h4', 'Generate from analyzed games'),
             h(

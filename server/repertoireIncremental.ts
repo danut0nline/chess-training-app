@@ -1,4 +1,5 @@
 import { Chess } from 'chess.js';
+import { annotateGeneratedMove, annotateMoves } from './repertoireNotes.ts';
 import type { RepertoireColor, RepertoireNode, RepertoireStudy } from '../shared/repertoire.ts';
 import type { Config } from './config.ts';
 import type { Db, Tx } from './db.ts';
@@ -589,11 +590,15 @@ async function repairEligible(
               positionKey: board.fen().split(' ').slice(0, 4).join(' '),
               san: move.san,
               uci: replacement,
-              comments: ['Stored analysis recommended this move instead of a verified mistake or blunder.'],
+              comments: [],
               leadingComments: [],
               nags: [],
               children: [],
             };
+            annotateGeneratedMove(node, node.children[index]!);
+            node.children[index]!.comments.push(
+              'Stored analysis recommended this move instead of a verified mistake or blunder.',
+            );
           }
           changed = true;
         } else visit(child);
@@ -675,27 +680,34 @@ async function repairEligible(
           positionKey: positionKey(board.fen()),
           san: answer.san,
           uci: next.bestUci,
-          comments: ['Stored analysis recommended this response.'],
+          comments: [],
           leadingComments: [],
           nags: [],
           children: [],
         };
-        parent.children.push({
+        const replyNode: RepertoireNode = {
           path: `${parent.path}.${parent.children.length}`,
           ply: parent.ply + 1,
           fen: replyFen,
           positionKey: positionKey(replyFen),
           san: reply.san,
           uci: opponent.playedUci,
-          comments: ['Explorer frequency met the configured threshold; popularity is not engine analysis.'],
+          comments: [],
           leadingComments: [],
           nags: [],
           children: [response],
-        });
+        };
+        annotateGeneratedMove(parent, replyNode);
+        replyNode.comments.push(
+          'Explorer frequency met the configured threshold; popularity is not engine analysis.',
+        );
+        response.comments.push('Stored analysis recommended this response.');
+        parent.children.push(replyNode);
         changed = true;
       }
     }
     if (changed) {
+      annotateMoves(parsed.root);
       if (writes >= 1) {
         deferred = true;
         break;

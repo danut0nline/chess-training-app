@@ -78,6 +78,7 @@ describe('repertoire generation', () => {
       },
     );
     expect(generated.root.children[0]!.uci).toBe('d2d4');
+    expect(generated.root.children[0]!.comments.join(' ')).toContain('d2 to d4');
     expect(generated.root.children[0]!.children).toEqual([]);
     expect(generated.coverage.repairs).toBe(1);
     expect(generated.coverage.unresolved.some(message => message.includes('unavailable'))).toBe(true);

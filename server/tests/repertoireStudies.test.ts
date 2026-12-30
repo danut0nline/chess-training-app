@@ -8,6 +8,7 @@ import { encrypt } from '../crypto.ts';
 import { createSession } from '../sessions.ts';
 import { withStudyService, type StudyService } from '../repertoireStudies.ts';
 import { parsePgn, writePgn } from '../repertoirePgn.ts';
+import { maintainNotes } from '../repertoireNotes.ts';
 import { STUDY_USER_AGENT } from '../repertoireRemote.ts';
 import { DEFAULT_REPERTOIRE_SETTINGS } from '../../shared/repertoire.ts';
 import type { RepertoireGeneration } from '../../shared/repertoire.ts';
@@ -140,6 +141,59 @@ async function setup() {
 }
 
 describe('study-backed repertoire', () => {
+  it('maintains missing notes through verified study writes without replacing direct human edits', async () => {
+    const { run, studies } = await setup();
+    await run(s => s.create('white', 'create001'));
+    const remote = studies.get('study001')!;
+    remote.chapters[0] = chapterPgn(
+      'study001',
+      'initial1',
+      '1. e4 { My own idea } (1. d4 { [%eval 0.3] } d5) e5 *',
+    );
+    const first = await run(maintainNotes);
+    expect(first.complete).toBe(true);
+    expect(first.receipts[0]!.state).toBe('verified');
+    let game = parsePgn(remote.chapters[0]!)[0]!;
+    expect(game.root.children[0]!.comments).toEqual(['My own idea']);
+    expect(game.root.children[1]!.comments.join(' ')).toContain('d2 to d4');
+    expect((await run(maintainNotes)).receipts).toHaveLength(0);
+    game.root.children[1]!.comments = ['Edited directly'];
+    game.root.children[0]!.children[0]!.comments = [];
+    remote.chapters[0] = writePgn(game);
+    expect((await run(maintainNotes)).complete).toBe(true);
+    game = parsePgn(remote.chapters[0]!)[0]!;
+    expect(game.root.children[1]!.comments).toEqual(['Edited directly']);
+    expect(game.root.children[0]!.children[0]!.comments.join(' ')).toContain('e7 to e5');
+  });
+
+  it('does not claim coverage when remote note readback loses comments', async () => {
+    const { run, studies, remote } = await setup();
+    await run(s => s.create('white', 'create001'));
+    studies.get('study001')!.chapters[0] = chapterPgn('study001', 'initial1', '1. e4 e5 *');
+    remote.dropComments = true;
+    const result = await run(maintainNotes);
+    expect(result.complete).toBe(false);
+    expect(result.remainingChapters).toBe(1);
+    expect(result.receipts[0]!.state).not.toBe('verified');
+  });
+
+  it('requires authentication and reports note maintenance through the API', async () => {
+    const { app, init, run, studies } = await setup();
+    await run(s => s.create('black', 'create001'));
+    studies.get('study001')!.chapters[0] = chapterPgn('study001', 'initial1', '1. e4 e5 *');
+    expect(
+      (
+        await app.request('/api/repertoire/notes/refresh', {
+          method: 'POST',
+          headers: { 'X-Requested-With': 'fetch' },
+        })
+      ).status,
+    ).toBe(401);
+    const response = await app.request('/api/repertoire/notes/refresh', init({}));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ complete: true, moves: 2, annotated: 2 });
+  });
+
   it('publishes generated games through authenticated routes and preserves manual edits and undo on regeneration', async () => {
     const { app, init, run, studies, db, remote } = await setup();
     await run(s => s.create('white', 'create001'));
