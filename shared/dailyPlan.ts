@@ -51,6 +51,21 @@ export interface DailyPlanSummary {
   counts: DailyPlanCounts;
 }
 
+export interface MistakePlanExplanation {
+  status: 'disabled' | 'insufficient' | 'prioritized' | 'no-matching-due';
+  limit: number;
+  selected: number;
+  prioritized: number;
+  areas: Array<{
+    startMove: number;
+    endMove: number;
+    mistakes: number;
+    blunders: number;
+    games: number;
+    selected: number;
+  }>;
+}
+
 export interface DailyPlanItem {
   position: number;
   kind: DailyPlanKind;
@@ -67,6 +82,7 @@ export interface DailyPlan extends DailyPlanSummary {
   settings: DailyPlanSettings;
   settingsAppliedToCurrentPlan: boolean;
   items: DailyPlanItem[];
+  mistakeExplanation?: MistakePlanExplanation;
 }
 
 export interface DailyPlanRunPuzzle extends PuzzleRunItem {

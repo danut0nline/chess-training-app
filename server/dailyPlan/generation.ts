@@ -12,6 +12,7 @@ import { DAILY_PLAN_BAND } from '../../shared/dailyPlan.ts';
 import { HANG_PATTERN, type HangingExerciseType } from '../../shared/hanging.ts';
 import { getPlan, getSettings } from './store.ts';
 import { ensureDailyPlanEndgame } from './endgame.ts';
+import { selectMistakeReviews } from './mistakeSelection.ts';
 import type { EnsureOutcome, PickedBand, PlanError } from './types.ts';
 
 const MAX_RATING = 4000;
@@ -673,15 +674,7 @@ const runEnsurePlan = async (
   const querySyzygy = createSyzygyClient(fetchImpl);
   const existing = await getPlan(db, userId, planDate);
   if (!existing) {
-    const dueMistakes = await db.execute({
-      sql: `SELECT c.puzzle_id
-            FROM review_cards c
-            JOIN puzzles p ON p.id = c.puzzle_id
-            JOIN game_mistake_puzzles gmp ON gmp.user_id = c.user_id AND gmp.puzzle_id = c.puzzle_id
-            WHERE c.user_id = ? AND c.due_at <= ?
-            ORDER BY c.due_at, c.puzzle_id LIMIT ?`,
-      args: [userId, now, settings.reviewMistakes],
-    });
+    const dueMistakes = await selectMistakeReviews(db, userId, now, settings.reviewMistakes);
     const due = await db.execute({
       sql: `SELECT c.puzzle_id
             FROM review_cards c JOIN puzzles p ON p.id = c.puzzle_id
@@ -691,13 +684,13 @@ const runEnsurePlan = async (
       args: [userId, now, settings.review],
     });
     const inserted = await db.execute({
-      sql: `INSERT INTO daily_plans (user_id, plan_date, created_at, updated_at)
-            VALUES (?, ?, ?, ?)
+      sql: `INSERT INTO daily_plans (user_id, plan_date, created_at, updated_at, mistake_explanation)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT (user_id, plan_date) DO NOTHING`,
-      args: [userId, planDate, now, now],
+      args: [userId, planDate, now, now, JSON.stringify(dueMistakes.explanation)],
     });
     if (inserted.rowsAffected > 0) {
-      const mistakeIds = dueMistakes.rows.map(row => String(row.puzzle_id));
+      const mistakeIds = dueMistakes.ids;
       const dueIds = due.rows.map(row => String(row.puzzle_id));
       const statements = [
         ...mistakeIds.map((puzzleId, position) => ({

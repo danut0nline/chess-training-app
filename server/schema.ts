@@ -323,6 +323,7 @@ export const dailyPlans = pgTable(
     hangingReady: integer('hanging_ready').notNull().default(0),
     blindReady: integer('blind_ready').notNull().default(0),
     settingsApplied: integer('settings_applied').notNull().default(1),
+    mistakeExplanation: text('mistake_explanation'),
     createdAt: epochMs('created_at').notNull(),
     updatedAt: epochMs('updated_at').notNull(),
   },

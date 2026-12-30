@@ -5,14 +5,9 @@ import type { GameMistakeListResponse, GameMistakePuzzle, GameMistakeReport } fr
 
 const MAX_LIST = 200;
 
-export function mistakeRoutes(deps: { db: Db }): Hono<Env> {
-  const { db } = deps;
-  const app = new Hono<Env>();
-  app.use('*', requireUser(db));
-
-  app.get('/report', async c => {
-    const res = await db.execute({
-      sql: `WITH saved AS (
+export async function getGameMistakeReport(db: Db, userId: string): Promise<GameMistakeReport> {
+  const res = await db.execute({
+    sql: `WITH saved AS (
               SELECT *, ((ply - 1) / 20) * 10 + 1 AS start_move
               FROM game_mistake_puzzles
               WHERE user_id = ? AND ply > 0 AND classification IN ('mistake', 'blunder')
@@ -33,29 +28,36 @@ export function mistakeRoutes(deps: { db: Db }): Hono<Env> {
                    examples.best_uci, examples.classification
             FROM areas JOIN examples USING (start_move) CROSS JOIN totals
             ORDER BY (areas.mistakes + areas.blunders) DESC, areas.blunders DESC, areas.start_move`,
-      args: [c.get('user').id],
-    });
-    const areas: GameMistakeReport['areas'] = res.rows.map(row => ({
-      startMove: Number(row.start_move),
-      endMove: Number(row.start_move) + 9,
-      mistakes: Number(row.mistakes),
-      blunders: Number(row.blunders),
-      games: Number(row.games),
-      example: {
-        source: row.source as GameMistakePuzzle['source'],
-        gameUrl: row.game_url == null ? null : String(row.game_url),
-        ply: Number(row.ply),
-        playedSan: String(row.played_san),
-        bestUci: row.best_uci == null ? null : String(row.best_uci),
-        classification: row.classification as GameMistakePuzzle['classification'],
-      },
-    }));
-    return c.json({
-      total: Number(res.rows[0]?.total ?? 0),
-      games: Number(res.rows[0]?.total_games ?? 0),
-      areas,
-    } satisfies GameMistakeReport);
+    args: [userId],
   });
+  const areas: GameMistakeReport['areas'] = res.rows.map(row => ({
+    startMove: Number(row.start_move),
+    endMove: Number(row.start_move) + 9,
+    mistakes: Number(row.mistakes),
+    blunders: Number(row.blunders),
+    games: Number(row.games),
+    example: {
+      source: row.source as GameMistakePuzzle['source'],
+      gameUrl: row.game_url == null ? null : String(row.game_url),
+      ply: Number(row.ply),
+      playedSan: String(row.played_san),
+      bestUci: row.best_uci == null ? null : String(row.best_uci),
+      classification: row.classification as GameMistakePuzzle['classification'],
+    },
+  }));
+  return {
+    total: Number(res.rows[0]?.total ?? 0),
+    games: Number(res.rows[0]?.total_games ?? 0),
+    areas,
+  };
+}
+
+export function mistakeRoutes(deps: { db: Db }): Hono<Env> {
+  const { db } = deps;
+  const app = new Hono<Env>();
+  app.use('*', requireUser(db));
+
+  app.get('/report', async c => c.json(await getGameMistakeReport(db, c.get('user').id)));
 
   app.get('/', async c => {
     const userId = c.get('user').id;

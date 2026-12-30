@@ -161,6 +161,40 @@ export class DailyPlanPage {
             'p.mb-3',
             `${counts.completed} of ${counts.total} tasks complete · ${counts.solved} solved · ${counts.failed} failed · ${formatPercent(accuracy)} accuracy`,
           ),
+          plan.mistakeExplanation
+            ? h('div.alert.alert-light', [
+                h('h3.h6', 'Game mistake review selection'),
+                h(
+                  'p.mb-1',
+                  plan.mistakeExplanation.status === 'disabled'
+                    ? 'Game mistake review was disabled when this plan was generated.'
+                    : plan.mistakeExplanation.status === 'insufficient'
+                      ? 'Not enough recurring evidence across affected games; due game mistakes use their usual order.'
+                      : plan.mistakeExplanation.status === 'no-matching-due'
+                        ? 'No due game mistakes matched supported ranges; due game mistakes use their usual order.'
+                        : `${plan.mistakeExplanation.prioritized} of ${plan.mistakeExplanation.selected} due game mistakes were prioritized by supported move ranges. Remaining slots use the usual due order.`,
+                ),
+                h(
+                  'p.mb-1',
+                  `${plan.mistakeExplanation.selected} selected, within your configured limit of ${plan.mistakeExplanation.limit}.`,
+                ),
+                plan.mistakeExplanation.areas.length
+                  ? h(
+                      'p.mb-1',
+                      `Supported ranges, ranked by saved count, then blunders, then earlier moves: ${plan.mistakeExplanation.areas
+                        .map(
+                          area =>
+                            `moves ${area.startMove}–${area.endMove} (${area.mistakes} ${area.mistakes === 1 ? 'mistake' : 'mistakes'}, ${area.blunders} ${area.blunders === 1 ? 'blunder' : 'blunders'}, ${area.games} affected games, ${area.selected} selected)`,
+                        )
+                        .join('; ')}.`,
+                    )
+                  : undefined,
+                h(
+                  'p.mb-0.text-body-secondary',
+                  'Supported ranges have saved mistakes or blunders from at least two affected games. Games without saved mistakes, unanalyzed moves and inaccuracies are excluded; counts are not rates and move ranges are not chess phases.',
+                ),
+              ])
+            : undefined,
           h(
             'div.progress.mb-3',
             { attrs: { style: 'height: 8px' } },

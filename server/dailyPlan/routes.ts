@@ -83,7 +83,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
             {
               sql: `UPDATE daily_plans
                     SET puzzle_rating = NULL, rating_min = NULL, rating_max = NULL,
-                        hanging_ready = 0, blind_ready = 0, settings_applied = 1, updated_at = ?
+                        hanging_ready = 0, blind_ready = 0, settings_applied = 1, mistake_explanation = NULL, updated_at = ?
                     WHERE user_id = ? AND plan_date = ?`,
               args: [Date.now(), userId, parsed.date],
             },
