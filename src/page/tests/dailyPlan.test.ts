@@ -25,6 +25,8 @@ const plan: DailyPlan = {
     calculation: 5,
     blind: 5,
     hanging: 5,
+    openingEnabled: false,
+    openingCount: 10,
     endgameEnabled: true,
     endgameMaterialFamily: 'KPvK',
     endgameSide: 'white',
@@ -32,6 +34,8 @@ const plan: DailyPlan = {
   },
   settingsAppliedToCurrentPlan: true,
   needsReconnect: false,
+  openingAvailable: true,
+  openingIncluded: false,
   counts: {
     total: 17,
     completed: 1,
@@ -44,6 +48,7 @@ const plan: DailyPlan = {
     blind: { total: 5, completed: 0, solved: 0, failed: 0 },
     hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
     endgame: { total: 0, completed: 0, solved: 0, failed: 0 },
+    opening: { total: 0, completed: 0, solved: 0, failed: 0 },
   },
   items: [
     {
@@ -202,6 +207,8 @@ describe('DailyPlanPage', () => {
     expect(document.body.textContent).toContain('Full calculation');
     expect(document.body.textContent).toContain('Blind tactics');
     expect(document.body.textContent).toContain('Hanging pieces');
+    expect(document.body.textContent).toContain('Daily opening tasks');
+    expect(document.body.textContent).toContain('Opening repertoire');
     expect(document.body.textContent).toContain('Weekly endgame');
     expect(document.querySelectorAll('#daily-plan-endgame-family option')).toHaveLength(
       ENDGAME_GENERATED_MATERIAL_FAMILIES.length,
@@ -234,6 +241,12 @@ describe('DailyPlanPage', () => {
     const objective = document.querySelector<HTMLSelectElement>('#daily-plan-endgame-objective')!;
     objective.value = 'draw';
     objective.dispatchEvent(new Event('change', { bubbles: true }));
+    const openingCount = document.querySelector<HTMLInputElement>('#daily-plan-openingCount')!;
+    openingCount.value = '7';
+    openingCount.dispatchEvent(new Event('input', { bubbles: true }));
+    const openingEnabled = document.querySelector<HTMLInputElement>('#daily-plan-opening-enabled')!;
+    openingEnabled.checked = true;
+    openingEnabled.dispatchEvent(new Event('change', { bubbles: true }));
     document.querySelector<HTMLButtonElement>('button.btn-primary.mt-3')!.click();
 
     await vi.waitFor(() =>
@@ -245,6 +258,8 @@ describe('DailyPlanPage', () => {
           endgameMaterialFamily: 'KQvK',
           endgameSide: 'black',
           endgameObjective: 'draw',
+          openingCount: 7,
+          openingEnabled: true,
         },
       }),
     );

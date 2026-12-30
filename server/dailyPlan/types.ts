@@ -3,6 +3,7 @@
 export interface PlanError {
   needsReconnect: boolean;
   randomError?: string;
+  openingError?: string;
 }
 
 export interface PickedBand {

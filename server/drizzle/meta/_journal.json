@@ -134,6 +134,20 @@
       "when": 1798624803000,
       "tag": "0018_repertoire_training",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798624804000,
+      "tag": "0019_daily_plan_openings",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798624805000,
+      "tag": "0020_daily_opening_identity",
+      "breakpoints": true
     }
   ]
 }

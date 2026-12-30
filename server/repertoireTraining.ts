@@ -89,6 +89,108 @@ function result(decision: TrainingDecision, row: AttemptRow): OpeningResult {
   };
 }
 
+export async function startOpeningTask(
+  service: StudyService,
+  decision: TrainingDecision,
+  priority: OpeningTask['priority'],
+  remaining: number,
+  sources: TrainingOccurrence[],
+  now = Date.now(),
+): Promise<OpeningTask> {
+  const pending = await service.db.execute<{ id: string }>({
+    sql: `SELECT id FROM repertoire_training_attempts
+      WHERE user_id=? AND decision_key=? AND study_revision=? AND decision_signature=? AND outcome IS NULL
+      AND superseded=0
+      ORDER BY created_at DESC LIMIT 1`,
+    args: [service.userId, decision.key, decision.studyRevision, decision.signature],
+  });
+  const id = pending.rows[0]?.id ?? randomUUID();
+  const previous = await service.db.execute<{ hinted: number | null }>({
+    sql: `SELECT MAX(hinted) AS hinted FROM repertoire_training_attempts WHERE user_id=? AND decision_key=?
+      AND outcome IS NULL AND superseded=0`,
+    args: [service.userId, decision.key],
+  });
+  if (!pending.rows[0]) {
+    const references = sources.map(source => ({
+      game_id: source.gameId,
+      analysis_version: source.analysisVersion,
+      decision_key: source.decisionKey,
+      ply: source.ply,
+      kind: source.kind,
+    }));
+    await service.db.execute({
+      sql: `WITH created AS (
+        INSERT INTO repertoire_training_attempts
+          (user_id,id,decision_key,color,study_id,study_revision,chapter_id,decision_signature,created_at,hinted)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING user_id,id
+      )
+      INSERT INTO repertoire_training_attempt_sources
+        (user_id,attempt_id,game_id,analysis_version,decision_key,ply,kind)
+      SELECT created.user_id,created.id,refs.game_id,refs.analysis_version,refs.decision_key,refs.ply,refs.kind
+      FROM created CROSS JOIN jsonb_to_recordset(?::jsonb)
+        AS refs(game_id text,analysis_version text,decision_key text,ply integer,kind text)
+      ON CONFLICT DO NOTHING`,
+      args: [
+        service.userId,
+        id,
+        decision.key,
+        decision.color,
+        decision.studyId,
+        decision.studyRevision,
+        decision.chapterId,
+        decision.signature,
+        now,
+        previous.rows[0]?.hinted ?? 0,
+        JSON.stringify(references),
+      ],
+    });
+  } else if (previous.rows[0]?.hinted) {
+    await service.db.execute({
+      sql: 'UPDATE repertoire_training_attempts SET hinted=1 WHERE user_id=? AND id=?',
+      args: [service.userId, id],
+    });
+  }
+  const capturedRows = await service.db.execute<{
+    game_id: string;
+    analysis_version: string;
+    decision_key: string;
+    ply: number;
+    kind: TrainingOccurrence['kind'];
+  }>({
+    sql: `SELECT game_id,analysis_version,decision_key,ply,kind FROM repertoire_training_attempt_sources
+      WHERE user_id=? AND attempt_id=?`,
+    args: [service.userId, id],
+  });
+  const captured = new Set(
+    capturedRows.rows.map(row =>
+      sourceIdentity({
+        gameId: row.game_id,
+        analysisVersion: row.analysis_version,
+        decisionKey: row.decision_key,
+        ply: row.ply,
+        kind: row.kind,
+      }),
+    ),
+  );
+  return {
+    attemptId: id,
+    decisionKey: decision.key,
+    color: decision.color,
+    fen: decision.node.fen,
+    studyId: decision.studyId,
+    chapterId: decision.chapterId,
+    priority,
+    remaining,
+    sources: [
+      ...new Map(
+        sources
+          .filter(source => captured.has(sourceIdentity(source)))
+          .map(source => [sourceIdentity(source), sourceOf(source)]),
+      ).values(),
+    ],
+  };
+}
+
 export async function nextOpeningTask(
   service: StudyService,
   color: RepertoireColor,
@@ -128,100 +230,14 @@ export async function nextOpeningTask(
   );
   const selected = queue[0];
   if (!selected) return null;
-  const decision = selected.decision;
-  const pending = await service.db.execute<{ id: string }>({
-    sql: `SELECT id FROM repertoire_training_attempts
-      WHERE user_id=? AND decision_key=? AND study_revision=? AND decision_signature=? AND outcome IS NULL
-      AND superseded=0
-      ORDER BY created_at DESC LIMIT 1`,
-    args: [service.userId, decision.key, study.revision, decision.signature],
-  });
-  const id = pending.rows[0]?.id ?? randomUUID();
-  const sources = sourcesByDecision.get(decision.key) ?? [];
-  const previous = await service.db.execute<{ hinted: number | null }>({
-    sql: `SELECT MAX(hinted) AS hinted FROM repertoire_training_attempts WHERE user_id=? AND decision_key=?
-      AND outcome IS NULL AND superseded=0`,
-    args: [service.userId, decision.key],
-  });
-  if (!pending.rows[0]) {
-    const references = sources.map(source => ({
-      game_id: source.gameId,
-      analysis_version: source.analysisVersion,
-      decision_key: source.decisionKey,
-      ply: source.ply,
-      kind: source.kind,
-    }));
-    await service.db.execute({
-      sql: `WITH created AS (
-        INSERT INTO repertoire_training_attempts
-          (user_id,id,decision_key,color,study_id,study_revision,chapter_id,decision_signature,created_at,hinted)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING user_id,id
-      )
-      INSERT INTO repertoire_training_attempt_sources
-        (user_id,attempt_id,game_id,analysis_version,decision_key,ply,kind)
-      SELECT created.user_id,created.id,refs.game_id,refs.analysis_version,refs.decision_key,refs.ply,refs.kind
-      FROM created CROSS JOIN jsonb_to_recordset(?::jsonb)
-        AS refs(game_id text,analysis_version text,decision_key text,ply integer,kind text)
-      ON CONFLICT DO NOTHING`,
-      args: [
-        service.userId,
-        id,
-        decision.key,
-        color,
-        study.id,
-        study.revision,
-        decision.chapterId,
-        decision.signature,
-        now,
-        previous.rows[0]?.hinted ?? 0,
-        JSON.stringify(references),
-      ],
-    });
-  } else if (previous.rows[0]?.hinted) {
-    await service.db.execute({
-      sql: 'UPDATE repertoire_training_attempts SET hinted=1 WHERE user_id=? AND id=?',
-      args: [service.userId, id],
-    });
-  }
-  const capturedRows = await service.db.execute<{
-    game_id: string;
-    analysis_version: string;
-    decision_key: string;
-    ply: number;
-    kind: TrainingOccurrence['kind'];
-  }>({
-    sql: `SELECT game_id,analysis_version,decision_key,ply,kind FROM repertoire_training_attempt_sources
-      WHERE user_id=? AND attempt_id=?`,
-    args: [service.userId, id],
-  });
-  const captured = new Set(
-    capturedRows.rows.map(row =>
-      sourceIdentity({
-        gameId: row.game_id,
-        analysisVersion: row.analysis_version,
-        decisionKey: row.decision_key,
-        ply: row.ply,
-        kind: row.kind,
-      }),
-    ),
+  return startOpeningTask(
+    service,
+    selected.decision,
+    selected.priority,
+    queue.length,
+    sourcesByDecision.get(selected.decision.key) ?? [],
+    now,
   );
-  return {
-    attemptId: id,
-    decisionKey: decision.key,
-    color,
-    fen: decision.node.fen,
-    studyId: decision.studyId,
-    chapterId: decision.chapterId,
-    priority: selected.priority,
-    remaining: queue.length,
-    sources: [
-      ...new Map(
-        sources
-          .filter(source => captured.has(sourceIdentity(source)))
-          .map(source => [sourceIdentity(source), sourceOf(source)]),
-      ).values(),
-    ],
-  };
 }
 
 export async function hintOpeningTask(service: StudyService, id: string): Promise<OpeningHint> {

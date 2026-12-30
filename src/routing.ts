@@ -67,11 +67,15 @@ export default function (app: App) {
       () => void load(import('./page/repertoire'), ({ RepertoirePage }) => new RepertoirePage(app).redraw()),
     ),
   );
-  page('/endpoint/repertoire/run', _ =>
+  page('/endpoint/repertoire/run', ctx =>
     withAuth(
       () =>
         void load(import('./page/repertoireRun'), ({ RepertoireRunPage }) =>
-          new RepertoireRunPage(app).redraw(),
+          new RepertoireRunPage(
+            app,
+            new URLSearchParams(ctx.querystring).get('dailyPlanDate') ?? undefined,
+            new URLSearchParams(ctx.querystring).get('sessionId') ?? undefined,
+          ).redraw(),
         ),
     ),
   );
