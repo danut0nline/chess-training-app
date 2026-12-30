@@ -583,9 +583,15 @@ export class EndgameRunPage extends BoardSettingsCore {
 
   renderMoves = () => {
     const history = this.chess?.history({ verbose: true }) ?? [];
-    if (!history.length) return h('p.text-body-secondary', 'Moves will appear here.');
+    if (!history.length)
+      return h(
+        'p.text-body-secondary.mb-0',
+        { attrs: { style: 'min-height: 6rem;' } },
+        'Moves will appear here.',
+      );
     return h(
-      'ol.endgame-move-list',
+      'ol.endgame-move-list.mb-0',
+      { attrs: { style: 'min-height: 6rem; max-height: 16rem; overflow: auto;' } },
       history.map((move, index) =>
         h('li', [
           h('span.text-body-secondary.me-2', `${Math.floor(index / 2) + 1}${index % 2 === 0 ? '.' : '...'}`),
@@ -672,65 +678,72 @@ export class EndgameRunPage extends BoardSettingsCore {
         this.error ? h('div.alert.alert-danger', { attrs: { role: 'alert' } }, this.error) : undefined,
         this.challenge
           ? h('div', [
-              h('p.lead', [
+              h('p.lead.mb-2', [
                 `${this.challenge.materialFamily} · ${this.challenge.objective === 'win' ? 'Win' : 'Draw or better'} · `,
                 `${this.challenge.sideToTrain === 'white' ? 'White' : 'Black'} to train`,
               ]),
-              this.feedback
-                ? h(
-                    `div.alert.alert-${this.feedback.kind === 'success' ? 'success' : this.feedback.kind === 'danger' ? 'danger' : 'info'}`,
-                    {
-                      attrs: {
-                        role: this.feedback.kind === 'danger' ? 'alert' : 'status',
-                        'aria-live': 'polite',
-                      },
-                    },
-                    this.feedback.text,
-                  )
-                : undefined,
-              this.submissionBusy
-                ? h(
-                    'div.text-body-secondary.mb-2',
-                    { attrs: { role: 'status', 'aria-live': 'polite' } },
-                    'Saving this attempt and verifying its result…',
-                  )
-                : undefined,
-              this.submissionSaved
-                ? h(
-                    'div.alert.alert-success',
-                    { attrs: { role: 'status' } },
-                    'Attempt saved to your progress.',
-                  )
-                : undefined,
-              this.submissionError
-                ? h('div.alert.alert-warning', { attrs: { role: 'alert' } }, [
-                    h('p.mb-2', `Attempt could not be saved: ${this.submissionError}`),
-                    h(
-                      'button.btn.btn-warning.btn-sm',
+              h('div.endgame-status-slot', { attrs: { style: 'min-height: 4.5rem;' } }, [
+                this.feedback
+                  ? h(
+                      `div.alert.mb-2.alert-${this.feedback.kind === 'success' ? 'success' : this.feedback.kind === 'danger' ? 'danger' : 'info'}`,
                       {
-                        attrs: { type: 'button', ...(this.submissionBusy ? { disabled: 'disabled' } : {}) },
-                        on: { click: this.submitResult },
+                        attrs: {
+                          role: this.feedback.kind === 'danger' ? 'alert' : 'status',
+                          'aria-live': 'polite',
+                        },
                       },
-                      'Retry saving attempt',
+                      this.feedback.text,
+                    )
+                  : h(
+                      'div.alert.alert-light.border.mb-2.invisible',
+                      { attrs: { 'aria-hidden': 'true' } },
+                      'Status',
                     ),
-                  ])
-                : undefined,
-              undefined,
-              h('div.d-flex.flex-wrap.gap-4.align-items-start.mt-3', [
-                h('div', { attrs: { style: 'max-width: 100%;' } }, [
-                  this.chess && !this.result
-                    ? turnIndicator(this.chess.turn() === 'w' ? 'white' : 'black')
-                    : undefined,
+                this.submissionBusy
+                  ? h(
+                      'div.text-body-secondary.small.mb-2',
+                      { attrs: { role: 'status', 'aria-live': 'polite' } },
+                      'Saving this attempt and verifying its result…',
+                    )
+                  : undefined,
+                this.submissionSaved
+                  ? h(
+                      'div.alert.alert-success.mb-2',
+                      { attrs: { role: 'status' } },
+                      'Attempt saved to your progress.',
+                    )
+                  : undefined,
+                this.submissionError
+                  ? h('div.alert.alert-warning.mb-2', { attrs: { role: 'alert' } }, [
+                      h('p.mb-2', `Attempt could not be saved: ${this.submissionError}`),
+                      h(
+                        'button.btn.btn-warning.btn-sm',
+                        {
+                          attrs: { type: 'button', ...(this.submissionBusy ? { disabled: 'disabled' } : {}) },
+                          on: { click: this.submitResult },
+                        },
+                        'Retry saving attempt',
+                      ),
+                    ])
+                  : undefined,
+              ]),
+              h('div.d-flex.flex-wrap.gap-4.align-items-start.mt-2', [
+                h('div', { attrs: { style: 'max-width: 100%; min-width: min(100%, 320px);' } }, [
+                  h('div', { attrs: { style: 'min-height: 2.75rem;' } }, [
+                    this.chess && !this.result
+                      ? turnIndicator(this.chess.turn() === 'w' ? 'white' : 'black')
+                      : h('div.mb-2', { attrs: { 'aria-hidden': 'true' } }),
+                  ]),
                   this.renderBoard(),
-                  this.renderBoardSettingsButton(),
+                  h('div.d-flex.flex-wrap.align-items-center.gap-2.mt-2', [
+                    this.renderBoardSettingsButton(),
+                    h(
+                      'span.text-body-secondary.small.endgame-tablebase-status',
+                      { attrs: { role: 'status', 'aria-live': 'polite', style: 'min-height: 1.25rem;' } },
+                      this.busy ? 'Checking Syzygy…' : '',
+                    ),
+                  ]),
                   this.renderBoardSettings(),
-                  h(
-                    'div.text-body-secondary.endgame-tablebase-status',
-                    { attrs: { role: 'status', 'aria-live': 'polite' } },
-                    this.busy
-                      ? 'Checking the position with Syzygy and waiting for the tablebase reply...'
-                      : '',
-                  ),
                 ]),
                 h(
                   'section.card.flex-grow-1',

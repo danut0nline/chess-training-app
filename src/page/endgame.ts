@@ -258,16 +258,16 @@ export class EndgamePage {
             ]),
           ],
         ),
-        this.busy
-          ? h(
-              'div.mt-3.d-flex.align-items-center.gap-2',
-              { attrs: { role: 'status', 'aria-live': 'polite' } },
-              [
+        h(
+          'div.mt-3.d-flex.align-items-center.gap-2.text-body-secondary',
+          { attrs: { role: 'status', 'aria-live': 'polite', style: 'min-height: 1.5rem;' } },
+          this.busy
+            ? [
                 h('div.spinner-border.spinner-border-sm', { attrs: { 'aria-hidden': 'true' } }),
                 h('span', 'Checking generated positions with Syzygy. This may take up to 24 seconds…'),
-              ],
-            )
-          : undefined,
+              ]
+            : [],
+        ),
         h('div.mt-4', [
           h(
             'button.btn.btn-outline-secondary.btn-sm',
