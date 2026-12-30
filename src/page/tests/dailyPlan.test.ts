@@ -133,7 +133,8 @@ describe('DailyPlanPage', () => {
     expect(document.body.textContent).toContain(
       'moves 11–20 (2 mistakes, 1 blunder, 2 affected games, 1 selected)',
     );
-    expect(document.body.textContent).toContain('counts are not rates');
+    expect(document.body.textContent).toContain('Counts are not rates');
+    expect(document.body.textContent).toContain('latest 100 analyzed games');
   });
 
   it('opens configuration from Setup without exposing the puzzle lists', async () => {

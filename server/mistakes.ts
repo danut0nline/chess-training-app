@@ -40,21 +40,23 @@ export async function getGameMistakeReport(db: Db, userId: string): Promise<Game
             ORDER BY (areas.mistakes + areas.blunders) DESC, areas.blunders DESC, areas.start_move`,
     args: [userId, userId],
   });
-  const areas: GameMistakeReport['areas'] = res.rows.filter(row => row.start_move != null).map(row => ({
-    startMove: Number(row.start_move),
-    endMove: Number(row.start_move) + 9,
-    mistakes: Number(row.mistakes),
-    blunders: Number(row.blunders),
-    games: Number(row.games),
-    example: {
-      source: row.source as GameMistakePuzzle['source'],
-      gameUrl: row.game_url == null ? null : String(row.game_url),
-      ply: Number(row.ply),
-      playedSan: String(row.played_san),
-      bestUci: row.best_uci == null ? null : String(row.best_uci),
-      classification: row.classification as GameMistakePuzzle['classification'],
-    },
-  }));
+  const areas: GameMistakeReport['areas'] = res.rows
+    .filter(row => row.start_move != null)
+    .map(row => ({
+      startMove: Number(row.start_move),
+      endMove: Number(row.start_move) + 9,
+      mistakes: Number(row.mistakes),
+      blunders: Number(row.blunders),
+      games: Number(row.games),
+      example: {
+        source: row.source as GameMistakePuzzle['source'],
+        gameUrl: row.game_url == null ? null : String(row.game_url),
+        ply: Number(row.ply),
+        playedSan: String(row.played_san),
+        bestUci: row.best_uci == null ? null : String(row.best_uci),
+        classification: row.classification as GameMistakePuzzle['classification'],
+      },
+    }));
   return {
     total: Number(res.rows[0]?.total ?? 0),
     games: Number(res.rows[0]?.total_games ?? 0),
