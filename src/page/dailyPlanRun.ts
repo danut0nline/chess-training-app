@@ -547,23 +547,25 @@ export class DailyPlanRunPage extends PuzzleRunCore {
 
   protected renderBoardExtraOverlay = (): VNode | undefined => {
     if (!this.checkingVariationAnswer) return undefined;
-    const corners = this.boardOrientation === 'black' ? ['h1', 'a1', 'h8', 'a8'] : ['a8', 'h8', 'a1', 'h1'];
-    const corner = corners.findIndex(key => !this.hangingMarks.includes(key as Key));
+    const ranks = this.boardOrientation === 'black' ? '12345678' : '87654321';
+    const row = [...ranks].findIndex(rank => !this.hangingMarks.some(key => key[1] === rank));
     return h(
       'div.d-flex.align-items-center.justify-content-center.text-white.rounded',
       {
         attrs: {
           role: 'status',
           'aria-live': 'polite',
-          style: `position: absolute; top: ${corner < 2 ? 0 : 87.5}%; left: ${corner % 2 ? 87.5 : 0}%; width: 12.5%; height: 12.5%; z-index: 14; pointer-events: none; background: rgba(0, 0, 0, 0.8);`,
+          style: `position: absolute; top: ${row * 12.5}%; left: 0; width: 100%; height: 12.5%; z-index: 14; pointer-events: none;`,
         },
       },
-      [
-        h('div.spinner-border', {
-          attrs: { 'aria-hidden': 'true', style: 'width: 55%; height: 55%; border-width: 0.15em;' },
-        }),
-        h('span.visually-hidden', 'Checking answer...'),
-      ],
+      h(
+        'div.d-flex.align-items-center.gap-2.rounded.px-2',
+        { attrs: { style: 'height: 100%; background: rgba(0, 0, 0, 0.8);' } },
+        [
+          h('div.spinner-border.spinner-border-sm', { attrs: { 'aria-hidden': 'true' } }),
+          h('span.fw-semibold', 'Checking answer...'),
+        ],
+      ),
     );
   };
 
@@ -589,8 +591,6 @@ export class DailyPlanRunPage extends PuzzleRunCore {
         return h('div.d-flex.flex-wrap.gap-2', [
           h('button.btn.btn-primary.btn-lg', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
         ]);
-      if (this.checkingVariationAnswer)
-        return h('p.fw-semibold', { attrs: { 'aria-hidden': 'true' } }, 'Checking answer...');
       if (!this.attemptSent)
         return h('div.d-flex.flex-wrap.gap-2', [
           h('button.btn.btn-outline-danger', { on: { click: this.giveUpHanging } }, 'Give up'),

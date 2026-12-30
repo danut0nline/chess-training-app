@@ -459,6 +459,7 @@ describe('DailyPlanRunPage', () => {
       expect.objectContaining({ answer: { kind: 'squares', squares: ['d4', 'e6'] } }),
     );
     expect(checking()?.textContent).toContain('Checking answer...');
+    expect(checking()?.querySelector('span')?.classList.contains('visually-hidden')).toBe(false);
     expect(checking()?.querySelector('.spinner-border')).toBeTruthy();
     await vi.waitFor(() => expect(circles()).toHaveLength(2));
     run.onHangingSelect('a1');
@@ -486,11 +487,14 @@ describe('DailyPlanRunPage', () => {
   });
 
   it.each([
-    ['white', 'a8', 'h8'],
-    ['black', 'h1', 'a1'],
+    ['white', 'a8', 'h8', '12.5%'],
+    ['black', 'h1', 'a1', '12.5%'],
+    ['white', 'd8', 'e7', '25%'],
+    ['black', 'd1', 'e2', '25%'],
+    ['white', 'd4', 'e5', '0%'],
   ] as const)(
-    'keeps selected corners uncovered while checking for %s',
-    async (orientation, first, second) => {
+    'shows visible board checking text without covering %s selections %s and %s',
+    async (orientation, first, second, top) => {
       vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 400));
       const variation: DailyPlanNext = {
         ...nextVariation,
@@ -508,9 +512,11 @@ describe('DailyPlanRunPage', () => {
       run.onHangingSelect(second);
 
       const status = document.querySelector<HTMLElement>('.woodpecker-board [role="status"]')!;
-      expect(status.style.top).toBe('87.5%');
-      expect(status.style.left).toBe('0%');
-      expect(document.body.textContent).toContain('Checking answer...');
+      expect(status.style.top).toBe(top);
+      expect(status.style.height).toBe('12.5%');
+      const message = status.querySelector('span')!;
+      expect(message.textContent).toBe('Checking answer...');
+      expect(message.closest('.visually-hidden, [aria-hidden="true"]')).toBeNull();
       await vi.waitFor(() => expect(document.querySelectorAll('.cg-wrap svg circle')).toHaveLength(2));
       resolveAnswer({ correct: false });
       await vi.waitFor(() => expect(document.body.textContent).toContain('Not quite'));
