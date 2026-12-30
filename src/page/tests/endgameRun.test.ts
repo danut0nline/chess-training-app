@@ -166,10 +166,10 @@ describe('EndgameRunPage', () => {
     expect(board.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     runPage.onMove('e4', 'e5');
-    await vi.waitFor(() => expect(status.textContent).toContain('Checking the position with Syzygy'));
+    await vi.waitFor(() => expect(status.textContent).toContain('Checking Syzygy'));
     resolveOpponent!(evaluation(-2, { uci: 'h8h7', san: 'Kh7' }));
     await vi.waitFor(() => expect(evaluateEndgamePosition).toHaveBeenCalledTimes(3));
-    expect(status.textContent).toContain('Checking the position with Syzygy');
+    expect(status.textContent).toContain('Checking Syzygy');
 
     resolveUser!(evaluation(2, { uci: 'e5e6', san: 'e6' }));
     await vi.waitFor(() => expect(runPage.busy).toBe(false));
