@@ -217,6 +217,7 @@ describe('Stats page', () => {
     expect(text).toContain('Puzzle mix and difficulty vary');
     expect(text).toContain('App puzzle rating');
     expect(text).toContain('1662');
+    expect(text).toContain('20 rated resultsRated sample');
     expect(text).toContain('30-day trend: 1640 to 1662; n = 4 rated results in this period.');
     expect(document.querySelector('.card-body .row.g-3 .col-12.col-sm-4')).toBeTruthy();
     expect(document.querySelector('.row.g-3 .col-12.col-sm-6')).toBeTruthy();
@@ -277,7 +278,7 @@ describe('Stats page', () => {
 
     await vi.waitFor(() => expect(document.body.textContent).toContain('Your rating starts at 1500'));
     expect(document.body.textContent).toContain('No rated results in the last 30 days.');
-    expect(document.body.textContent).toContain('Rated sample');
+    expect(document.body.textContent).toContain('0 rated resultsRated sample');
     expect(document.body.textContent).not.toContain('0 / 0 (0%)');
     expect(document.body.textContent).toContain('15 / 20 (75%)');
   });

@@ -238,7 +238,7 @@ export class StatsPage {
               : '—',
             'col-12 col-sm-4',
           ),
-          statCard('Rated sample', `${data.sampleSize.toLocaleString()} puzzles`, 'col-12 col-sm-4'),
+          statCard('Rated sample', `${data.sampleSize.toLocaleString()} rated results`, 'col-12 col-sm-4'),
         ]),
         h('p.small.text-body-secondary', [
           data.trends.days30.ratedAttempts
