@@ -47,6 +47,8 @@ describe('opening training page', () => {
   it('orients black, hides notes until hint, resets them, and destroys the board on exit', async () => {
     let taskNumber = 0;
     vi.mocked(apiFetch).mockImplementation(async path => {
+      if (path.endsWith('/status'))
+        return Response.json({ pending: 0, games: [], ineligible: 0, ineligibleGames: [] });
       if (path.endsWith('/next')) {
         taskNumber++;
         return Response.json({
@@ -78,6 +80,9 @@ describe('opening training page', () => {
     button('Train Black').click();
     await vi.waitFor(() => expect(ground.config?.orientation).toBe('black'));
     expect(document.body.textContent).not.toContain('Secret note');
+    const calls = vi.mocked(apiFetch).mock.calls.length;
+    ground.config!.movable!.events!.after!('a8', 'a1', {} as never);
+    expect(vi.mocked(apiFetch)).toHaveBeenCalledTimes(calls);
     button('Show hint').click();
     await vi.waitFor(() => expect(document.body.textContent).toContain('Secret note'));
     ground.config!.movable!.events!.after!('e7', 'e5', {} as never);
@@ -108,26 +113,49 @@ describe('opening training page', () => {
   });
 
   it('displays unresolved game positions without presenting them as playable decisions', async () => {
-    vi.mocked(apiFetch).mockResolvedValue(
-      Response.json({
-        task: null,
-        unresolved: [
-          {
-            gameId: 'game',
-            gameUrl: 'https://lichess.org/game',
-            kind: 'missing_opponent_branch',
-            classification: '<img src=x>',
-          },
-        ],
-      }),
+    vi.mocked(apiFetch).mockImplementation(async path =>
+      path.endsWith('/status')
+        ? Response.json({ pending: 0, games: [], ineligible: 0, ineligibleGames: [] })
+        : Response.json({
+            task: null,
+            unresolved: [
+              {
+                gameId: 'game',
+                gameUrl: 'https://lichess.org/game',
+                ply: 16,
+                kind: 'missing_opponent_branch',
+                classification: '<img src=x>',
+              },
+            ],
+          }),
     );
     mount();
     button('Train White').click();
     await vi.waitFor(() => expect(document.body.textContent).toContain('Unresolved game positions'));
+    expect(document.body.textContent).toContain('at ply 16');
     expect(document.querySelector('main img')).toBeNull();
     expect(document.querySelector('main a[href="https://lichess.org/game"]')?.getAttribute('rel')).toContain(
       'noopener',
     );
     expect(document.querySelector('.cg-wrap')).toBeNull();
+  });
+
+  it('shows pending failures and ineligible reasons on setup without blocking training', async () => {
+    vi.mocked(apiFetch).mockImplementation(async path =>
+      path.endsWith('/status')
+        ? Response.json({
+            pending: 2,
+            games: [{ game_id: 'failed-game', error: 'Study access failed.' }],
+            ineligible: 1,
+            ineligibleGames: [{ game_id: 'unknown-game', error: 'Cannot identify your side.' }],
+          })
+        : Response.json({ task: null, unresolved: [], processingWarning: null }),
+    );
+    mount();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('2 pending, 1 ineligible'));
+    expect(document.body.textContent).toContain('Failed, pending retry — failed-game: Study access failed.');
+    expect(document.body.textContent).toContain('Ineligible — unknown-game: Cannot identify your side.');
+    button('Train White').click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('No more decisions'));
   });
 });

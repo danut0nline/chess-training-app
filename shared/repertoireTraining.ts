@@ -5,6 +5,7 @@ export type OpeningPriority = 'mistake' | 'review' | 'game' | 'new';
 export interface OpeningSource {
   gameId: string;
   gameUrl: string | null;
+  ply: number | null;
   kind: 'mistake' | 'off_repertoire' | 'missing_opponent_branch';
   classification: string | null;
 }
@@ -12,6 +13,14 @@ export interface OpeningSource {
 export interface OpeningNext {
   task: OpeningTask | null;
   unresolved: OpeningSource[];
+  processingWarning: string | null;
+}
+
+export interface OpeningProcessingStatus {
+  pending: number;
+  games: { game_id: string; error: string | null }[];
+  ineligible: number;
+  ineligibleGames: { game_id: string; error: string | null }[];
 }
 
 export interface OpeningTask {

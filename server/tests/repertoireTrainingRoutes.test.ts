@@ -1,5 +1,4 @@
 // @vitest-environment node
-import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { createTestDb } from './helpers/testDb.ts';
 import { createApp } from '../app.ts';
@@ -11,13 +10,6 @@ import type { OpeningNext } from '../../shared/repertoireTraining.ts';
 describe('opening training routes', () => {
   it('requires a session and CSRF header, scopes attempts, and grades from current study', async () => {
     const db = await createTestDb();
-    const migration = await db.$client.query(
-      "SELECT to_regclass('public.repertoire_training_attempts') AS name",
-    );
-    if (!migration.rows[0].name)
-      await db.$client.query(
-        await readFile(new URL('../drizzle/0018_repertoire_training.sql', import.meta.url), 'utf8'),
-      );
     const config = loadConfig({ COOKIE_SECURE: 'false' });
     for (const user of ['alice', 'bob'])
       await db.execute({

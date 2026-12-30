@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   analyzedMistakes,
   outstandingOccurrences,
+  partitionOccurrences,
   sourceIdentity,
   sourceOf,
 } from '../repertoireTrainingSources.ts';
@@ -24,6 +25,7 @@ describe('opening game source links', () => {
     expect(source('https://lichess.org/game123')).toEqual({
       gameId: 'game',
       gameUrl: 'https://lichess.org/game123',
+      ply: null,
       kind: 'off_repertoire',
       classification: 'good',
     });
@@ -64,5 +66,27 @@ describe('opening game source links', () => {
     expect(
       outstandingOccurrences([occurrence, changed, anotherDecision], new Set([sourceIdentity(occurrence)])),
     ).toEqual([changed, anotherDecision]);
+  });
+
+  it('only queues current decisions and retains every unresolved source', () => {
+    const base = {
+      gameId: 'game',
+      analysisVersion: 'version',
+      decisionKey: 'white|root',
+      kind: 'mistake' as const,
+      evidence: '{}',
+    };
+    const deviation = { ...base, gameId: 'second', kind: 'off_repertoire' as const };
+    const unresolved = { ...base, gameId: 'third', decisionKey: 'white|missing' };
+    const acknowledged = { ...base, gameId: 'old' };
+    const partition = partitionOccurrences(
+      [base, deviation, unresolved, acknowledged],
+      new Set(['white|root']),
+      new Set([sourceIdentity(acknowledged)]),
+    );
+    expect(partition.byDecision.get('white|root')).toEqual([base, deviation]);
+    expect(partition.mistakeKeys).toEqual(new Set(['white|root']));
+    expect(partition.gameKeys).toEqual(new Set(['white|root']));
+    expect(partition.unresolved).toEqual([unresolved]);
   });
 });

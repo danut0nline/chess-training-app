@@ -1,21 +1,15 @@
 // @vitest-environment node
-import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { createTestDb } from './helpers/testDb.ts';
 import { parsePgn } from '../repertoirePgn.ts';
 import { hintOpeningTask, nextOpeningTask, submitOpeningTask } from '../repertoireTraining.ts';
+import { trainingDecisions } from '../repertoireTrainingCore.ts';
+import { acknowledgedSourceIdentities, sourceIdentity } from '../repertoireTrainingSources.ts';
 import type { StudyService } from '../repertoireStudies.ts';
 import type { RepertoireStudy } from '../../shared/repertoire.ts';
 
 async function setup() {
   const db = await createTestDb();
-  const migration = await db.$client.query(
-    "SELECT to_regclass('public.repertoire_training_attempts') AS name",
-  );
-  if (!migration.rows[0].name)
-    await db.$client.query(
-      await readFile(new URL('../drizzle/0018_repertoire_training.sql', import.meta.url), 'utf8'),
-    );
   await db.execute("INSERT INTO users (id,username,created_at,updated_at) VALUES ('alice','alice',1,1)");
   const makeStudy = (moves: string): RepertoireStudy => {
     const parsed = parsePgn(`[Event "Test"]\n[Result "*"]\n\n${moves} *`)[0]!;
@@ -77,6 +71,9 @@ describe('opening training grading', () => {
     await expect(submitOpeningTask(service, task.attemptId, 'e2e4')).rejects.toThrow('study changed');
     await expect(hintOpeningTask(service, task.attemptId)).rejects.toThrow('study changed');
     expect((await db.execute('SELECT * FROM repertoire_progress')).rows).toHaveLength(0);
+    change('1. d4 d5');
+    await expect(submitOpeningTask(service, task.attemptId, 'e2e4')).rejects.toThrow('study changed');
+    change('1. e4 { changed } (1. d4 d5) e5 2. Nf3');
     const fresh = (await nextOpeningTask(service, 'white', new Set(), new Set(), 100))!;
     expect((await submitOpeningTask(service, fresh.attemptId, 'g1f3', 1000)).outcome).toBe('off-repertoire');
   });
@@ -126,5 +123,80 @@ describe('opening training grading', () => {
     const next = (await nextOpeningTask(service, 'white', new Set(), new Set(), 2000))!;
     expect(next.decisionKey).not.toBe(task.decisionKey);
     expect((await db.execute('SELECT repetitions FROM repertoire_progress')).rows[0]!.repetitions).toBe(1);
+  });
+
+  it('requires a legal promotion choice and accepts saved underpromotion', async () => {
+    const { db, service } = await setup();
+    const chapter = parsePgn(
+      '[Event "Promotion"]\n[Result "*"]\n[SetUp "1"]\n[FEN "4k3/P7/8/8/8/8/8/4K3 w - - 0 1"]\n\n1. a8=N *',
+    )[0]!;
+    const promotion = {
+      ...service,
+      read: async () => ({
+        id: 'study001',
+        name: 'Promotion',
+        color: 'white' as const,
+        revision: chapter.revision,
+        chapters: [{ ...chapter, id: 'chapter1', name: 'Promotion' }],
+      }),
+    } as unknown as StudyService;
+    const task = (await nextOpeningTask(promotion, 'white', new Set(), new Set(), 100))!;
+    await expect(submitOpeningTask(promotion, task.attemptId, 'a7a8')).rejects.toThrow('legal move');
+    expect((await db.execute('SELECT * FROM repertoire_progress')).rows).toHaveLength(0);
+    expect((await submitOpeningTask(promotion, task.attemptId, 'a7a8n', 1000)).outcome).toBe('correct');
+  });
+
+  it('captures only source references present when an attempt starts', async () => {
+    const { db, service } = await setup();
+    const key = trainingDecisions([await service.read('white')])[0]!.key;
+    const source = {
+      gameId: 'game1',
+      analysisVersion: 'first',
+      decisionKey: key,
+      kind: 'mistake' as const,
+      evidence: JSON.stringify({ gameUrl: 'https://lichess.org/game1' }),
+    };
+    const later = { ...source, gameId: 'game2', analysisVersion: 'second' };
+    const first = (await nextOpeningTask(
+      service,
+      'white',
+      new Set(),
+      new Set([key]),
+      100,
+      new Set(),
+      new Map([[key, [source]]]),
+    ))!;
+    expect(first.sources.map(item => item.gameId)).toEqual(['game1']);
+    const pending = (await nextOpeningTask(
+      service,
+      'white',
+      new Set(),
+      new Set([key]),
+      200,
+      new Set(),
+      new Map([[key, [source, later]]]),
+    ))!;
+    expect(pending.attemptId).toBe(first.attemptId);
+    expect(pending.sources.map(item => item.gameId)).toEqual(['game1']);
+    expect(await acknowledgedSourceIdentities(db, 'alice')).toEqual(new Set());
+    await submitOpeningTask(service, first.attemptId, 'e2e4', 1000);
+    const acknowledged = await db.execute(
+      `SELECT s.game_id FROM repertoire_training_attempt_sources s JOIN repertoire_training_attempts a
+       ON a.user_id=s.user_id AND a.id=s.attempt_id WHERE a.completed_at IS NOT NULL`,
+    );
+    expect(acknowledged.rows.map(row => row.game_id)).toEqual(['game1']);
+    expect(await acknowledgedSourceIdentities(db, 'alice')).toEqual(new Set([sourceIdentity(source)]));
+    expect(await acknowledgedSourceIdentities(db, 'bob')).toEqual(new Set());
+    const next = (await nextOpeningTask(
+      service,
+      'white',
+      new Set(),
+      new Set([key]),
+      2000,
+      new Set(),
+      new Map([[key, [later]]]),
+    ))!;
+    expect(next.attemptId).not.toBe(first.attemptId);
+    expect(next.sources.map(item => item.gameId)).toEqual(['game2']);
   });
 });

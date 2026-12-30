@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   bigint,
+  check,
   doublePrecision,
   foreignKey,
   index,
@@ -116,6 +117,62 @@ export const repertoireProgress = pgTable(
     ease: doublePrecision('ease').notNull(),
   },
   t => [primaryKey({ columns: [t.userId, t.decisionKey] })],
+);
+
+export const repertoireTrainingAttempts = pgTable(
+  'repertoire_training_attempts',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    id: text('id').notNull(),
+    decisionKey: text('decision_key').notNull(),
+    color: text('color').notNull(),
+    studyId: text('study_id').notNull(),
+    studyRevision: text('study_revision').notNull(),
+    chapterId: text('chapter_id').notNull(),
+    decisionSignature: text('decision_signature').notNull(),
+    hinted: integer('hinted').notNull().default(0),
+    superseded: integer('superseded').notNull().default(0),
+    submittedUci: text('submitted_uci'),
+    outcome: text('outcome'),
+    dueAt: epochMs('due_at'),
+    createdAt: epochMs('created_at').notNull(),
+    completedAt: epochMs('completed_at'),
+  },
+  t => [
+    primaryKey({ columns: [t.userId, t.id] }),
+    index('repertoire_training_attempts_decision').on(t.userId, t.decisionKey, t.completedAt),
+    check('repertoire_training_attempts_color_check', sql`${t.color} IN ('white', 'black')`),
+    check(
+      'repertoire_training_attempts_outcome_check',
+      sql`${t.outcome} IN ('correct', 'off-repertoire', 'game-mistake')`,
+    ),
+  ],
+);
+
+export const repertoireTrainingAttemptSources = pgTable(
+  'repertoire_training_attempt_sources',
+  {
+    userId: text('user_id').notNull(),
+    attemptId: text('attempt_id').notNull(),
+    gameId: text('game_id').notNull(),
+    analysisVersion: text('analysis_version').notNull(),
+    decisionKey: text('decision_key').notNull(),
+  },
+  t => [
+    primaryKey({ columns: [t.userId, t.attemptId, t.gameId, t.analysisVersion, t.decisionKey] }),
+    foreignKey({
+      columns: [t.userId, t.attemptId],
+      foreignColumns: [repertoireTrainingAttempts.userId, repertoireTrainingAttempts.id],
+    }).onDelete('cascade'),
+    index('repertoire_training_sources_acknowledged').on(
+      t.userId,
+      t.gameId,
+      t.analysisVersion,
+      t.decisionKey,
+    ),
+  ],
 );
 
 export const repertoireAnalysisReceipts = pgTable(

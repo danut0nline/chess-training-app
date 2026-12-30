@@ -1,15 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import { Chess } from 'chess.js';
 import { Hono } from 'hono';
-import type { RepertoireColor } from '../shared/repertoire.ts';
+import type { RepertoireColor, RepertoireStudy } from '../shared/repertoire.ts';
 import type { OpeningHint, OpeningResult, OpeningTask } from '../shared/repertoireTraining.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
+import { processPendingOpeningGames, readOpeningOccurrences } from './repertoireIncremental.ts';
 import { StudyError } from './repertoireRemote.ts';
 import { withStudyService, type StudyService } from './repertoireStudies.ts';
 import { nextSchedule } from './review.ts';
 import { trainingDecisions, trainingQueue, type TrainingDecision } from './repertoireTrainingCore.ts';
+import {
+  acknowledgedSourceIdentities,
+  analyzedMistakes,
+  partitionOccurrences,
+  sourceIdentity,
+  sourceOf,
+  type TrainingOccurrence,
+} from './repertoireTrainingSources.ts';
 
 interface AttemptRow {
   id: string;
@@ -85,8 +94,11 @@ export async function nextOpeningTask(
   excluded: ReadonlySet<string>,
   mistakeKeys: ReadonlySet<string> = new Set(),
   now = Date.now(),
+  gameKeys: ReadonlySet<string> = new Set(),
+  sourcesByDecision: ReadonlyMap<string, TrainingOccurrence[]> = new Map(),
+  currentStudy?: RepertoireStudy,
 ): Promise<OpeningTask | null> {
-  const study = await service.read(color);
+  const study = currentStudy ?? (await service.read(color));
   const records = await service.db.execute<{
     decision_key: string;
     revision: string;
@@ -111,6 +123,7 @@ export async function nextOpeningTask(
     mistakeKeys,
     now,
     excluded,
+    gameKeys,
   );
   const selected = queue[0];
   if (!selected) return null;
@@ -123,18 +136,30 @@ export async function nextOpeningTask(
     args: [service.userId, decision.key, study.revision, decision.signature],
   });
   const id = pending.rows[0]?.id ?? randomUUID();
+  const sources = sourcesByDecision.get(decision.key) ?? [];
   const previous = await service.db.execute<{ hinted: number | null }>({
     sql: `SELECT MAX(hinted) AS hinted FROM repertoire_training_attempts WHERE user_id=? AND decision_key=?
-      AND outcome IS NULL AND superseded=0 AND created_at >= COALESCE(
-        (SELECT MAX(completed_at) FROM repertoire_training_attempts WHERE user_id=? AND decision_key=?), 0
-      )`,
-    args: [service.userId, decision.key, service.userId, decision.key],
+      AND outcome IS NULL AND superseded=0`,
+    args: [service.userId, decision.key],
   });
   if (!pending.rows[0]) {
+    const references = sources.map(source => ({
+      game_id: source.gameId,
+      analysis_version: source.analysisVersion,
+      decision_key: source.decisionKey,
+    }));
     await service.db.execute({
-      sql: `INSERT INTO repertoire_training_attempts
-        (user_id,id,decision_key,color,study_id,study_revision,chapter_id,decision_signature,created_at,hinted)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      sql: `WITH created AS (
+        INSERT INTO repertoire_training_attempts
+          (user_id,id,decision_key,color,study_id,study_revision,chapter_id,decision_signature,created_at,hinted)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING user_id,id
+      )
+      INSERT INTO repertoire_training_attempt_sources
+        (user_id,attempt_id,game_id,analysis_version,decision_key)
+      SELECT created.user_id,created.id,refs.game_id,refs.analysis_version,refs.decision_key
+      FROM created CROSS JOIN jsonb_to_recordset(?::jsonb)
+        AS refs(game_id text,analysis_version text,decision_key text)
+      ON CONFLICT DO NOTHING`,
       args: [
         service.userId,
         id,
@@ -146,6 +171,7 @@ export async function nextOpeningTask(
         decision.signature,
         now,
         previous.rows[0]?.hinted ?? 0,
+        JSON.stringify(references),
       ],
     });
   } else if (previous.rows[0]?.hinted) {
@@ -154,6 +180,24 @@ export async function nextOpeningTask(
       args: [service.userId, id],
     });
   }
+  const capturedRows = await service.db.execute<{
+    game_id: string;
+    analysis_version: string;
+    decision_key: string;
+  }>({
+    sql: `SELECT game_id,analysis_version,decision_key FROM repertoire_training_attempt_sources
+      WHERE user_id=? AND attempt_id=?`,
+    args: [service.userId, id],
+  });
+  const captured = new Set(
+    capturedRows.rows.map(row =>
+      sourceIdentity({
+        gameId: row.game_id,
+        analysisVersion: row.analysis_version,
+        decisionKey: row.decision_key,
+      }),
+    ),
+  );
   return {
     attemptId: id,
     decisionKey: decision.key,
@@ -163,7 +207,7 @@ export async function nextOpeningTask(
     chapterId: decision.chapterId,
     priority: selected.priority,
     remaining: queue.length,
-    sources: [],
+    sources: sources.filter(source => captured.has(sourceIdentity(source))).map(sourceOf),
   };
 }
 
@@ -297,12 +341,41 @@ export function repertoireTrainingRoutes({
       excluded.some(value => typeof value !== 'string' || value.length > 150)
     )
       throw invalid('Invalid completed decisions.');
-    return withStudyService(db, config, fetch, c.get('user').id, async service =>
-      c.json({
-        task: await nextOpeningTask(service, body.color as RepertoireColor, new Set(excluded as string[])),
-        unresolved: [],
-      }),
-    );
+    const userId = c.get('user').id;
+    let processingWarning: string | null = null;
+    try {
+      const processing = await processPendingOpeningGames(db, config, fetch, userId);
+      if (processing.failed) processingWarning = 'Some game processing failed and will be retried.';
+    } catch {
+      processingWarning = 'Game processing could not run. Check access or reconciliation and retry.';
+    }
+    return withStudyService(db, config, fetch, userId, async service => {
+      const color = body.color as RepertoireColor;
+      const study = await service.read(color);
+      const occurrences = (await readOpeningOccurrences(service.db, userId)).filter(
+        row => row.color === color,
+      );
+      const acknowledged = await acknowledgedSourceIdentities(service.db, userId);
+      const sources = partitionOccurrences(
+        occurrences,
+        new Set(trainingDecisions([study]).map(decision => decision.key)),
+        acknowledged,
+      );
+      return c.json({
+        task: await nextOpeningTask(
+          service,
+          color,
+          new Set(excluded as string[]),
+          sources.mistakeKeys,
+          Date.now(),
+          sources.gameKeys,
+          sources.byDecision,
+          study,
+        ),
+        unresolved: sources.unresolved.map(sourceOf),
+        processingWarning,
+      });
+    });
   });
   app.post('/:id/hint', c =>
     withStudyService(db, config, fetch, c.get('user').id, async service =>
@@ -312,9 +385,20 @@ export function repertoireTrainingRoutes({
   app.post('/:id/attempt', async c => {
     const body = await c.req.json<Record<string, unknown>>().catch(() => null);
     if (!body || typeof body.uci !== 'string') throw invalid('Choose a legal move.');
-    return withStudyService(db, config, fetch, c.get('user').id, async service =>
-      c.json(await submitOpeningTask(service, c.req.param('id'), body.uci as string)),
-    );
+    const userId = c.get('user').id;
+    return withStudyService(db, config, fetch, userId, async service => {
+      const row = await attempt(service, c.req.param('id'));
+      const occurrences = await readOpeningOccurrences(service.db, userId);
+      return c.json(
+        await submitOpeningTask(
+          service,
+          row.id,
+          body.uci as string,
+          Date.now(),
+          analyzedMistakes(occurrences, row.decision_key),
+        ),
+      );
+    });
   });
   return app;
 }

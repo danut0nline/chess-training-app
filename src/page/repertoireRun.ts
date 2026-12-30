@@ -8,13 +8,14 @@ import type { RepertoireColor } from '../../shared/repertoire';
 import type {
   OpeningHint,
   OpeningNext,
+  OpeningProcessingStatus,
   OpeningResult,
   OpeningSource,
   OpeningTask,
 } from '../../shared/repertoireTraining';
 import type { App } from '../app';
 import { boardAppearanceStyle, loadBoardTheme, loadPieceSet } from '../board/themes';
-import { openingRequest } from '../repertoire/api';
+import { openingProcessingStatus, openingRequest } from '../repertoire/api';
 import { breadcrumbs } from '../view/breadcrumbs';
 import layout from '../view/layout';
 import { href } from '../view/util';
@@ -36,6 +37,10 @@ export class RepertoireRunPage {
   pendingUci?: string;
   promotion?: { from: string; to: string };
   unresolved: OpeningSource[] = [];
+  processingStatus?: OpeningProcessingStatus;
+  processingWarning = '';
+  statusError = '';
+  statusRequest = 0;
 
   constructor(app: App) {
     this.app = app;
@@ -73,6 +78,20 @@ export class RepertoireRunPage {
     if (this.chess && this.board) this.board.set(this.boardConfig());
   };
 
+  loadStatus = async () => {
+    const request = ++this.statusRequest;
+    try {
+      const status = await openingProcessingStatus(this.controller.signal);
+      if (this.controller.signal.aborted || request !== this.statusRequest) return;
+      this.processingStatus = status;
+      this.statusError = '';
+    } catch {
+      if (this.controller.signal.aborted || request !== this.statusRequest) return;
+      this.statusError = 'Could not load game processing status.';
+    }
+    this.redraw();
+  };
+
   next = async () => {
     if (this.busy) return;
     this.busy = true;
@@ -88,6 +107,7 @@ export class RepertoireRunPage {
       if (this.controller.signal.aborted) return;
       const task = next.task;
       this.unresolved = next.unresolved;
+      this.processingWarning = next.processingWarning ?? '';
       this.task = task ?? undefined;
       this.done = !task;
       this.chess = task ? new Chess(task.fen) : undefined;
@@ -99,6 +119,7 @@ export class RepertoireRunPage {
     this.busy = false;
     this.syncBoard();
     this.redraw();
+    void this.loadStatus();
   };
 
   start = (color: RepertoireColor) => {
@@ -184,6 +205,7 @@ export class RepertoireRunPage {
             : source.kind === 'off_repertoire'
               ? 'Game move outside the repertoire'
               : 'Missing opponent reply',
+          ...(source.ply ? [` at ply ${source.ply}`] : []),
           ...(source.classification ? [` (${source.classification})`] : []),
           ...(source.gameUrl
             ? [
@@ -194,7 +216,7 @@ export class RepertoireRunPage {
                   'Open source game',
                 ),
               ]
-            : []),
+            : [` — game ${source.gameId}`]),
         ]),
       ),
     );
@@ -227,7 +249,7 @@ export class RepertoireRunPage {
   render = (): VNode =>
     layout(
       this.app,
-      h('main', { hook: { destroy: () => this.controller.abort() } }, [
+      h('main', { hook: { insert: () => void this.loadStatus(), destroy: () => this.controller.abort() } }, [
         breadcrumbs([
           { label: 'Home', path: '/' },
           { label: 'Training Room', path: '/endpoint/training-room' },
@@ -236,6 +258,32 @@ export class RepertoireRunPage {
         ]),
         h('h1', 'Opening training'),
         h('a.btn.btn-outline-secondary.mb-3', { attrs: href('/endpoint/repertoire') }, 'Exit'),
+        ...(this.processingWarning ? [h('p.alert.alert-warning', this.processingWarning)] : []),
+        ...(this.statusError ? [h('p.alert.alert-warning', this.statusError)] : []),
+        ...(this.processingStatus
+          ? [
+              h(
+                'p',
+                `Game processing: ${this.processingStatus.pending} pending, ${this.processingStatus.ineligible} ineligible.`,
+              ),
+              ...(this.processingStatus.games.some(game => game.error) ||
+              this.processingStatus.ineligibleGames.length
+                ? [
+                    h('details.mb-3', [
+                      h('summary', 'Processing failures and ineligible games'),
+                      h('ul', [
+                        ...this.processingStatus.games
+                          .filter(game => game.error)
+                          .map(game => h('li', `Failed, pending retry — ${game.game_id}: ${game.error}`)),
+                        ...this.processingStatus.ineligibleGames.map(game =>
+                          h('li', `Ineligible — ${game.game_id}: ${game.error ?? 'No reason available.'}`),
+                        ),
+                      ]),
+                    ]),
+                  ]
+                : []),
+            ]
+          : []),
         ...(!this.started
           ? [
               h('p', 'Practice game mistakes first, then due reviews and new study decisions.'),
