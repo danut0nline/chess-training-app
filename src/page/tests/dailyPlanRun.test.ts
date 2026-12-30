@@ -326,6 +326,34 @@ describe('DailyPlanRunPage', () => {
     expect(document.body.textContent).toContain('∞');
   });
 
+  it('clears move countdown while animating a correct complete-calculation reply', async () => {
+    const multi: DailyPlanNext = {
+      done: false,
+      plan: { ...summary, counts: { ...counts, completed: 6, solved: 6 } },
+      puzzle: {
+        ...basePuzzle,
+        id: 'c2',
+        fen: '6k1/5ppp/8/8/8/8/8/R3R1K1 b - - 0 1',
+        moves: 'g8h8 e1e7 h8g8 a1a7 g8f8 e7e8',
+        kind: 'calculation',
+        mode: 'completeCalculation',
+        position: 6,
+        index: 7,
+      },
+    };
+    const runPage = await render(multi);
+
+    runPage.onMove('e1' as Key, 'e7' as Key);
+    await vi.waitFor(() => expect(runPage.moveDeadlineAt).toBeDefined());
+
+    runPage.onMove('a1' as Key, 'a7' as Key);
+    expect(runPage.moveDeadlineAt).toBeUndefined();
+    expect(runPage.checkMoveTimeout()).toBe(false);
+    expect(vi.mocked(apiPost)).not.toHaveBeenCalled();
+
+    await vi.waitFor(() => expect(runPage.moveDeadlineAt).toBeDefined());
+  });
+
   it('runs daily blind tactics from the game history and records click-to-move attempts', async () => {
     localStorage.setItem('puzzle-auto-next', 'true');
     vi.mocked(apiPost).mockResolvedValueOnce(done.plan);

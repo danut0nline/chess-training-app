@@ -561,6 +561,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
       this.phase !== 'playing' ||
       this.attemptSent ||
       this.paused ||
+      this.boardTransitionActive ||
       this.moveDeadlineAt === undefined
     )
       return false;
@@ -848,6 +849,11 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
       void this.handleWrong();
       return;
     }
+    // Clear the previous move countdown before any opponent-reply animation.
+    // A stale deadline can expire during the transition and falsely timeout a
+    // move that was already played; the next countdown starts after the reply.
+    this.moveDeadlineAt = undefined;
+    this.pausedMoveRemainingMs = undefined;
     if (result === 'correct' && session.lastUserFen && session.lastOpponentFen && !this.isBlind())
       this.animateOpponentReply(session);
     else this.syncBoard();
