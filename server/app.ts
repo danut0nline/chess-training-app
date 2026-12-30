@@ -26,6 +26,7 @@ import {
 } from './batchRefreshContext.ts';
 import { CSP_HEADER } from '../shared/csp.ts';
 import { repertoireRoutes } from './repertoire.ts';
+import { repertoireTrainingRoutes } from './repertoireTraining.ts';
 import { repertoireIncrementalRoutes, resumeOpeningGames } from './repertoireIncrementalRoutes.ts';
 
 export interface AppDeps {
@@ -152,6 +153,15 @@ export function createApp({ db, config, fetch: fetchImpl }: AppDeps): Hono<Env> 
   );
   app.route('/api/repertoire-incremental', repertoireIncrementalRoutes({ db, config, fetch }));
   app.route('/api/repertoire', repertoireRoutes({ db, config, fetch }));
+  app.use('/api/opening-training/*', rateLimit({ windowMs: 60_000, max: 120 }));
+  app.use(
+    '/api/opening-training/*',
+    bodyLimit({
+      maxSize: 1024 * 1024,
+      onError: c => c.json({ error: 'Request body too large' }, 413),
+    }),
+  );
+  app.route('/api/opening-training', repertoireTrainingRoutes({ db, config, fetch }));
   app.route('/api/auth', authRoutes({ db, config, fetch }));
   app.route('/api/lichess-batch', lichessBatchRefreshRoutes({ db, config, fetch }));
   app.route('/api/daily-plan', dailyPlanRoutes({ db, config, fetch }));

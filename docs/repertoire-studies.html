@@ -225,6 +225,34 @@
       hashes/markers/status, and historical repair/undo snapshots only. No active PGN or annotation mirror is
       persisted.
     </p>
+    <h2>Opening training</h2>
+    <p>
+      Select <strong>Train opening repertoire</strong> and choose White or Black. Play a legal move on the
+      board. Any saved alternative at the current position is accepted, and the next saved opponent reply
+      plays automatically. A legal move outside the repertoire is not necessarily a chess mistake. Choose
+      <strong>Next decision</strong> to continue beyond any daily task limit, or <strong>Exit</strong> to
+      return to your study overview.
+    </p>
+    <p>
+      The current study supplies the moves and notes. Notes appear only after a hint or an incorrect decision;
+      requesting a hint affects the server's spaced-repetition grade. Attempts are graded by the server using
+      the existing review scheduler, without submitting puzzles or changing puzzle ratings. If a study changes
+      while a decision is open, refresh it; the stale attempt is not graded. Previously learned positions with
+      unchanged choices retain their progress, including when notes change.
+    </p>
+    <p>
+      New analyzed mistakes are offered before overdue reviews, followed by other game positions and unstudied
+      decisions. Each completed attempt acknowledges only the exact game, analysis version, decision, ply and
+      kind captured when that attempt began. Positions without a current playable study decision remain
+      visible as unresolved; open their source game and repair the study before training them. The setup shows
+      pending processing, failed work awaiting retry, and ineligible games with their reasons. Opening the
+      trainer processes a bounded amount of pending work without blocking training when processing fails.
+    </p>
+    <p>
+      Training stores decision, revision, attempt, and progress references, not an active copy of the
+      repertoire. The source study link opens on Lichess; guarded publication history and undo remain on the
+      repertoire overview.
+    </p>
     <h2>Generating a repertoire</h2>
     <p>
       Create both dedicated studies, then select <strong>Generate repertoire</strong>. The server selects up
