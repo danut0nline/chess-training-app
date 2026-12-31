@@ -41,7 +41,7 @@ Use agent Kanban when work must be visible across sessions.
 | Backlog  | Candidate work item, not yet shaped | Acceptance criteria written                                         |
 | Ready    | Shaped and assignable               | Owner and branch/worktree assigned                                  |
 | Running  | Agent is actively working           | Handoff artifact and changed files exist                            |
-| Review   | Work is complete but not merged     | Tests, diff review, applicable security review, and risk check pass |
+| Review   | Work is complete but not merged     | Required tests, one integration review, applicable security review, and risk check pass |
 | Blocked  | Needs external input or failed gate | Blocker has owner and next action                                   |
 | Merged   | Integrated into mainline            | PR merged or local main updated                                     |
 | Archived | No longer relevant                  | Reason recorded                                                     |
@@ -59,10 +59,10 @@ Each card should fit this schema:
   "acceptance": [
     "Feature meets the stated requirements",
     "Focused tests pass",
-    "Code review completed",
+    "Integration review completed",
     "Security review completed if the change affects application code or configuration"
   ],
-  "merge_gate": "tests, code review, applicable security review, and catalog check pass",
+  "merge_gate": "required tests, integration review, applicable security review, and catalog check pass",
   "handoff": "path/to/handoff.md"
 }
 ```
@@ -89,7 +89,7 @@ Use the `security-review` skill (named `security-review-scan`) where available. 
 
 ## Code Review
 
-Every code change must receive a review before merge. Use the `code-review-and-quality` skill where available. Otherwise, review the change across five axes:
+Every code change must receive one comprehensive integration review before merge. This review includes the diff and the code-review quality axes below; it replaces separate broad code-review and diff-review passes on the same unchanged ref. Use the `code-review-and-quality` skill where available. Otherwise, review the change across five axes:
 
 - **Correctness**: requirements, edge cases, error paths, state consistency, and regression tests.
 - **Readability**: clear names and control flow; avoid unnecessary complexity and dead code.
@@ -99,9 +99,9 @@ Every code change must receive a review before merge. Use the `code-review-and-q
 
 Review tests and context, then inspect the implementation. Verify findings against callers, guards, and tests; distinguish defects introduced by the change from pre-existing issues. Zero findings is valid. Label findings by required action and severity, and provide a concrete remedy for structural problems.
 
-Before relying on verification, identify the exact reviewed ref and ensure evidence comes from that ref, not uncommitted changes in another session or worktree. Record the ref and checks in the handoff.
+Before relying on verification, identify the exact reviewed ref and ensure evidence comes from that ref, not uncommitted changes in another session or worktree. Record the ref and checks in the handoff. Request additional focused or independent reviews when risk is elevated, findings remain unresolved or ambiguous, or the reviewed ref changes. On a changed ref, review the new hunks and their callers rather than repeating the broad review.
 
-Give every reviewer a worktree at the exact reviewed ref, or a binary patch, rather than a shared worktree parked on the base commit. Reviewers may run focused tests, typecheck, and format checks on that ref, and must record the ref, the commands they ran with their results, and any verification they could not perform. Run code review and security review concurrently on the same ref; on a re-review, cover only the new commits' changed hunks and their callers.
+Give the integration reviewer, and the security reviewer when applicable, a worktree at the exact reviewed ref or a binary patch, rather than a shared worktree parked on the base commit. Reviewers may run focused tests, typecheck, and format checks on that ref, and must record the ref, the commands they ran with their results, and any verification they could not perform. Run the integration review and any applicable focused security review concurrently on the same ref. Security review remains a distinct gate under the Security Review section; it is not replaced by the integration review.
 
 **Code-review merge gate:**
 
@@ -114,9 +114,9 @@ Give every reviewer a worktree at the exact reviewed ref, or a binary patch, rat
 
 1. **Shape the board**: turn fuzzy goals into work items with owners, scope, acceptance criteria, and merge gates.
 2. **Pick execution mode**: single-agent, dynamic workflow mode, dmux/tmux, worktree fan-out, or external desktop orchestrator.
-3. **Assign boundaries**: one owner per card, clear file scope, and no overlapping writes without an integrator.
+3. **Assign boundaries**: one worker per issue/card, clear file scope, isolated branches/worktrees, and no overlapping writes without the single coordinator/integrator, who owns integration and every merge gate.
 4. **Run agents**: each agent produces evidence and handoff notes, not just code.
-5. **Review on one ref**: verify tests/build, then run code review and the applicable focused security review in parallel against the same frozen ref. Re-review only when the ref changes, and only the changed hunks plus their callers. Resolve or disposition findings, then complete risk and content/product checks.
+5. **Review on one ref**: verify required tests/build, then run one comprehensive integration review and the applicable focused security review in parallel against the same frozen ref. Avoid duplicate broad reviews on an unchanged ref. Add focused or independent review for elevated risk or unresolved/ambiguous findings; when the ref changes, re-review changed hunks and their callers. Resolve or disposition findings, then complete risk and content/product checks.
 6. **Merge deliberately**: one integrator resolves conflicts and updates the control pane or status artifact.
 7. **Clean up after merge**: once the PR is confirmed merged, remove every local worktree used for that PR, then delete its local feature branch and its remote feature branch if it still exists. Check worktrees for uncommitted changes first and preserve anything that must be kept. Never remove the primary checkout, unrelated branches/worktrees, or resources for unmerged work.
 8. **Extract reusable skill**: if the card pattern repeats, promote it into `skills/`.

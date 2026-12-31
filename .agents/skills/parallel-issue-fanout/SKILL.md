@@ -11,7 +11,7 @@ description: 'Run a backlog of issues to merged PRs with parallel agents: one ag
 - **Caveman for chat replies**: terse, answer first, no filler or narration; keep code, commands, paths, numbers, and errors verbatim. Cards, handoffs, prompts, issues, PRs, commits, and memory files stay clear standard prose. Expand for security warnings, irreversible actions, and questions.
 - **Be mindful of token usage**: use targeted reads and command output, batch independent calls, keep agent prompts concise, and avoid repeating full evidence in chat or artifacts.
 
-Fan out one agent per issue, but keep a single integrator accountable for every merge.
+Use one worker per independent issue and keep one coordinator/integrator accountable for the entire fan-out and every merge. The coordinator is not an issue worker and retains ownership of integration, verification, review gates, and merge decisions.
 
 ## Per-Task Orchestration
 
@@ -25,11 +25,14 @@ Run every issue through the `team-orchestration` skill: each issue is a card wit
 ## Flow
 
 1. **Preconditions**: read repo instructions; fetch open issues (the GitHub API works without `gh`); verify push and API credentials before fan-out.
-2. **Board**: shape each issue into a `team-orchestration` card (owner, scope, acceptance, merge gate) and track its branch, PR and Kanban state in a file outside the repo. Plan waves by file overlap, not fixed counts; size batches by machine capacity and conflict risk.
+2. **Board**: shape each issue into a `team-orchestration` card (owner, scope, acceptance, merge gate) and track its branch, PR and Kanban state in a file outside the repo. Assign one isolated worker, branch, and worktree per independent issue. Run no more than three issue workers concurrently, excluding the coordinator; use fewer when machine capacity, dependencies, file overlap, or risk call for it. Plan waves by file overlap, not fixed counts.
 3. **Worktrees**: one worktree outside the repo per issue (`git worktree add <dir> -b <branch> main`), dependencies installed before the agent starts; record the worktree on the card. One issue means one branch, one worktree and one PR: never stack a second issue on an existing issue branch or reuse another issue's worktree.
 4. **Agent contract** (self-contained prompt): worktree path and workdir rule; issue number, title and body verbatim from the same fetch (verify the title and body match the number before working); project conventions; the card's acceptance criteria and merge gate; verification commands; commit only (no push, branch or config changes); report format (state, summary, files, checks, risks).
-5. **Integrator loop** - process each issue as it returns, not per wave, following `team-orchestration`'s review sequence:
-   - move the card to Review, then independently verify against the exact reviewed ref: typecheck, full test suite (check the real exit code), per-file format check, code review, diff review, and security review when applicable
+5. **Integrator loop** - the coordinator/integrator retains single ownership and processes each issue as it returns, not per wave, following `team-orchestration`'s review sequence:
+   - move the card to Review, freeze and identify the exact reviewed ref, then independently verify it: typecheck, full test suite (check the real exit code), and per-file format check
+   - perform one comprehensive integration review for that issue and frozen ref. It covers the diff and the code-review quality axes in `team-orchestration`; do not run duplicate broad code-review and diff-review passes on an unchanged ref
+   - keep the focused security review as a distinct gate when applicable, using the triggers and merge criteria in `team-orchestration`; it may run in parallel with the integration review against the same frozen ref
+   - request extra focused or independent review only for elevated risk, unresolved or ambiguous findings, or a changed reviewed ref. On a changed ref, re-review changed hunks and their callers; repeat verification affected by the change
    - resolve or disposition findings with an owner before merging; push, open a PR with evidence, squash-merge
    - move the card to Merged and update the board
    - after confirming the PR is merged, remove every local worktree used for that issue, then delete its local feature branch and its remote feature branch if it still exists; check for uncommitted work first and preserve anything that must be kept
