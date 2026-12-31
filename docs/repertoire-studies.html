@@ -104,6 +104,12 @@
       Resolve the reported cause and retry reconciliation; reconnect only when access is required. Generation
       stays disabled until both White and Black studies are verified and no operations are pending.
     </p>
+    <p>
+      Lichess can return a successful HTTP status while reporting that no chapter was imported. When the
+      response explicitly contains an empty chapter list, the operation is recorded as failed; review the
+      input before starting a new operation. If the response was lost or does not establish the outcome, the
+      operation remains pending. Inspect the study on Lichess and do not repeat the write automatically.
+    </p>
     <p>For an existing pending study whose export is rejected, update its settings manually on Lichess:</p>
     <ol>
       <li>

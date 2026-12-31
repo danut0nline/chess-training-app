@@ -777,6 +777,42 @@ describe('study-backed repertoire', () => {
     await expect(run(s => s.importChapter('white', 'illegal1', after.revision, '1. e5 *'))).rejects.toThrow();
   });
 
+  it('records an explicit empty import result without leaking the remote error or repeating the write', async () => {
+    const { run, studies, fetchMock } = await setup();
+    await run(s => s.create('white', 'create001'));
+    const study = await run(s => s.read('white'));
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      String(input).endsWith('/import-pgn')
+        ? Response.json({ chapters: [], error: 'PRIVATE_REMOTE_ERROR' })
+        : original(input, init),
+    );
+
+    const result = await run(s => s.importChapter('white', 'import001', study.revision, '1. e4 *'));
+    expect(result.state).toBe('failed');
+    expect(result.error).toContain('no chapter was imported');
+    expect(result.error).not.toContain('PRIVATE_REMOTE_ERROR');
+    expect((await run(s => s.reconcile('import001'))).state).toBe('failed');
+    expect(studies.get(study.id)!.chapters).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/import-pgn'))).toHaveLength(1);
+  });
+
+  it('keeps an import pending when a successful response does not identify its outcome', async () => {
+    const { run, fetchMock } = await setup();
+    await run(s => s.create('white', 'create001'));
+    const study = await run(s => s.read('white'));
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      String(input).endsWith('/import-pgn') ? Response.json({}) : original(input, init),
+    );
+
+    const result = await run(s => s.importChapter('white', 'import001', study.revision, '1. e4 *'));
+    expect(result.state).toBe('pending');
+    expect(result.error).toContain('Inspect the study on Lichess');
+    expect((await run(s => s.reconcile('import001'))).state).toBe('pending');
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/import-pgn'))).toHaveLength(1);
+  });
+
   it('enforces the 64-chapter ceiling and stale study preflight before importing', async () => {
     const { run, studies, fetchMock } = await setup();
     await run(s => s.create('white', 'create001'));

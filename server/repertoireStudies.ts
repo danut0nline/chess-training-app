@@ -486,6 +486,12 @@ export class StudyService {
           variant: 'standard',
         }),
       ) as { chapters?: Array<{ id: string }>; error?: string };
+      if (Array.isArray(response.chapters) && response.chapters.length === 0)
+        return this.state(
+          id,
+          'failed',
+          'Lichess reported that no chapter was imported. Review the input before starting a new operation.',
+        );
       if (response.chapters?.length === 1 && validId(response.chapters[0]!.id))
         await this.db.execute({
           sql: 'UPDATE repertoire_operations SET chapter_id = ? WHERE user_id = ? AND id = ?',
@@ -644,7 +650,7 @@ export class StudyService {
           op.chapter_id ? 'conflict' : 'pending',
           op.chapter_id
             ? 'Chapter was removed. No overwrite or replacement is safe.'
-            : 'Chapter publication is unconfirmed. No automatic repeat is safe.',
+            : 'Chapter publication is unconfirmed. Inspect the study on Lichess; no automatic repeat is safe.',
         );
       if (chapter.treeRevision !== op.target_revision)
         return this.state(
