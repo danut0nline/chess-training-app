@@ -33,5 +33,6 @@ Features: Woodpecker sets/runs, daily plan, puzzle solve sessions, SM-2-ish revi
 TypeScript: erasableSyntaxOnly/verbatimModuleSyntax/noUnusedLocals/noUnusedParameters; no enums/namespaces/parameter properties; use import type and underscore unused args. Server/scripts run directly on Node, so keep .ts extensions in relative imports. Only Bootstrap dropdown/collapse JS and selected SCSS partials are loaded. Shared app styles are in scss/style.scss; board default size is 720px (src/board/size.ts). Puzzle dump import handles the zstd skippable frame (server/zstd.ts).
 
 Workflow: follow .agents/skills/team-orchestration/SKILL.md for implementation changes.
+Session flow: see AGENTS.md 'Session flow & token budget' section.
 
 UI design rules (#145, W2000/IFML): Home = primary Daily plan + secondary Training room hub; keep advanced modes reachable behind progressive disclosure; no global nav/stats clutter. Review screens by W2000 (information, navigation/access, operations, visibility) and IFML (view, event, action, navigation flow). Dense setup screens: recommended default + primary CTA first; advanced options/history behind toggles. Run screens: consistent setup -> run -> result -> next/exit chrome. Use contextual links/naming cleanup; avoid duplicate overlapping modes. Preserve each screen's main function and existing routes.

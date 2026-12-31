@@ -8,6 +8,23 @@ Apply to every task and skill.
 - **Caveman for chat replies**: answer first, terse, no filler/narration. Use short sentences/bullets; no greetings, recaps, or closers. Keep technical payload verbatim (code, commands, paths, numbers, errors). Never perform caveman ("me fix code"). Code, docs, issues, PRs, commits, and other persisted text stay clear, standard prose. Expand to plain sentences for security warnings, irreversible actions, or when compression could cause ambiguity; ask questions in full sentences.
 - **Context discipline**: grep/search for symbols and line numbers before reading; read only relevant ranges. Never read lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`), build outputs (`dist/`, `build/`), minified files, or full logs unless explicitly requested. During iteration run only the specific relevant test/command; reserve the full suite for final verification. Do not echo diffs, paste unchanged code, or summarize edits you just made—state only what changed and the verification result. Batch independent tool calls in parallel. When delegating broad exploration to a sub-agent, return only a concise summary and exact `file:line` references. If a command fails twice for the same reason, stop and report the exact error.
 
+## Session flow & token budget
+
+Apply to every session; keeps runs scoped and cheap.
+
+- **One thread = one issue/feature.** Never reuse a long thread for unrelated work; start a fresh thread per issue. (Observed 800+ item mega-threads and context-replay cost.)
+- **Item budget.** If a thread exceeds ~150 items without a merged PR, summarize findings into the issue/PR and start fresh. Avoid mega-threads.
+- **Dedup before starting.** Search existing threads/issues for the topic before creating a new one; consolidate instead of duplicating.
+- **Model routing.** Prefer paid (non-zero-cost) models while their limits remain: `gpt-6-luna` / `deepseek-*` for implementation and review. Fall back to free (zero-cost) models — currently `iceman-contributor-free`, `beam-contributor` — only when paid limits are blocked. Verify the current free set at session start (`opencode` models with cost 0); do not hardcode stale IDs.
+- **Fan-out policy.** Spawn subagents only for genuinely independent parallel work. Combine code + security review into one pass for small changes; skip review subagents for docs/trivial edits. Each subagent is a full thread — budget accordingly.
+- **Read discipline.** Grep first, then targeted line ranges; never whole files unless required. Prefix shell commands with `rtk`. No full logs/diffs in output.
+- **Minimize tool payloads.** Use `minimal_output`/pagination for GitHub tools; request only needed fields.
+- **Persist durable findings.** Store conventions, decisions, and gotchas in the `project` memory block so later sessions don't re-derive them.
+- **Background long work.** Run long commands in background with timeouts; don't let sessions stall/interrupt.
+- **Mobile prompts.** Include issue number + acceptance criteria to reduce back-and-forth.
+
+Cross-reference: RTK/caveman rules above remain authoritative; do not duplicate.
+
 ## Request-to-Issue Workflow
 
 - Create a GitHub issue for every user request, framed as a user story where applicable, with context and acceptance criteria. Check for an existing issue first to avoid duplicates. If issue creation is blocked by missing access or tooling, explain the blocker and wait rather than silently proceeding.
