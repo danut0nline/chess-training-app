@@ -30,10 +30,7 @@ async function setup() {
       sql: 'INSERT INTO users (id, username, access_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
       args: [user, user, encrypt(`token-${user}`, config.tokenEncryptionKey), Date.now(), Date.now()],
     });
-  const studies = new Map<
-    string,
-    { name: string; owner: string; shareable: string; chapters: string[] }
-  >();
+  const studies = new Map<string, { name: string; owner: string; shareable: string; chapters: string[] }>();
   const remote = {
     scopes: 'study:read,study:write',
     timeoutCreate: false,
