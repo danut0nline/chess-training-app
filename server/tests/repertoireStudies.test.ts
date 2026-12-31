@@ -534,6 +534,92 @@ describe('study-backed repertoire', () => {
     expect(studies.size).toBe(2);
   });
 
+  it('recovers pending setup from official legacy Site identities without another remote mutation', async () => {
+    const { run, remote, studies, fetchMock, app, init } = await setup();
+    remote.readFailures = 1;
+    expect((await run(s => s.create('white', 'create001'))).state).toBe('pending');
+    const study = studies.get('study001')!;
+    study.chapters[0] = `[Event "${study.name}: Chapter 1"]
+[Site "https://lichess.org/study/study001/initial1"]
+[StudyName "${study.name}"]
+[ChapterName "Chapter 1"]
+[Result "*"]
+[Variant "Standard"]
+
+{ Human setup note } 1. e4 { Keep this } (1. d4 d5) e5 *`;
+    expect((await app.request('/api/repertoire', init())).status).toBe(200);
+    expect((await run(s => s.display())).studies).toHaveLength(0);
+    const before = fetchMock.mock.calls.length;
+    expect((await run(s => s.reconcile('create001'))).state).toBe('verified');
+    expect((await run(s => s.reconcile('create001'))).state).toBe('verified');
+    const displayed = (await run(s => s.display())).studies[0]!;
+    expect(displayed.chapters[0]).toMatchObject({ id: 'initial1', name: 'Chapter 1' });
+    expect(displayed.chapters[0]!.root.comments).toEqual(['Human setup note']);
+    expect(displayed.chapters[0]!.root.children[0]!.comments).toEqual(['Keep this']);
+    expect(displayed.chapters[0]!.root.children).toHaveLength(2);
+    // Token verification is the only POST during read-only reconciliation.
+    expect(
+      fetchMock.mock.calls
+        .slice(before)
+        .filter(
+          ([input, options]) =>
+            options?.method === 'POST' && new URL(String(input)).pathname !== '/api/token/test',
+        ),
+    ).toHaveLength(0);
+    expect(studies.size).toBe(1);
+    expect((await run(s => s.create('black', 'create002'))).state).toBe('verified');
+    expect((await run(s => s.display())).studies).toHaveLength(2);
+  });
+
+  it('keeps sanitized actionable readback failures pending and never falls back from invalid identities', async () => {
+    const { run, remote, studies, fetchMock } = await setup();
+    remote.readFailures = 1;
+    const network = await run(s => s.create('white', 'create001'));
+    expect(network).toMatchObject({ state: 'pending' });
+    expect(network.error).toContain('Lichess connection failed or timed out');
+    expect(network.error).not.toContain('Export temporarily unavailable');
+    remote.rejection = 404;
+    expect((await run(s => s.reconcile('create001'))).error).toContain('Lichess study request failed (404)');
+    remote.rejection = 0;
+    const study = studies.get('study001')!;
+    const original = study.chapters[0]!;
+    study.chapters[0] = original + ' PRIVATE_SECRET_INVALID_MOVE';
+    const malformed = await run(s => s.reconcile('create001'));
+    expect(malformed.state).toBe('pending');
+    expect(malformed.error).toContain('not supported standard-chess PGN');
+    expect(malformed.error).not.toContain('PRIVATE_SECRET');
+    study.chapters[0] = original
+      .replace('study001/initial1', 'other001/initial1')
+      .replace('[Result "*"]', '[Site "https://lichess.org/study/study001/initial1"]\n[Result "*"]');
+    const identity = await run(s => s.reconcile('create001'));
+    expect(identity.state).toBe('pending');
+    expect(identity.error).toContain('missing matching chapter identities');
+    expect(identity.error).toContain('Mutation will not be repeated');
+    study.chapters[0] = original;
+    expect((await run(s => s.reconcile('create001'))).state).toBe('verified');
+    expect(
+      fetchMock.mock.calls.filter(([input]) => new URL(String(input)).pathname === '/api/study'),
+    ).toHaveLength(1);
+  });
+
+  it('refuses to replace another managed study while reconciling a pending create', async () => {
+    const { run, remote, db, studies } = await setup();
+    remote.readFailures = 1;
+    await run(s => s.create('white', 'create001'));
+    await db.execute({
+      sql: 'INSERT INTO repertoire_studies (user_id, color, study_id, name, revision) VALUES (?, ?, ?, ?, ?)',
+      args: ['alice', 'white', 'other001', 'Existing study', 'untouched'],
+    });
+    expect(await run(s => s.reconcile('create001'))).toMatchObject({
+      state: 'conflict',
+      error: 'Another dedicated study already exists. No replacement is safe.',
+    });
+    expect(
+      (await db.execute("SELECT study_id, revision FROM repertoire_studies WHERE user_id = 'alice'")).rows,
+    ).toEqual([{ study_id: 'other001', revision: 'untouched' }]);
+    expect(studies.size).toBe(1);
+  });
+
   it('never blindly repeats an unconfirmed create and blocks later writes for that color', async () => {
     const { run, fetchMock } = await setup();
     fetchMock
