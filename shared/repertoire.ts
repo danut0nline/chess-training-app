@@ -118,5 +118,11 @@ export interface RepertoireGeneration {
   coverage: RepertoireCoverage[];
 }
 
+export interface RepertoireGeneratedPgn {
+  color: RepertoireColor;
+  complete: boolean;
+  createdAt: number;
+}
+
 export const REPERTOIRE_MAX_CHAPTERS = 64;
 export const REPERTOIRE_MAX_PGN_BYTES = 512 * 1024;

@@ -306,6 +306,9 @@ describe('study-backed repertoire', () => {
     const firstResult = await generation(first);
     expect(firstResult.selectedGames).toBe(1);
     expect(firstResult.coverage[0]!.publication!.state).toBe('pending');
+    const download = await app.request('/api/repertoire/generated-pgn/white', init());
+    expect(download.status).toBe(200);
+    expect(parsePgn(await download.text())[0]!.root.children[0]!.san).toBe('e4');
     const saved = await app.request('http://localhost/api/repertoire/generation', init());
     expect((await generation(saved)).coverage[0]!.publication!.state).toBe('pending');
     const study = [...studies.values()][0]!;

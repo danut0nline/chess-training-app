@@ -41,6 +41,23 @@ export const repertoireGenerationReceipts = pgTable('repertoire_generation_recei
   createdAt: epochMs('created_at').notNull(),
 });
 
+export const repertoireGeneratedPgn = pgTable(
+  'repertoire_generated_pgn',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    color: text('color').notNull(),
+    pgn: text('pgn').notNull(),
+    complete: integer('complete').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+  },
+  t => [
+    primaryKey({ columns: [t.userId, t.color] }),
+    check('repertoire_generated_pgn_color_check', sql`${t.color} IN ('white', 'black')`),
+  ],
+);
+
 export const repertoireStudies = pgTable(
   'repertoire_studies',
   {

@@ -32,6 +32,27 @@ describe('study display', () => {
     vi.clearAllMocks();
   });
 
+  it('offers generated snapshots separately from live studies and reports unavailable colors', async () => {
+    vi.mocked(apiFetch).mockImplementation(async path => {
+      if (path.endsWith('/generated-pgn'))
+        return Response.json([{ color: 'white', complete: false, createdAt: 1 }]);
+      if (path.endsWith('/operations')) return Response.json([]);
+      if (path.endsWith('/generation')) return Response.json(null);
+      return Response.json({ settings: DEFAULT_REPERTOIRE_SETTINGS, receipts: [], studies: [] });
+    });
+    mount();
+    await vi.waitFor(() =>
+      expect(document.querySelector('a[href="/base/api/repertoire/generated-pgn/white"]')).not.toBeNull(),
+    );
+    expect(document.body.textContent).toContain('incomplete coverage');
+    expect(document.body.textContent).toContain('includes unpublished lines');
+    const black = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      button => button.textContent === 'Download generated black PGN',
+    );
+    expect(black?.disabled).toBe(true);
+    expect(document.body.textContent).toContain('No generated PGN is available for this color.');
+  });
+
   it('surfaces incomplete note publication during explicit refresh', async () => {
     vi.mocked(apiFetch).mockImplementation(async path => {
       if (path.endsWith('/notes/refresh'))
@@ -45,6 +66,7 @@ describe('study display', () => {
         });
       if (path.endsWith('/operations')) return Response.json([]);
       if (path.endsWith('/generation')) return Response.json(null);
+      if (path.endsWith('/generated-pgn')) return Response.json([]);
       return Response.json({ settings: DEFAULT_REPERTOIRE_SETTINGS, receipts: [], studies: [] });
     });
     mount();
@@ -89,33 +111,35 @@ describe('study display', () => {
     };
     vi.mocked(apiFetch).mockImplementation(async path =>
       Response.json(
-        path.endsWith('/generation')
-          ? null
-          : path.endsWith('/operations')
-            ? []
-            : {
-                settings: DEFAULT_REPERTOIRE_SETTINGS,
-                receipts: [],
-                studies: [
-                  {
-                    color: 'white',
-                    id: 'study001',
-                    name: 'White repertoire',
-                    revision: 'revision1',
-                    chapters: [
-                      {
-                        id: 'chapter1',
-                        name: 'Center',
-                        revision: 'revision1',
-                        treeRevision: 'tree1',
-                        tags: {},
-                        pgn: '1. e4 *',
-                        root,
-                      },
-                    ],
-                  },
-                ],
-              },
+        path.endsWith('/generated-pgn')
+          ? []
+          : path.endsWith('/generation')
+            ? null
+            : path.endsWith('/operations')
+              ? []
+              : {
+                  settings: DEFAULT_REPERTOIRE_SETTINGS,
+                  receipts: [],
+                  studies: [
+                    {
+                      color: 'white',
+                      id: 'study001',
+                      name: 'White repertoire',
+                      revision: 'revision1',
+                      chapters: [
+                        {
+                          id: 'chapter1',
+                          name: 'Center',
+                          revision: 'revision1',
+                          treeRevision: 'tree1',
+                          tags: {},
+                          pgn: '1. e4 *',
+                          root,
+                        },
+                      ],
+                    },
+                  ],
+                },
       ),
     );
     mount();
@@ -139,23 +163,25 @@ describe('study display', () => {
 
   it('keeps pending receipts visible during lost consent and prevents creation before a successful read', async () => {
     vi.mocked(apiFetch).mockImplementation(async path =>
-      path.endsWith('/generation')
-        ? Response.json(null)
-        : path.endsWith('/operations')
-          ? Response.json([
-              {
-                id: 'pending1',
-                color: 'white',
-                kind: 'create',
-                state: 'pending',
-                chapterId: null,
-                error: 'Reconcile later',
-              },
-            ])
-          : Response.json(
-              { error: 'Reconnect Lichess and grant study:read and study:write.', code: 'reconnect' },
-              { status: 403 },
-            ),
+      path.endsWith('/generated-pgn')
+        ? Response.json([])
+        : path.endsWith('/generation')
+          ? Response.json(null)
+          : path.endsWith('/operations')
+            ? Response.json([
+                {
+                  id: 'pending1',
+                  color: 'white',
+                  kind: 'create',
+                  state: 'pending',
+                  chapterId: null,
+                  error: 'Reconcile later',
+                },
+              ])
+            : Response.json(
+                { error: 'Reconnect Lichess and grant study:read and study:write.', code: 'reconnect' },
+                { status: 403 },
+              ),
     );
     mount();
     await vi.waitFor(() =>
@@ -191,6 +217,7 @@ describe('study display', () => {
       }
       if (path.endsWith('/operations')) return Response.json(receipts);
       if (path.endsWith('/generation')) return Response.json(null);
+      if (path.endsWith('/generated-pgn')) return Response.json([]);
       return Response.json({ settings: DEFAULT_REPERTOIRE_SETTINGS, receipts, studies });
     });
     mount();
@@ -222,6 +249,7 @@ describe('study display', () => {
     vi.mocked(apiFetch).mockImplementation(async path => {
       if (path.endsWith('/operations')) return Response.json([]);
       if (path.endsWith('/generation')) return Response.json(null);
+      if (path.endsWith('/generated-pgn')) return Response.json([]);
       return fail
         ? Response.json({ code: 'remote', error: 'Lichess connection failed.' }, { status: 502 })
         : Response.json({
@@ -252,6 +280,7 @@ describe('study display', () => {
     vi.mocked(apiFetch).mockImplementation(async path => {
       if (path.endsWith('/operations')) return Response.json([]);
       if (path.endsWith('/settings')) return Response.json({});
+      if (path.endsWith('/generated-pgn')) return Response.json([]);
       if (path.endsWith('/generate') || (path.endsWith('/generation') && generated)) {
         generated = true;
         return Response.json({

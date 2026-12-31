@@ -5,6 +5,7 @@ import type {
   RepertoireColor,
   RepertoireDisplay,
   RepertoireGeneration,
+  RepertoireGeneratedPgn,
   RepertoireNode,
   RepertoireNoteMaintenance,
   RepertoireReceipt,
@@ -31,6 +32,8 @@ export class RepertoirePage {
   private busy = false;
   private started = false;
   private generation?: RepertoireGeneration;
+  private downloads?: RepertoireGeneratedPgn[];
+  private downloadError = '';
   private noteStatus = '';
   private depth = 15;
   private frequency = 5;
@@ -51,6 +54,7 @@ export class RepertoirePage {
     if (this.controller.signal.aborted) return;
     this.busy = true;
     this.error = '';
+    this.downloadError = '';
     this.redraw();
     await Promise.all([
       this.request('')
@@ -76,6 +80,15 @@ export class RepertoirePage {
           this.generation = (generation as RepertoireGeneration | null) ?? undefined;
         })
         .catch(() => {}),
+      this.request('/generated-pgn')
+        .then(downloads => {
+          if (!Array.isArray(downloads)) throw new Error('Invalid generated PGN status.');
+          this.downloads = downloads as RepertoireGeneratedPgn[];
+        })
+        .catch(error => {
+          this.downloads = undefined;
+          this.downloadError = error instanceof Error ? error.message : 'Generated PGN status unavailable.';
+        }),
     ]);
     if (this.data) this.receipts = this.data.receipts;
     this.busy = false;
@@ -267,6 +280,9 @@ export class RepertoirePage {
             this.busy ? 'Reading studies…' : 'Refresh from Lichess',
           ),
           ...(this.error ? [h('p.alert.alert-warning.mt-3', { attrs: { role: 'alert' } }, this.error)] : []),
+          ...(this.downloadError
+            ? [h('p.alert.alert-warning.mt-3', { attrs: { role: 'alert' } }, this.downloadError)]
+            : []),
           ...(this.noteStatus ? [h('p.mt-3', this.noteStatus)] : []),
           ...(this.receipts.some(op => op.state === 'pending')
             ? [
@@ -377,8 +393,31 @@ export class RepertoirePage {
           ...(['white', 'black'] as const).map(color => {
             const study = this.data?.studies.find(s => s.color === color);
             const pending = this.receipts.some(op => op.color === color && op.state === 'pending');
+            const download = this.downloads?.find(item => item.color === color);
             return h('section.card.card-body.mt-3', [
               h('h2.h4', `${color === 'white' ? 'White' : 'Black'} repertoire`),
+              ...(download
+                ? [
+                    h(
+                      'a.btn.btn-outline-secondary',
+                      { attrs: { href: apiUrl(`/api/repertoire/generated-pgn/${color}`), download: '' } },
+                      `Download generated ${color} PGN`,
+                    ),
+                    h(
+                      'p.text-body-secondary',
+                      `Generated snapshot from ${new Date(download.createdAt).toISOString()} — ${download.complete ? 'complete' : 'incomplete coverage'}. It can differ from the live Lichess study and includes unpublished lines.`,
+                    ),
+                  ]
+                : this.downloads
+                  ? [
+                      h(
+                        'button.btn.btn-outline-secondary',
+                        { attrs: { type: 'button', disabled: true } },
+                        `Download generated ${color} PGN`,
+                      ),
+                      h('p.text-body-secondary', 'No generated PGN is available for this color.'),
+                    ]
+                  : []),
               ...(study
                 ? [
                     h(

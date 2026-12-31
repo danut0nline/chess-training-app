@@ -19,6 +19,7 @@ import { parsePgn, positionKey, writePgn } from './repertoirePgn.ts';
 import { annotateGeneratedMove, annotateMoves, incompleteNoteMessage } from './repertoireNotes.ts';
 import { StudyError } from './repertoireRemote.ts';
 import { annotationOnlyUndoOperations, getStudyReceipt, type StudyService } from './repertoireStudies.ts';
+import { saveGeneratedPgn } from './repertoireDownloads.ts';
 
 const MAX_NODES = 400;
 const MAX_LOOKUPS = 40;
@@ -355,6 +356,18 @@ export async function generateRepertoire(
     );
     result.coverage.push(built.coverage);
     if (!built.root.children.length) continue;
+    try {
+      await saveGeneratedPgn(
+        service.db,
+        service.userId,
+        color,
+        [built.root],
+        built.coverage.unresolved.length === 0,
+      );
+    } catch (error) {
+      if (!(error instanceof StudyError)) throw error;
+      built.coverage.unresolved.push(error.message);
+    }
     try {
       const study = await service.read(color);
       const prior = await service.db.execute<{ id: string; chapter_id: string | null; state: string }>({

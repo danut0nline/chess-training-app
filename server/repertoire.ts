@@ -7,6 +7,7 @@ import { StudyError } from './repertoireRemote.ts';
 import { getStudyReceipt, listStudyReceipts, withStudyService } from './repertoireStudies.ts';
 import { generateRepertoire } from './repertoireGeneration.ts';
 import { maintainNotes } from './repertoireNotes.ts';
+import { getGeneratedPgn, listGeneratedPgn } from './repertoireDownloads.ts';
 
 export function repertoireRoutes({
   db,
@@ -39,6 +40,20 @@ export function repertoireRoutes({
     withStudyService(db, config, fetch, c.get('user').id, async service => c.json(await service.display())),
   );
   app.get('/operations', async c => c.json(await listStudyReceipts(db, c.get('user').id)));
+  app.get('/generated-pgn', async c => {
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(await listGeneratedPgn(db, c.get('user').id));
+  });
+  app.get('/generated-pgn/:color', async c => {
+    const selectedColor = color(c.req.param('color'));
+    const pgn = await getGeneratedPgn(db, c.get('user').id, selectedColor);
+    c.header('Cache-Control', 'private, no-store');
+    if (!pgn) return c.json({ error: 'No generated PGN is available for this color.' }, 404);
+    c.header('Content-Type', 'application/x-chess-pgn; charset=utf-8');
+    c.header('Content-Disposition', `attachment; filename="chess-training-${selectedColor}-generated.pgn"`);
+    c.header('X-Content-Type-Options', 'nosniff');
+    return c.body(pgn);
+  });
   app.get('/generation', async c => {
     const userId = c.get('user').id;
     const rows = await db.execute<{ summary: string }>({
