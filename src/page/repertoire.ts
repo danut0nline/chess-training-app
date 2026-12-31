@@ -14,6 +14,14 @@ import { breadcrumbs } from '../view/breadcrumbs';
 import layout from '../view/layout';
 import { href } from '../view/util';
 
+class StudyRequestError extends Error {
+  readonly code?: string;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 export class RepertoirePage {
   readonly app: App;
   private readonly controller = new AbortController();
@@ -26,6 +34,7 @@ export class RepertoirePage {
   private noteStatus = '';
   private depth = 15;
   private frequency = 5;
+  private connection: 'checking' | 'connected' | 'reconnect' | 'unavailable' = 'checking';
 
   constructor(app: App) {
     this.app = app;
@@ -34,7 +43,7 @@ export class RepertoirePage {
   private async request(path: string, options: RequestInit = {}): Promise<unknown> {
     const response = await apiFetch(`/api/repertoire${path}`, { ...options, signal: this.controller.signal });
     const value = await response.json();
-    if (!response.ok) throw new Error(value.error ?? 'Study request failed.');
+    if (!response.ok) throw new StudyRequestError(value.error ?? 'Study request failed.', value.code);
     return value;
   }
 
@@ -47,10 +56,14 @@ export class RepertoirePage {
       this.request('')
         .then(data => {
           this.data = data as RepertoireDisplay;
+          this.connection = 'connected';
           this.depth = this.data.settings.depthFullMoves;
           this.frequency = this.data.settings.opponentFrequencyPercent;
         })
         .catch(error => {
+          this.data = undefined;
+          this.connection =
+            error instanceof StudyRequestError && error.code === 'reconnect' ? 'reconnect' : 'unavailable';
           this.error = error instanceof Error ? error.message : 'Study read failed.';
         }),
       this.request('/operations')
@@ -64,6 +77,7 @@ export class RepertoirePage {
         })
         .catch(() => {}),
     ]);
+    if (this.data) this.receipts = this.data.receipts;
     this.busy = false;
     if (!this.controller.signal.aborted) this.redraw();
   };
@@ -94,8 +108,16 @@ export class RepertoirePage {
   private create = (color: RepertoireColor) =>
     this.mutate('/studies', { color, operationId: crypto.randomUUID() });
 
+  private get ready(): boolean {
+    return (
+      this.connection === 'connected' &&
+      (['white', 'black'] as const).every(color => this.data?.studies.some(study => study.color === color)) &&
+      !this.receipts.some(op => op.state === 'pending')
+    );
+  }
+
   private generate = async (): Promise<void> => {
-    if (this.busy || !this.data) return;
+    if (this.busy || !this.data || !this.ready) return;
     this.busy = true;
     this.error = '';
     this.redraw();
@@ -162,6 +184,17 @@ export class RepertoirePage {
     );
   }
 
+  private reconcileButton(op: RepertoireReceipt): VNode {
+    return h(
+      'button.btn.btn-outline-secondary',
+      {
+        attrs: { type: 'button', disabled: this.busy || this.connection !== 'connected' },
+        on: { click: () => void this.mutate(`/reconcile/${encodeURIComponent(op.id)}`, {}) },
+      },
+      'Reconcile remote outcome',
+    );
+  }
+
   render = (): VNode =>
     layout(
       this.app,
@@ -199,27 +232,62 @@ export class RepertoirePage {
             'Connection requests study:read and study:write access. Only dedicated app-created studies are managed; unrelated studies are never changed.',
           ),
           h(
-            'a.btn.btn-primary.me-2',
-            {
-              attrs: {
-                href: apiUrl(
-                  '/api/auth/login?repertoire=1&redirect=' +
-                    encodeURIComponent(apiUrl('/#/endpoint/repertoire')),
-                ),
-              },
-            },
-            'Connect / reconnect Lichess studies',
+            'p',
+            { attrs: { role: 'status' } },
+            this.connection === 'connected'
+              ? 'Lichess connected: study:read and study:write access verified.'
+              : this.connection === 'reconnect'
+                ? 'Lichess study consent required. Connect and grant study:read and study:write.'
+                : this.connection === 'checking'
+                  ? 'Checking Lichess study access…'
+                  : 'Study read unavailable. Refresh to retry; reconnect only if consent is required.',
           ),
+          ...(this.connection === 'reconnect'
+            ? [
+                h(
+                  'a.btn.btn-primary.me-2',
+                  {
+                    attrs: {
+                      href: apiUrl(
+                        '/api/auth/login?repertoire=1&redirect=' +
+                          encodeURIComponent(apiUrl('/#/endpoint/repertoire')),
+                      ),
+                    },
+                  },
+                  'Connect / reconnect Lichess studies',
+                ),
+              ]
+            : []),
           h(
             'button.btn.btn-outline-secondary',
             {
               attrs: { type: 'button', disabled: this.busy },
-              on: { click: () => void this.refreshNotes() },
+              on: { click: () => void this.refresh() },
             },
             this.busy ? 'Reading studies…' : 'Refresh from Lichess',
           ),
           ...(this.error ? [h('p.alert.alert-warning.mt-3', { attrs: { role: 'alert' } }, this.error)] : []),
           ...(this.noteStatus ? [h('p.mt-3', this.noteStatus)] : []),
+          ...(this.receipts.some(op => op.state === 'pending')
+            ? [
+                h('section.card.card-body.mt-3', [
+                  h('h2.h4', 'Pending study operations'),
+                  h(
+                    'p',
+                    'Lichess may already have completed these operations. Reconcile reads the existing remote outcome without repeating creation or overwriting studies. Do not create replacement studies. Generation waits for verified White and Black studies and no pending operations.',
+                  ),
+                  ...this.receipts
+                    .filter(op => op.state === 'pending')
+                    .map(op =>
+                      h('div.mt-2', [
+                        h('p', `${op.color}: ${op.kind} — pending`),
+                        ...(op.error ? [h('p', op.error)] : []),
+                        this.reconcileButton(op),
+                      ]),
+                    ),
+                ]),
+              ]
+            : []),
           h('section.card.card-body.mt-3', [
             h('h2.h4', 'Generate from analyzed games'),
             h(
@@ -261,14 +329,17 @@ export class RepertoirePage {
             h(
               'button.btn.btn-primary.mt-3',
               {
-                attrs: { type: 'button', disabled: this.busy || !this.data || this.data.studies.length < 2 },
+                attrs: { type: 'button', disabled: this.busy || !this.ready },
                 on: { click: () => void this.generate() },
               },
               this.busy ? 'Working…' : 'Generate repertoire',
             ),
-            ...(this.data && this.data.studies.length < 2
-              ? [h('p.mt-2', 'Create both dedicated studies before generating.')]
-              : []),
+            h(
+              'p.mt-2',
+              this.ready
+                ? 'Ready to generate: both dedicated studies verified.'
+                : 'Not ready: verify both dedicated studies and reconcile pending operations before generating.',
+            ),
             ...(this.generation
               ? [
                   h(
@@ -305,6 +376,7 @@ export class RepertoirePage {
           ]),
           ...(['white', 'black'] as const).map(color => {
             const study = this.data?.studies.find(s => s.color === color);
+            const pending = this.receipts.some(op => op.color === color && op.state === 'pending');
             return h('section.card.card-body.mt-3', [
               h('h2.h4', `${color === 'white' ? 'White' : 'Black'} repertoire`),
               ...(study
@@ -338,11 +410,19 @@ export class RepertoirePage {
                     h(
                       'button.btn.btn-outline-primary',
                       {
-                        attrs: { type: 'button', disabled: this.busy || !this.data },
+                        attrs: { type: 'button', disabled: this.busy || !this.data || pending },
                         on: { click: () => void this.create(color) },
                       },
                       `Create private ${color} study`,
                     ),
+                    ...(pending
+                      ? [
+                          h(
+                            'p.mt-2',
+                            'Setup pending. Reconcile the existing operation above instead of creating again.',
+                          ),
+                        ]
+                      : []),
                   ]),
             ]);
           }),
@@ -356,20 +436,6 @@ export class RepertoirePage {
               h('div.card.card-body.mt-2', [
                 h('p', `${op.color}: ${op.kind} — ${op.state}`),
                 ...(op.error ? [h('p', op.error)] : []),
-                ...(op.state === 'pending'
-                  ? [
-                      h(
-                        'button.btn.btn-outline-secondary',
-                        {
-                          attrs: { type: 'button', disabled: this.busy },
-                          on: {
-                            click: () => void this.mutate(`/reconcile/${encodeURIComponent(op.id)}`, {}),
-                          },
-                        },
-                        'Reconcile remote outcome',
-                      ),
-                    ]
-                  : []),
                 ...(op.kind === 'update' && op.state === 'verified'
                   ? [
                       h(
@@ -388,6 +454,17 @@ export class RepertoirePage {
                     ]
                   : []),
               ]),
+            ),
+            h(
+              'button.btn.btn-outline-secondary.mt-2',
+              {
+                attrs: {
+                  type: 'button',
+                  disabled: this.busy || !this.data || this.receipts.some(op => op.state === 'pending'),
+                },
+                on: { click: () => void this.refreshNotes() },
+              },
+              'Fill missing move notes on Lichess',
             ),
           ]),
         ],

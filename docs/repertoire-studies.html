@@ -54,13 +54,14 @@
       identified. No private study content or game history is sent to a commentary service.
     </p>
     <p>
-      Refresh from Lichess also fills missing notes in at most two chapters per request. Repeat refresh if the
-      status reports remaining chapters. Generated notes carry a marker in the authoritative study so intact
-      app-owned notes can be updated after a move changes; edited human text is never replaced. Each write
-      requires preflight and complete readback. A pending, failed, or conflicting publication is reported as
-      incomplete; inspect or reconcile the operation before retrying. Notes are not kept in a local mirror.
-      Coverage is best-effort: do not assume every move has a generated note until the maintenance status
-      reports completion.
+      Refresh from Lichess only reads current studies, receipts, and generation status. To fill missing notes,
+      use <strong>Fill missing move notes on Lichess</strong> in publication history. This explicit
+      maintenance action writes at most two chapters per request; repeat it if the status reports remaining
+      chapters. Generated notes carry a marker in the authoritative study so intact app-owned notes can be
+      updated after a move changes; edited human text is never replaced. Each write requires preflight and
+      complete readback. A pending, failed, or conflicting publication is reported as incomplete; inspect or
+      reconcile the operation before retrying. Notes are not kept in a local mirror. Coverage is best-effort:
+      do not assume every move has a generated note until the maintenance status reports completion.
     </p>
     <p>
       In opening training, notes are hidden until a hint or an incorrect legal move. Saved alternatives are
@@ -71,13 +72,16 @@
     <h2>Connection and privacy</h2>
     <ol>
       <li>
-        Choose <strong>Connect / reconnect Lichess studies</strong>. This explicitly requests
-        <code>study:read</code> and <code>study:write</code> in addition to configured OAuth scopes. Normal
-        sign-in does not silently request study access.
+        When consent is missing, choose <strong>Connect / reconnect Lichess studies</strong>. This explicitly
+        requests <code>study:read</code> and <code>study:write</code> in addition to configured OAuth scopes.
+        Normal sign-in does not silently request study access.
       </li>
       <li>
-        After consent, create a private White study and a private Black study. Creation disables cloning and
-        sharing. Lichess permits up to 30 study creations per day.
+        A successful repertoire read verifies both scopes and displays <strong>Lichess connected</strong>,
+        even if no studies have been verified yet. The connection link is not shown for connected players. A
+        temporary read failure offers refresh, not unnecessary reconnection. After consent, create a private
+        White study and a private Black study. Creation disables cloning and sharing. Lichess permits up to 30
+        study creations per day.
       </li>
       <li>
         Keep those studies dedicated to this app. Only stored user-owned managed study IDs and IDs recovered
@@ -89,6 +93,16 @@
         require reconnection; tokens remain encrypted server-side.
       </li>
     </ol>
+    <p>
+      Pending operations appear above generation, outside collapsed history. If study creation is pending,
+      Lichess may already have created it: choose <strong>Reconcile remote outcome</strong> rather than
+      creating a replacement. Reconciliation reads the existing study or finds the unique creation marker,
+      then completes local metadata. It never repeats a remote mutation or replaces another managed study.
+      Readback errors distinguish connection failures, HTTP status, cooldown, unsupported PGN, missing chapter
+      identities, and local recovery failures without exposing response bodies, private notes, or tokens.
+      Resolve the reported cause and retry reconciliation; reconnect only when access is required. Generation
+      stays disabled until both White and Black studies are verified and no operations are pending.
+    </p>
     <p>
       Creation requests <code>visibility=private</code>. Changing visibility or membership directly on Lichess
       changes who can access the study. The documented metadata API does not expose visibility, so the app
@@ -118,7 +132,10 @@
               >GET
               /api/study/{studyId}.pgn?comments=true&amp;variations=true&amp;clocks=true&amp;orientation=true</code
             >. Every read is authenticated and fresh. Chapter IDs come from matching
-            <code>ChapterURL</code> tags.
+            <code>ChapterURL</code> tags, or <code>Site</code> when <code>ChapterURL</code> is absent in older
+            official exports. The URL must identify the configured Lichess host and managed study with an
+            eight-character chapter ID. Invalid <code>ChapterURL</code> does not fall back to another tag.
+            Chapter names use <code>ChapterName</code>, then <code>Event</code>.
           </td>
         </tr>
         <tr>
@@ -150,6 +167,21 @@
         </tr>
       </tbody>
     </table>
+    <p>
+      Export compatibility follows official
+      <a
+        href="https://github.com/lichess-org/lila/blob/ed918fa2c60e5b36896be5abc7fcd9605959dc17/modules/study/src/main/PgnDump.scala"
+      >
+        legacy PgnDump.makeTags</a
+      >, which uses <code>Site</code> for chapter URLs, and
+      <a href="https://github.com/lichess-org/lila/blob/master/modules/study/src/main/PgnDump.scala">
+        current PgnDump.makeTags</a
+      >, which uses <code>ChapterURL</code>. The official
+      <a href="https://github.com/lichess-org/lila/blob/master/app/controllers/Study.scala">
+        Study.apiCreate</a
+      >
+      returns <code>{"id": "..."}</code>; no speculative create-response fallback is used.
+    </p>
     <p>
       PGN is parsed in memory using a recursive variation parser and chess.js legality checks for every
       branch. Limits: 512 KiB per PGN/remote response, 64 games, 30,000 tokens, 10,000 move nodes, 512 plies

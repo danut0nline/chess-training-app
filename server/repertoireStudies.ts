@@ -256,13 +256,27 @@ export class StudyService {
   private async readRemote(id: string, name: string, color: RepertoireColor): Promise<RepertoireStudy> {
     if (!validId(id)) throw new StudyError('Invalid managed study ID.', 'invalid', 400);
     const text = await this.remote.request(`/api/study/${id}.pgn${exportQuery}`);
-    const games = parsePgn(text);
+    let games: ReturnType<typeof parsePgn>;
+    try {
+      games = parsePgn(text);
+    } catch {
+      throw new StudyError(
+        'Lichess export is not supported standard-chess PGN. Inspect the study on Lichess before retrying.',
+        'remote',
+        502,
+      );
+    }
     const chapters: RepertoireChapter[] = games.map(game => {
-      const url = game.tags.ChapterURL;
-      const match = url && /^https?:\/\/[^/]+\/study\/([A-Za-z0-9]{8})\/([A-Za-z0-9]{8})$/.exec(url);
-      if (!match || match[1] !== id)
-        throw new StudyError('Export is missing matching chapter identities.', 'remote', 502);
-      return { ...game, id: match[2]!, name: game.tags.ChapterName ?? game.tags.Event ?? 'Chapter' };
+      // Older official exports put the chapter URL in Site, not ChapterURL.
+      const url = game.tags.ChapterURL ?? game.tags.Site;
+      const match = url && /^https?:\/\/([^/]+)\/study\/([A-Za-z0-9]{8})\/([A-Za-z0-9]{8})$/.exec(url);
+      if (!match || match[1] !== new URL(this.remote.config.lichessHost).host || match[2] !== id)
+        throw new StudyError(
+          'Export is missing matching chapter identities. Inspect the study on Lichess; do not recreate it.',
+          'remote',
+          502,
+        );
+      return { ...game, id: match[3]!, name: game.tags.ChapterName ?? game.tags.Event ?? 'Chapter' };
     });
     if (new Set(chapters.map(c => c.id)).size !== chapters.length)
       throw new StudyError('Duplicate exported chapter IDs.', 'remote', 502);
@@ -569,6 +583,7 @@ export class StudyService {
         'failed',
         'Interrupted before dispatch. No remote mutation was sent; use a new operation ID.',
       );
+    let readbackComplete = false;
     try {
       if (op.kind === 'create' && !op.study_id) {
         const user = await this.db.execute({
@@ -597,7 +612,18 @@ export class StudyService {
       if (!op.study_id)
         return this.state(id, 'pending', 'Preflight was interrupted. No remote mutation has been confirmed.');
       const study = await this.readRemote(op.study_id, op.marker, op.color);
+      readbackComplete = true;
       if (op.kind === 'create') {
+        const managed = await this.db.execute<{ study_id: string }>({
+          sql: 'SELECT study_id FROM repertoire_studies WHERE user_id = ? AND color = ?',
+          args: [this.userId, op.color],
+        });
+        if (managed.rows[0] && managed.rows[0].study_id !== study.id)
+          return this.state(
+            id,
+            'conflict',
+            'Another dedicated study already exists. No replacement is safe.',
+          );
         await this.remember(study);
         return this.state(id, 'verified');
       }
@@ -640,11 +666,17 @@ export class StudyService {
         args: [chapter.id, chapter.revision, this.userId, id],
       });
       return this.state(id, 'verified');
-    } catch {
+    } catch (error) {
       return this.state(
         id,
         'pending',
-        'Readback unavailable. Reconcile later; mutation will not be repeated.',
+        `${
+          readbackComplete
+            ? 'Readback succeeded but local recovery is unavailable. Retry reconciliation later.'
+            : error instanceof StudyError
+              ? `Readback unavailable: ${error.message}`
+              : 'Readback unavailable: study metadata could not be read. Retry reconciliation later.'
+        } Mutation will not be repeated.`,
       );
     }
   }

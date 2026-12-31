@@ -41,11 +41,20 @@ export class StudyRemote {
       headers.set('Authorization', `Bearer ${this.token}`);
       headers.set('User-Agent', STUDY_USER_AGENT);
       headers.set('Accept', 'application/x-chess-pgn, application/json, application/x-ndjson');
-      const response = await this.fetchImpl(`${this.config.lichessHost}${path}`, {
-        ...init,
-        headers,
-        signal: AbortSignal.timeout(15000),
-      });
+      let response: Response;
+      try {
+        response = await this.fetchImpl(`${this.config.lichessHost}${path}`, {
+          ...init,
+          headers,
+          signal: AbortSignal.timeout(15000),
+        });
+      } catch {
+        throw new StudyError(
+          'Lichess connection failed or timed out. Retry reconciliation later.',
+          'remote',
+          502,
+        );
+      }
       if (response.status === 429) {
         const retry = response.headers.get('Retry-After');
         const seconds =
@@ -84,7 +93,8 @@ export class StudyRemote {
         }
       } catch (error) {
         await reader.cancel().catch(() => {});
-        throw error;
+        if (error instanceof StudyError) throw error;
+        throw new StudyError('Lichess response was interrupted. Retry reconciliation later.', 'remote', 502);
       } finally {
         reader.releaseLock();
       }

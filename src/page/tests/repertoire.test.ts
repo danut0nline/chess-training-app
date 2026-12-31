@@ -52,18 +52,18 @@ describe('study display', () => {
       expect(vi.mocked(apiFetch).mock.calls.length).toBeGreaterThanOrEqual(3);
       expect(
         [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-          b => b.textContent === 'Refresh from Lichess',
+          b => b.textContent === 'Fill missing move notes on Lichess',
         )?.disabled,
       ).toBe(false);
     });
     [...document.querySelectorAll<HTMLButtonElement>('button')]
-      .find(b => b.textContent === 'Refresh from Lichess')!
+      .find(b => b.textContent === 'Fill missing move notes on Lichess')!
       .click();
     await vi.waitFor(() => expect(document.body.textContent).toContain('Notes incomplete'));
     expect(document.body.textContent).toContain('Reconcile the pending operation.');
   });
 
-  it('reads current studies, escapes private notes, preserves base-path reconnect, and refreshes direct edits', async () => {
+  it('reads current studies, escapes private notes, recognizes consent, and refreshes without writes', async () => {
     const root = {
       path: '',
       ply: 0,
@@ -122,10 +122,8 @@ describe('study display', () => {
     await vi.waitFor(() => expect(document.querySelector('pre')?.textContent).toBe('1. e4 *'));
     expect(document.querySelector('main img')).toBeNull();
     expect(document.querySelector('main')?.textContent).toContain('<img src=x onerror=alert(1)>');
-    const reconnect = document.querySelector<HTMLAnchorElement>('main a.btn-primary')!;
-    expect(reconnect.getAttribute('href')).toBe(
-      '/base/api/auth/login?repertoire=1&redirect=%2Fbase%2F%23%2Fendpoint%2Frepertoire',
-    );
+    expect(document.querySelector('a[href*="/api/auth/login"]')).toBeNull();
+    expect(document.body.textContent).toContain('study:read and study:write access verified');
     expect(
       document.querySelector('a[href="https://lichess.org/study/study001"]')?.getAttribute('rel'),
     ).toContain('noopener');
@@ -136,6 +134,7 @@ describe('study display', () => {
     await vi.waitFor(() =>
       expect(document.querySelector('main')?.textContent).toContain('Edited directly on Lichess'),
     );
+    expect(vi.mocked(apiFetch).mock.calls.every(([, options]) => !options?.method)).toBe(true);
   });
 
   it('keeps pending receipts visible during lost consent and prevents creation before a successful read', async () => {
@@ -154,7 +153,7 @@ describe('study display', () => {
               },
             ])
           : Response.json(
-              { error: 'Reconnect Lichess and grant study:read and study:write.' },
+              { error: 'Reconnect Lichess and grant study:read and study:write.', code: 'reconnect' },
               { status: 403 },
             ),
     );
@@ -163,11 +162,89 @@ describe('study display', () => {
       expect(document.querySelector('[role="alert"]')?.textContent).toContain('study:read'),
     );
     expect(document.querySelector('main')?.textContent).toContain('Reconcile remote outcome');
+    expect(document.querySelector('a[href*="/api/auth/login"]')?.getAttribute('href')).toBe(
+      '/base/api/auth/login?repertoire=1&redirect=%2Fbase%2F%23%2Fendpoint%2Frepertoire',
+    );
     expect(
       [...document.querySelectorAll<HTMLButtonElement>('button')].find(
         b => b.textContent === 'Create private white study',
       )!.disabled,
     ).toBe(true);
+  });
+
+  it('recovers pending setup visibly by read-only reconciliation and keeps generation gated', async () => {
+    const receipts = (['white', 'black'] as const).map(color => ({
+      id: `${color}001`,
+      color,
+      kind: 'create',
+      state: 'pending',
+      chapterId: null,
+      error: 'Readback unavailable. Mutation will not be repeated.',
+    }));
+    const studies: { color: string; id: string; chapters: never[] }[] = [];
+    vi.mocked(apiFetch).mockImplementation(async path => {
+      if (path.includes('/reconcile/')) {
+        const op = receipts.find(receipt => path.endsWith(receipt.id))!;
+        op.state = 'verified';
+        studies.push({ color: op.color, id: `study00${studies.length + 1}`, chapters: [] });
+        return Response.json(op);
+      }
+      if (path.endsWith('/operations')) return Response.json(receipts);
+      if (path.endsWith('/generation')) return Response.json(null);
+      return Response.json({ settings: DEFAULT_REPERTOIRE_SETTINGS, receipts, studies });
+    });
+    mount();
+    const button = (name: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === name)!;
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Pending study operations'));
+    expect(document.querySelector('a[href*="/api/auth/login"]')).toBeNull();
+    expect(button('Create private white study').disabled).toBe(true);
+    expect(button('Create private black study').disabled).toBe(true);
+    expect(button('Generate repertoire').disabled).toBe(true);
+    expect(button('Reconcile remote outcome').closest('details')).toBeNull();
+    button('Reconcile remote outcome').click();
+    await vi.waitFor(() => expect(studies).toHaveLength(1));
+    await vi.waitFor(() => expect(button('Reconcile remote outcome').disabled).toBe(false));
+    expect(button('Generate repertoire').disabled).toBe(true);
+    button('Reconcile remote outcome').click();
+    await vi.waitFor(() => expect(button('Generate repertoire').disabled).toBe(false));
+    expect(document.body.textContent).toContain('Ready to generate');
+    expect(
+      vi
+        .mocked(apiFetch)
+        .mock.calls.filter(([, options]) => options?.method === 'POST')
+        .map(([path]) => path),
+    ).toEqual(['/api/repertoire/reconcile/white001', '/api/repertoire/reconcile/black001']);
+  });
+
+  it('does not mistake transient read failure for lost consent or allow stale generation', async () => {
+    let fail = false;
+    vi.mocked(apiFetch).mockImplementation(async path => {
+      if (path.endsWith('/operations')) return Response.json([]);
+      if (path.endsWith('/generation')) return Response.json(null);
+      return fail
+        ? Response.json({ code: 'remote', error: 'Lichess connection failed.' }, { status: 502 })
+        : Response.json({
+            settings: DEFAULT_REPERTOIRE_SETTINGS,
+            receipts: [],
+            studies: [
+              { color: 'white', chapters: [] },
+              { color: 'black', chapters: [] },
+            ],
+          });
+    });
+    mount();
+    const button = (name: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === name)!;
+    await vi.waitFor(() => expect(button('Generate repertoire').disabled).toBe(false));
+    fail = true;
+    button('Refresh from Lichess').click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Study read unavailable'));
+    expect(button('Generate repertoire').disabled).toBe(true);
+    expect(document.querySelector('a[href*="/api/auth/login"]')).toBeNull();
+    fail = false;
+    button('Refresh from Lichess').click();
+    await vi.waitFor(() => expect(button('Generate repertoire').disabled).toBe(false));
   });
 
   it('saves advanced settings, generates, and displays unresolved publication coverage', async () => {
