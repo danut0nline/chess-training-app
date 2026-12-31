@@ -4,9 +4,7 @@ import type { Api } from '@lichess-org/chessground/api';
 import type { Config } from '@lichess-org/chessground/config';
 import type { Dests, Key } from '@lichess-org/chessground/types';
 import { h, type VNode } from 'snabbdom';
-import page from 'page';
 import type { RepertoireColor } from '../../shared/repertoire';
-import type { DailyPlanOpeningNext } from '../../shared/dailyPlan';
 import type {
   OpeningHint,
   OpeningNext,
@@ -18,7 +16,6 @@ import type {
 import type { App } from '../app';
 import { boardAppearanceStyle, loadBoardTheme, loadPieceSet } from '../board/themes';
 import { openingProcessingStatus, openingRequest } from '../repertoire/api';
-import { apiGet as dailyPlanGet, apiPost as dailyPlanPost } from '../dailyPlan/api';
 import { breadcrumbs } from '../view/breadcrumbs';
 import layout from '../view/layout';
 import { href } from '../view/util';
@@ -57,16 +54,8 @@ export class RepertoireRunPage {
   processingWarning = '';
   statusError = '';
   statusRequest = 0;
-  dailyPlanDate?: string;
-  dailyPlanSessionId?: string;
-  dailyOpeningTaskId?: string;
-
-  constructor(app: App, dailyPlanDate?: string, dailyPlanSessionId?: string) {
+  constructor(app: App) {
     this.app = app;
-    this.dailyPlanDate = dailyPlanDate;
-    this.dailyPlanSessionId = dailyPlanSessionId;
-    this.started = !!dailyPlanDate;
-    if (dailyPlanDate) void this.next();
   }
 
   redraw = () => {
@@ -123,37 +112,13 @@ export class RepertoireRunPage {
     this.result = undefined;
     this.pendingUci = undefined;
     this.promotion = undefined;
-    if (this.dailyPlanDate) this.dailyOpeningTaskId = undefined;
     this.syncBoard();
     this.redraw();
     try {
-      let task: OpeningTask | null;
-      if (this.dailyPlanDate) {
-        const query = new URLSearchParams({ date: this.dailyPlanDate });
-        if (this.dailyPlanSessionId) query.set('sessionId', this.dailyPlanSessionId);
-        const next = await dailyPlanGet<DailyPlanOpeningNext>(`/openings/next?${query.toString()}`);
-        if (next.openingRecovery) {
-          this.dailyOpeningTaskId = next.openingRecovery.taskId;
-          throw new Error(next.openingRecovery.error);
-        }
-        task = next.task;
-        this.dailyOpeningTaskId = next.task?.taskId;
-        this.unresolved = next.unresolved ?? [];
-        this.processingWarning = next.error ?? next.processingWarning ?? '';
-        if (!task) {
-          page('/endpoint/daily-plan/run');
-          return;
-        }
-      } else {
-        const next = await openingRequest<OpeningNext>(
-          '/next',
-          { color: this.color },
-          this.controller.signal,
-        );
-        task = next.task;
-        this.unresolved = next.unresolved;
-        this.processingWarning = next.processingWarning ?? '';
-      }
+      const next = await openingRequest<OpeningNext>('/next', { color: this.color }, this.controller.signal);
+      const task = next.task;
+      this.unresolved = next.unresolved;
+      this.processingWarning = next.processingWarning ?? '';
       if (this.controller.signal.aborted) return;
       this.task = task ?? undefined;
       this.done = !task;
@@ -200,22 +165,11 @@ export class RepertoireRunPage {
     this.syncBoard();
     this.redraw();
     try {
-      this.result = this.dailyPlanDate
-        ? (
-            await dailyPlanPost<{ result: OpeningResult }>(
-              `/openings/${encodeURIComponent(this.task.attemptId)}/attempt`,
-              {
-                date: this.dailyPlanDate,
-                ...(this.dailyPlanSessionId ? { sessionId: this.dailyPlanSessionId } : {}),
-                uci: this.pendingUci,
-              },
-            )
-          ).result
-        : await openingRequest<OpeningResult>(
-            `/${this.task.attemptId}/attempt`,
-            { uci: this.pendingUci },
-            this.controller.signal,
-          );
+      this.result = await openingRequest<OpeningResult>(
+        `/${this.task.attemptId}/attempt`,
+        { uci: this.pendingUci },
+        this.controller.signal,
+      );
       if (this.controller.signal.aborted) return;
       this.chess = new Chess(this.result.fen);
       this.pendingUci = undefined;
@@ -234,12 +188,11 @@ export class RepertoireRunPage {
     this.syncBoard();
     this.redraw();
     try {
-      this.hint = this.dailyPlanDate
-        ? await dailyPlanPost<OpeningHint>(`/openings/${encodeURIComponent(this.task.attemptId)}/hint`, {
-            date: this.dailyPlanDate,
-            ...(this.dailyPlanSessionId ? { sessionId: this.dailyPlanSessionId } : {}),
-          })
-        : await openingRequest<OpeningHint>(`/${this.task.attemptId}/hint`, {}, this.controller.signal);
+      this.hint = await openingRequest<OpeningHint>(
+        `/${this.task.attemptId}/hint`,
+        {},
+        this.controller.signal,
+      );
     } catch (error) {
       if (this.controller.signal.aborted) return;
       this.error = error instanceof Error ? error.message : 'Could not load the hint.';
@@ -283,50 +236,6 @@ export class RepertoireRunPage {
       ),
     );
 
-  refreshDailyOpening = async () => {
-    if (!this.dailyPlanDate || !this.dailyOpeningTaskId || this.busy) return;
-    this.busy = true;
-    this.error = '';
-    this.redraw();
-    try {
-      const result = await dailyPlanPost<{ refreshed?: boolean; skipped?: boolean; error?: string }>(
-        '/openings/refresh',
-        {
-          date: this.dailyPlanDate,
-          taskId: this.dailyOpeningTaskId,
-          ...(this.dailyPlanSessionId ? { sessionId: this.dailyPlanSessionId } : {}),
-        },
-      );
-      if (!result.refreshed && !result.skipped)
-        throw new Error(result.error ?? 'Opening refresh did not complete.');
-      page('/endpoint/daily-plan/run');
-    } catch (error) {
-      this.error = error instanceof Error ? error.message : 'Could not refresh this opening.';
-      this.busy = false;
-      this.redraw();
-    }
-  };
-
-  skipDailyOpening = async () => {
-    if (!this.dailyPlanDate || !this.dailyOpeningTaskId || this.busy) return;
-    this.busy = true;
-    this.error = '';
-    this.redraw();
-    try {
-      const result = await dailyPlanPost<{ skipped?: boolean }>('/openings/skip', {
-        date: this.dailyPlanDate,
-        taskId: this.dailyOpeningTaskId,
-        ...(this.dailyPlanSessionId ? { sessionId: this.dailyPlanSessionId } : {}),
-      });
-      if (!result.skipped) throw new Error('Opening skip did not complete.');
-      page('/endpoint/daily-plan/run');
-    } catch (error) {
-      this.error = error instanceof Error ? error.message : 'Could not skip this opening.';
-      this.busy = false;
-      this.redraw();
-    }
-  };
-
   renderBoard = (): VNode =>
     h(
       'div.position-relative.woodpecker-board',
@@ -363,11 +272,7 @@ export class RepertoireRunPage {
           { label: 'Opening training' },
         ]),
         h('h1', 'Opening training'),
-        h(
-          'a.btn.btn-outline-secondary.mb-3',
-          { attrs: href(this.dailyPlanDate ? '/endpoint/daily-plan/run' : '/endpoint/repertoire') },
-          this.dailyPlanDate ? 'Back to daily plan' : 'Exit',
-        ),
+        h('a.btn.btn-outline-secondary.mb-3', { attrs: href('/endpoint/repertoire') }, 'Exit'),
         ...(this.processingWarning ? [h('p.alert.alert-warning', this.processingWarning)] : []),
         ...(this.statusError ? [h('p.alert.alert-warning', this.statusError)] : []),
         ...(this.processingStatus
@@ -425,26 +330,6 @@ export class RepertoireRunPage {
                 { attrs: { type: 'button', disabled: this.busy }, on: { click: () => void this.next() } },
                 'Refresh decision',
               ),
-              ...(this.dailyPlanDate && this.dailyOpeningTaskId
-                ? [
-                    h(
-                      'button.btn.btn-outline-primary.ms-2',
-                      {
-                        attrs: { type: 'button', disabled: this.busy },
-                        on: { click: this.refreshDailyOpening },
-                      },
-                      'Refresh stale opening',
-                    ),
-                    h(
-                      'button.btn.btn-outline-danger.ms-2',
-                      {
-                        attrs: { type: 'button', disabled: this.busy },
-                        on: { click: this.skipDailyOpening },
-                      },
-                      'Skip unavailable opening',
-                    ),
-                  ]
-                : []),
             ]
           : []),
         ...(this.busy ? [h('p', 'Loading…')] : []),
@@ -530,11 +415,10 @@ export class RepertoireRunPage {
                       {
                         attrs: { type: 'button', disabled: this.busy },
                         on: {
-                          click: () =>
-                            this.dailyPlanDate ? page('/endpoint/daily-plan/run') : void this.next(),
+                          click: () => void this.next(),
                         },
                       },
-                      this.dailyPlanDate ? 'Continue daily plan' : 'Next decision',
+                      'Next decision',
                     ),
                   ]),
               h(
