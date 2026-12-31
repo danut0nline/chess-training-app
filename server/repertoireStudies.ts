@@ -418,7 +418,7 @@ export class StudyService {
           computer: 'owner',
           explorer: 'owner',
           cloneable: 'nobody',
-          shareable: 'nobody',
+          shareable: 'owner',
           chat: 'owner',
           sticky: 'false',
         }),

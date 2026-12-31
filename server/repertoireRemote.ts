@@ -72,7 +72,9 @@ export class StudyRemote {
       if (response.status === 406) {
         await response.body?.cancel();
         throw new StudyError(
-          'Lichess rejected the requested response format (406). Check study access on Lichess and retry reconciliation later.',
+          headers.get('Accept') === 'application/x-chess-pgn'
+            ? 'Lichess rejected study export (406). On Lichess, open each affected Chess Training White or Chess Training Black study, set Share & export to Only me, and keep it private/invite-only. Then retry reconciliation.'
+            : 'Lichess rejected the requested response format (406). Check study access on Lichess and retry reconciliation later.',
           'invalid',
           400,
         );

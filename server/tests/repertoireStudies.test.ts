@@ -30,7 +30,10 @@ async function setup() {
       sql: 'INSERT INTO users (id, username, access_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
       args: [user, user, encrypt(`token-${user}`, config.tokenEncryptionKey), Date.now(), Date.now()],
     });
-  const studies = new Map<string, { name: string; owner: string; chapters: string[] }>();
+  const studies = new Map<
+    string,
+    { name: string; owner: string; shareable: string; chapters: string[] }
+  >();
   const remote = {
     scopes: 'study:read,study:write',
     timeoutCreate: false,
@@ -87,8 +90,14 @@ async function setup() {
         expect(headers.get('Accept')).toBe('application/json');
         expect(body.get('visibility')).toBe('private');
         expect(body.get('cloneable')).toBe('nobody');
+        expect(body.get('shareable')).toBe('owner');
         const id = `study${String(nextStudy++).padStart(3, '0')}`;
-        studies.set(id, { name: body.get('name')!, owner, chapters: [chapterPgn(id, 'initial1', '*')] });
+        studies.set(id, {
+          name: body.get('name')!,
+          owner,
+          shareable: body.get('shareable')!,
+          chapters: [chapterPgn(id, 'initial1', '*')],
+        });
         if (remote.timeoutCreate) throw new Error('Timed out after remote create');
         return Response.json({ id });
       }
@@ -99,6 +108,8 @@ async function setup() {
         expect(headers.get('Accept')).toBe('application/x-chess-pgn');
         expect(url.searchParams.get('comments')).toBe('true');
         expect(url.searchParams.get('variations')).toBe('true');
+        if (study.shareable !== 'owner')
+          return new Response('token-alice PRIVATE_STUDY_CONTENT', { status: 406 });
         if (remote.readFailures-- > 0) throw new Error('Export temporarily unavailable');
         const exported = study.chapters.join('\n\n\n');
         if (remote.editAfterImport && study.chapters.length > 1) {
@@ -501,7 +512,7 @@ describe('study-backed repertoire', () => {
 
   it('isolates users and unrelated studies, requires auth and CSRF, and never accepts client study IDs', async () => {
     const { app, init, run, studies, db } = await setup();
-    studies.set('unrelate', { name: 'Personal study', owner: 'alice', chapters: [] });
+    studies.set('unrelate', { name: 'Personal study', owner: 'alice', shareable: 'owner', chapters: [] });
     await run(s => s.create('white', 'create001'));
     expect((await run(s => s.display(), 'bob')).studies).toEqual([]);
     await expect(run(s => s.reconcile('create001'), 'bob')).rejects.toMatchObject({ code: 'invalid' });
@@ -585,6 +596,63 @@ describe('study-backed repertoire', () => {
         .filter(
           ([input, options]) =>
             options?.method === 'POST' && new URL(String(input)).pathname !== '/api/token/test',
+        ),
+    ).toHaveLength(0);
+    expect(
+      fetchMock.mock.calls.filter(([input]) => new URL(String(input)).pathname === '/api/study'),
+    ).toHaveLength(2);
+  });
+
+  it('recovers legacy studies after their owner manually permits exports', async () => {
+    const { run, remote, studies, fetchMock } = await setup();
+    remote.timeoutCreate = true;
+    expect((await run(s => s.create('white', 'create001'))).state).toBe('pending');
+    expect((await run(s => s.create('black', 'create002'))).state).toBe('pending');
+    const white = studies.get('study001')!;
+    const black = studies.get('study002')!;
+    expect([white.shareable, black.shareable]).toEqual(['owner', 'owner']);
+    white.shareable = 'nobody';
+    black.shareable = 'nobody';
+    const originalChapters = [white.chapters.slice(), black.chapters.slice()];
+    const before = fetchMock.mock.calls.length;
+
+    for (const result of [
+      await run(s => s.reconcile('create001')),
+      await run(s => s.create('white', 'create001')),
+      await run(s => s.reconcile('create002')),
+    ]) {
+      expect(result.state).toBe('pending');
+      expect(result.error).toContain('study export (406)');
+      expect(result.error).toContain('Chess Training White or Chess Training Black');
+      expect(result.error).toContain('Share & export to Only me');
+      expect(result.error).toContain('private/invite-only');
+      expect(result.error).toContain('Mutation will not be repeated');
+      expect(result.error).not.toContain('token-alice');
+      expect(result.error).not.toContain('PRIVATE_STUDY_CONTENT');
+    }
+
+    expect([white.shareable, black.shareable]).toEqual(['nobody', 'nobody']);
+    white.shareable = 'owner';
+    expect((await run(s => s.reconcile('create001'))).state).toBe('verified');
+    const partial = await run(s => s.display());
+    expect(partial.studies.map(study => study.color)).toEqual(['white']);
+    expect(partial.receipts).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'create002', state: 'pending' })]),
+    );
+    black.shareable = 'owner';
+    expect((await run(s => s.reconcile('create002'))).state).toBe('verified');
+    const complete = await run(s => s.display());
+    expect(complete.studies.map(study => study.color).sort()).toEqual(['black', 'white']);
+    expect(complete.receipts.every(receipt => receipt.state !== 'pending')).toBe(true);
+    expect([white.chapters, black.chapters]).toEqual(originalChapters);
+    expect(
+      fetchMock.mock.calls
+        .slice(before)
+        .filter(
+          ([input, options]) =>
+            options?.method &&
+            options.method !== 'GET' &&
+            new URL(String(input)).pathname !== '/api/token/test',
         ),
     ).toHaveLength(0);
     expect(
