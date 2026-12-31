@@ -80,8 +80,9 @@
         A successful repertoire read verifies both scopes and displays <strong>Lichess connected</strong>,
         even if no studies have been verified yet. The connection link is not shown for connected players. A
         temporary read failure offers refresh, not unnecessary reconnection. After consent, create a private
-        White study and a private Black study. Creation disables cloning and sharing. Lichess permits up to 30
-        study creations per day.
+        White study and a private Black study. Creation disables cloning and sets
+        <strong>Share &amp; export</strong> to <strong>Only me</strong>, allowing the owner to export each
+        private study for verification. Lichess permits up to 30 study creations per day.
       </li>
       <li>
         Keep those studies dedicated to this app. Only stored user-owned managed study IDs and IDs recovered
@@ -102,6 +103,24 @@
       identities, and local recovery failures without exposing response bodies, private notes, or tokens.
       Resolve the reported cause and retry reconciliation; reconnect only when access is required. Generation
       stays disabled until both White and Black studies are verified and no operations are pending.
+    </p>
+    <p>
+      For an existing pending study whose export is rejected, update its settings manually on Lichess:
+    </p>
+    <ol>
+      <li>
+        Find the affected study whose name begins with <strong>Chess Training White</strong> or
+        <strong>Chess Training Black</strong>.
+      </li>
+      <li>
+        Keep its visibility private/invite-only and set <strong>Share &amp; export</strong> to
+        <strong>Only me</strong>.
+      </li>
+      <li>Save the settings, then return to the app and choose <strong>Reconcile remote outcome</strong>.</li>
+    </ol>
+    <p>
+      Repeat for each affected study. The app does not change existing study settings automatically; do not
+      create replacement studies.
     </p>
     <p>
       Creation requests <code>visibility=private</code>. Changing visibility or membership directly on Lichess
