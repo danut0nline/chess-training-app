@@ -27,7 +27,6 @@ const counts: DailyPlanCounts = {
   blind: { total: 5, completed: 0, solved: 0, failed: 0 },
   hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
   endgame: { total: 0, completed: 0, solved: 0, failed: 0 },
-  opening: { total: 0, completed: 0, solved: 0, failed: 0 },
 };
 
 const summary: DailyPlanSummary = {
@@ -37,8 +36,6 @@ const summary: DailyPlanSummary = {
   ratingMin: 1400,
   ratingMax: 1600,
   needsReconnect: false,
-  openingAvailable: true,
-  openingIncluded: false,
   counts,
 };
 
@@ -142,7 +139,6 @@ const done: DailyPlanNext = {
       blind: { total: 5, completed: 5, solved: 5, failed: 0 },
       hanging: { total: 0, completed: 0, solved: 0, failed: 0 },
       endgame: { total: 0, completed: 0, solved: 0, failed: 0 },
-      opening: { total: 0, completed: 0, solved: 0, failed: 0 },
     },
   },
 };
@@ -197,112 +193,6 @@ describe('DailyPlanRunPage', () => {
     vi.restoreAllMocks();
   });
 
-  const recovery: DailyPlanNext = {
-    done: false,
-    plan: { ...summary, sessionId: 'daily-session' },
-    openingRecovery: {
-      error: 'The study changed. Refresh this daily-plan opening before continuing.',
-      taskId: 'stale-task',
-    },
-  };
-  const recoveryButton = (label: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === label)!;
-
-  it('shows stale opening recovery in the normal daily UI and skips to an unrelated puzzle', async () => {
-    vi.mocked(apiGet).mockImplementation(
-      async path => (path === '/submissions' ? undefined : recovery) as never,
-    );
-    vi.mocked(apiPost).mockResolvedValue({ skipped: true } as never);
-    const run = new DailyPlanRunPage(app());
-    await vi.waitFor(() => expect(recoveryButton('Skip unavailable opening')).toBeTruthy());
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain('The study changed');
-    expect(recoveryButton('Refresh stale opening')).toBeTruthy();
-    expect(page).not.toHaveBeenCalled();
-    expect(apiPost).not.toHaveBeenCalled();
-    expect(run.session).toBeUndefined();
-    vi.mocked(apiGet).mockResolvedValue(nextRating as never);
-    recoveryButton('Skip unavailable opening').click();
-    await vi.waitFor(() => expect(run.next?.puzzle?.id).toBe('r1'));
-    expect(apiPost).toHaveBeenCalledExactlyOnceWith('/openings/skip', {
-      date: run.planDate,
-      taskId: 'stale-task',
-      sessionId: 'daily-session',
-    });
-    expect(document.body.textContent).not.toContain('The study changed');
-    expect(document.querySelector('.cg-wrap')).toBeTruthy();
-  });
-
-  it('keeps recovery errors visible after a failed explicit refresh, then hands off current data', async () => {
-    vi.mocked(apiGet).mockImplementation(
-      async path => (path === '/submissions' ? undefined : recovery) as never,
-    );
-    vi.mocked(apiPost)
-      .mockRejectedValueOnce(new Error('Study unavailable; try again.'))
-      .mockResolvedValueOnce({
-        refreshed: false,
-        skipped: false,
-        error: 'This opening task is no longer pending.',
-      } as never);
-    const run = new DailyPlanRunPage(app());
-    await vi.waitFor(() => expect(recoveryButton('Refresh stale opening')).toBeTruthy());
-    recoveryButton('Refresh stale opening').click();
-    await vi.waitFor(() =>
-      expect(document.querySelector('[role="alert"]')?.textContent).toContain('Study unavailable'),
-    );
-    expect(recoveryButton('Skip unavailable opening').disabled).toBe(false);
-    expect(page).not.toHaveBeenCalled();
-    recoveryButton('Refresh stale opening').click();
-    await vi.waitFor(() =>
-      expect(document.querySelector('[role="alert"]')?.textContent).toContain('no longer pending'),
-    );
-    expect(page).not.toHaveBeenCalled();
-    vi.mocked(apiPost).mockResolvedValue({ refreshed: true } as never);
-    vi.mocked(apiGet).mockResolvedValue({
-      done: false,
-      plan: recovery.plan,
-      opening: { attemptId: 'current-attempt' },
-    } as never);
-    recoveryButton('Refresh stale opening').click();
-    await vi.waitFor(() =>
-      expect(page).toHaveBeenCalledWith(
-        `/endpoint/repertoire/run?dailyPlanDate=${run.planDate}&sessionId=daily-session`,
-      ),
-    );
-    expect(apiPost).toHaveBeenLastCalledWith('/openings/refresh', {
-      date: run.planDate,
-      taskId: 'stale-task',
-      sessionId: 'daily-session',
-    });
-  });
-
-  it('does not offer opening recovery for unrelated daily API errors', async () => {
-    vi.mocked(apiGet).mockImplementation(async path => {
-      if (path === '/submissions') return undefined as never;
-      throw new Error('Puzzle missing from library');
-    });
-
-    new DailyPlanRunPage(app());
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Puzzle missing from library'));
-    expect(recoveryButton('Refresh stale opening')).toBeUndefined();
-    expect(recoveryButton('Skip unavailable opening')).toBeUndefined();
-    expect(apiPost).not.toHaveBeenCalled();
-    expect(page).not.toHaveBeenCalled();
-  });
-
-  it('keeps the captured recovery visible when a skip conflicts', async () => {
-    vi.mocked(apiGet).mockImplementation(
-      async path => (path === '/submissions' ? undefined : recovery) as never,
-    );
-    vi.mocked(apiPost).mockRejectedValue(new Error('Daily opening task not found or changed.'));
-    new DailyPlanRunPage(app());
-    await vi.waitFor(() => expect(recoveryButton('Skip unavailable opening')).toBeTruthy());
-    recoveryButton('Skip unavailable opening').click();
-    await vi.waitFor(() => expect(document.body.textContent).toContain('task not found or changed'));
-    expect(apiPost).toHaveBeenCalledWith('/openings/skip', expect.objectContaining({ taskId: 'stale-task' }));
-    expect(page).not.toHaveBeenCalled();
-    expect(recoveryButton('Skip unavailable opening').disabled).toBe(false);
-  });
-
   it('records a solved review and advances to the summary', async () => {
     localStorage.setItem('puzzle-auto-next', 'true');
     const after: DailyPlanSummary = {
@@ -354,39 +244,6 @@ describe('DailyPlanRunPage', () => {
     await vi.waitFor(() =>
       expect(page).toHaveBeenCalledWith(
         `/endpoint/endgame/runs/${encodeURIComponent(challengeId)}?dailyPlanDate=${encodeURIComponent(run.planDate)}`,
-      ),
-    );
-  });
-
-  it('routes opening tasks into the repertoire trainer with the current plan session', async () => {
-    vi.mocked(apiGet).mockImplementation(
-      async (path: string) =>
-        (path === '/submissions'
-          ? undefined
-          : {
-              done: false,
-              plan: { ...summary, sessionId: 'session-1' },
-              opening: {
-                attemptId: 'opening-1',
-                decisionKey: 'white|root',
-                color: 'white',
-                fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
-                studyId: 'study001',
-                chapterId: 'chapter1',
-                priority: 'new',
-                remaining: 1,
-                sources: [],
-                position: 0,
-                index: 1,
-                total: 1,
-              },
-            }) as never,
-    );
-
-    const run = new DailyPlanRunPage(app());
-    await vi.waitFor(() =>
-      expect(page).toHaveBeenCalledWith(
-        `/endpoint/repertoire/run?dailyPlanDate=${encodeURIComponent(run.planDate)}&sessionId=session-1`,
       ),
     );
   });

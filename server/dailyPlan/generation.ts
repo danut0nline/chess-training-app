@@ -13,7 +13,6 @@ import { HANG_PATTERN, type HangingExerciseType } from '../../shared/hanging.ts'
 import { getPlan, getSettings } from './store.ts';
 import { ensureDailyPlanEndgame } from './endgame.ts';
 import { selectPlanReviews } from './reviews.ts';
-import { ensureDailyPlanOpenings } from './openings.ts';
 import type { EnsureOutcome, PickedBand, PlanError } from './types.ts';
 
 const MAX_RATING = 4000;
@@ -289,13 +288,8 @@ const randomizeHangingPositions = async (db: Db, userId: string, planDate: strin
   });
   const reviews = res.rows.filter(row => row.kind === 'review' || row.kind === 'reviewMistake');
   const regular = res.rows.filter(
-    row =>
-      row.kind !== 'review' &&
-      row.kind !== 'reviewMistake' &&
-      row.kind !== 'hanging' &&
-      row.kind !== 'opening',
+    row => row.kind !== 'review' && row.kind !== 'reviewMistake' && row.kind !== 'hanging',
   );
-  const opening = res.rows.filter(row => row.kind === 'opening');
   const hanging = shuffle(res.rows.filter(row => row.kind === 'hanging'));
   if (!hanging.length) return;
 
@@ -310,7 +304,7 @@ const randomizeHangingPositions = async (db: Db, userId: string, planDate: strin
     mixed.push(hangingPositions.has(position) ? hanging[hangingIndex++] : regular[regularIndex++]);
   }
 
-  const orderedIds = [...reviews, ...mixed, ...opening].map(row => String(row.puzzle_id));
+  const orderedIds = [...reviews, ...mixed].map(row => String(row.puzzle_id));
   // (user_id, plan_date, position) is the primary key, so a permutation has to
   // move every row out of the way first. After that single shift, one CASE
   // statement assigns all final positions; the targets (0..N-1) are all free
@@ -683,18 +677,10 @@ const runEnsurePlan = async (
     const reviews = await selectPlanReviews(db, userId, planDate, now, settings);
     const inserted = await db.execute({
       sql: `INSERT INTO daily_plans
-              (user_id, plan_date, created_at, updated_at, opening_enabled, opening_count, mistake_explanation)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+              (user_id, plan_date, created_at, updated_at, mistake_explanation)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT (user_id, plan_date) DO NOTHING`,
-      args: [
-        userId,
-        planDate,
-        now,
-        now,
-        settings.openingEnabled ? 1 : 0,
-        settings.openingCount,
-        JSON.stringify(reviews.explanation),
-      ],
+      args: [userId, planDate, now, now, JSON.stringify(reviews.explanation)],
     });
     if (inserted.rowsAffected > 0) {
       if (reviews.statements.length) await db.batch(reviews.statements, 'write');
@@ -932,13 +918,6 @@ const runEnsurePlan = async (
   }
   if (endgameError) {
     result.randomError = [result.randomError, endgameError].filter(Boolean).join(' ');
-  }
-  try {
-    const openingError = await ensureDailyPlanOpenings(db, config, fetchImpl, userId, planDate);
-    if (openingError) result.openingError = openingError;
-  } catch (error) {
-    result.openingError =
-      error instanceof Error ? error.message : 'Opening repertoire could not be added to the daily plan.';
   }
   // Reordering only matters when item rows changed; otherwise the persisted
   // order is already final, so repeated loads stay stable.

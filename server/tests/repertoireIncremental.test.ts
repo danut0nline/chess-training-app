@@ -69,7 +69,7 @@ const study: RepertoireStudy = {
 };
 
 describe('incremental opening evidence', () => {
-  it('resumes on same-origin repertoire and enabled Daily plan reads only', async () => {
+  it('resumes on same-origin repertoire reads but not daily plan reads', async () => {
     const db = await createTestDb();
     const config = loadConfig({ COOKIE_SECURE: 'false' });
     try {
@@ -130,6 +130,14 @@ describe('incremental opening evidence', () => {
       });
       await queueAnalysisReceipt(db, 'alice', game.id, 'v2');
       expect((await request('/api/daily-plan/overview')).status).toBe(200);
+      expect(
+        (
+          await db.execute(
+            "SELECT state FROM repertoire_analysis_receipts WHERE user_id='alice' AND analysis_version='v2'",
+          )
+        ).rows[0]!.state,
+      ).toBe('pending');
+      expect((await request('/api/repertoire')).status).toBe(200);
       expect((await readOpeningOccurrences(db, 'alice'))[0]!.analysisVersion).toBe('v2');
     } finally {
       await closeDb(db);

@@ -42,9 +42,7 @@ const kindLabel = (kind: DailyPlanKind): string =>
             ? 'Blind tactics'
             : kind === 'endgame'
               ? 'Weekly endgame'
-              : kind === 'opening'
-                ? 'Opening repertoire'
-                : 'Hanging pieces';
+              : 'Hanging pieces';
 
 export class DailyPlanRunPage extends PuzzleRunCore {
   planDate = localPlanDate();
@@ -110,15 +108,7 @@ export class DailyPlanRunPage extends PuzzleRunCore {
       );
       if (!this.isActive) return;
       this.next = next;
-      if (next.openingRecovery) {
-        this.error = next.openingRecovery.error;
-        this.stopTimer();
-      } else if (next.opening) {
-        const query = new URLSearchParams({ dailyPlanDate: this.planDate });
-        if (next.plan.sessionId) query.set('sessionId', next.plan.sessionId);
-        page(`/endpoint/repertoire/run?${query.toString()}`);
-        return;
-      } else if (next.endgame) {
+      if (next.endgame) {
         page(
           `/endpoint/endgame/runs/${encodeURIComponent(next.endgame.challengeId)}?dailyPlanDate=${encodeURIComponent(this.planDate)}`,
         );
@@ -135,32 +125,6 @@ export class DailyPlanRunPage extends PuzzleRunCore {
     if (!this.isActive) return;
     this.loading = false;
     this.redraw();
-  };
-
-  private recoverOpening = async (action: 'refresh' | 'skip') => {
-    if (this.loading || !this.next?.openingRecovery) return;
-    this.loading = true;
-    this.redraw();
-    try {
-      const result = await apiPost<{ refreshed?: boolean; skipped: boolean; error?: string }>(
-        `/openings/${action}`,
-        {
-          date: this.planDate,
-          taskId: this.next.openingRecovery.taskId,
-          ...(this.next.plan.sessionId ? { sessionId: this.next.plan.sessionId } : {}),
-        },
-      );
-      if (!this.isActive) return;
-      if (!result.refreshed && !result.skipped)
-        throw new Error(result.error ?? 'Opening recovery did not complete. Refresh or skip again.');
-      this.error = '';
-      await this.load();
-    } catch (err) {
-      if (!this.isActive) return;
-      this.error = errorMessage(err);
-      this.loading = false;
-      this.redraw();
-    }
   };
 
   beginPuzzle = () => {
@@ -541,31 +505,7 @@ export class DailyPlanRunPage extends PuzzleRunCore {
           ? h('div.m-5', h('div.spinner-border', { attrs: { role: 'status' } }))
           : this.next.done
             ? this.renderSummary()
-            : this.next.openingRecovery
-              ? h('div', [
-                  h('h2.h5', 'Opening repertoire'),
-                  h(
-                    'p',
-                    'Refresh the current study reference or skip this opening to continue the daily plan.',
-                  ),
-                  h(
-                    'button.btn.btn-outline-primary.me-2',
-                    {
-                      attrs: { type: 'button', disabled: this.loading },
-                      on: { click: () => void this.recoverOpening('refresh') },
-                    },
-                    'Refresh stale opening',
-                  ),
-                  h(
-                    'button.btn.btn-outline-danger',
-                    {
-                      attrs: { type: 'button', disabled: this.loading },
-                      on: { click: () => void this.recoverOpening('skip') },
-                    },
-                    'Skip unavailable opening',
-                  ),
-                ])
-              : this.renderPuzzle(),
+            : this.renderPuzzle(),
       ]),
       this.renderSubmissionLine(),
     );

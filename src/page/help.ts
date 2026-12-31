@@ -63,10 +63,6 @@ export class Help {
               h('strong', 'Weekly endgame: '),
               'one Syzygy-generated challenge, configurable by material family, side, and objective. It stays in daily training until you achieve the objective; after that, a new challenge starts the following week.',
             ]),
-            h('li', [
-              h('strong', 'Opening repertoire: '),
-              'optional and off by default. After generating your repertoire, enable it in Plan settings; it selects up to 10 current mistakes, due reviews, then unstudied decisions (0–50).',
-            ]),
           ]),
           h(
             'p.text-body-secondary',
@@ -77,7 +73,7 @@ export class Help {
         section('Opening repertoire', '/endpoint/repertoire', [
           h(
             'p',
-            'Your dedicated White and Black Lichess studies are the only active source. Connect or reconnect explicitly to grant study:read and study:write; tokens stay encrypted on the server. Daily plans save study/chapter/decision/revision references, never copied moves or a mirrored tree.',
+            'Your dedicated White and Black Lichess studies are the only active source. Connect or reconnect explicitly to grant study:read and study:write; tokens stay encrypted on the server.',
           ),
           h('ul', [
             h('li', [
@@ -93,12 +89,8 @@ export class Help {
               'best-effort factual explanations are not engine evaluations. Annotation maintenance can remain incomplete; check its status instead of assuming every move has a note. Private study content is not sent to commentary services.',
             ]),
             h('li', [
-              h('strong', 'Daily practice: '),
-              'opening tasks are optional, default to 10, and are bounded from 0 to 50. Standalone training keeps its full backlog. Direct study edits make open tasks stale; explicitly refresh or skip them. A service failure is shown without discarding other daily sections.',
-            ]),
-            h('li', [
               h('strong', 'Disclosure and grading: '),
-              'notes appear only after a hint or an incorrect legal move and reset for each decision. The server grades attempts with the opening review schedule; daily opening attempts do not submit puzzles or change puzzle ratings.',
+              'notes appear only after a hint or an incorrect legal move and reset for each decision. The server grades attempts with the opening review schedule without submitting puzzles or changing puzzle ratings.',
             ]),
           ]),
         ]),

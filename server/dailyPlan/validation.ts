@@ -40,19 +40,15 @@ export const validateSettingsUpdate = (body: unknown): DailyPlanSettingsUpdate |
     calculation: toInt(raw.calculation, 0),
     blind: toInt(raw.blind, 0),
     hanging: toInt(raw.hanging, 0),
-    openingCount:
-      raw.openingCount === undefined ? DEFAULT_DAILY_PLAN_SETTINGS.openingCount : toInt(raw.openingCount, 0),
   };
   if (Object.values(values).some(value => value === undefined || value > MAX_PLAN_PUZZLES))
     return { error: `Puzzle counts must be between 0 and ${MAX_PLAN_PUZZLES}` };
   const endgameEnabled = raw.endgameEnabled ?? DEFAULT_DAILY_PLAN_SETTINGS.endgameEnabled;
-  const openingEnabled = raw.openingEnabled ?? DEFAULT_DAILY_PLAN_SETTINGS.openingEnabled;
   const endgameMaterialFamily =
     raw.endgameMaterialFamily ?? DEFAULT_DAILY_PLAN_SETTINGS.endgameMaterialFamily;
   const endgameSide = raw.endgameSide ?? DEFAULT_DAILY_PLAN_SETTINGS.endgameSide;
   const endgameObjective = raw.endgameObjective ?? DEFAULT_DAILY_PLAN_SETTINGS.endgameObjective;
   if (typeof endgameEnabled !== 'boolean') return { error: 'endgameEnabled must be a boolean' };
-  if (typeof openingEnabled !== 'boolean') return { error: 'openingEnabled must be a boolean' };
   if (!isGeneratedMaterialFamily(endgameMaterialFamily))
     return { error: 'Choose a supported endgame material family' };
   if (endgameSide !== 'white' && endgameSide !== 'black')
@@ -63,7 +59,6 @@ export const validateSettingsUpdate = (body: unknown): DailyPlanSettingsUpdate |
     date: b.date,
     settings: {
       ...values,
-      openingEnabled,
       endgameEnabled,
       endgameMaterialFamily,
       endgameSide,

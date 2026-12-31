@@ -31,26 +31,6 @@
       </li>
       <li>The weekly endgame retains its existing weekly completion behavior.</li>
       <li>
-        Optional opening repertoire training is off by default. After generating a repertoire, enable it in
-        <strong>Plan settings</strong>. It selects up to 10 current tasks by default, bounded from 0 to 50:
-        analyzed game mistakes, due reviews, then unstudied decisions. Standalone opening training still works
-        through its full backlog.
-      </li>
-      <li>
-        Daily opening items store study/chapter/decision/revision references only. The trainer reads current
-        Lichess study content when you begin; a direct study edit or deletion makes the task stale rather than
-        grading an old move. If the task is stale or unavailable before training starts, the Daily plan runner
-        displays the error and recovery controls without handing off to the trainer. Choose
-        <strong>Refresh stale opening</strong> explicitly to load the current study reference, or
-        <strong>Skip unavailable opening</strong> to continue with the next pending daily task. Neither action
-        marks an opening as solved; failed refreshes keep the error visible.
-      </li>
-      <li>
-        Opening training uses the existing server-graded review schedule and does not submit a Lichess puzzle
-        result or change puzzle ratings. Hints and incorrect legal moves reveal current study notes; notes are
-        never shown in advance. A service failure is shown separately from unrelated daily sections.
-      </li>
-      <li>
         A runner from an older session cannot submit results to the new session. Return to Daily plan and
         refresh when a session-change message appears.
       </li>
@@ -78,7 +58,7 @@
     <h2>Deployment</h2>
     <p>
       Apply <code>0014_daily_plan_sessions</code> for session history and
-      <code>0019_daily_plan_openings</code> for optional daily opening tasks.
+      <code>0021_remove_daily_openings</code> to clean up former daily opening tasks.
     </p>
   </body>
 </html>

@@ -56,26 +56,15 @@ export function repertoireIncrementalRoutes({ db, config, fetch }: Dependencies)
 export function resumeOpeningGames({ db, config, fetch }: Dependencies) {
   return async (c: Context<Env>, next: Next): Promise<void> => {
     const repertoire = c.req.path === '/api/repertoire' || c.req.path === '/api/repertoire/';
-    const daily = c.req.path === '/api/daily-plan/overview';
-    if (c.req.method === 'GET' && (repertoire || daily) && c.req.header('x-requested-with') === 'fetch') {
+    if (c.req.method === 'GET' && repertoire && c.req.header('x-requested-with') === 'fetch') {
       try {
         const user = await readSession(db, getCookie(c, SESSION_COOKIE));
         if (user) {
-          let enabled = repertoire;
-          if (daily) {
-            const settings = await db.execute<{ settings: string }>({
-              sql: 'SELECT settings FROM repertoire_settings WHERE user_id = ?',
-              args: [user.id],
-            });
-            enabled = JSON.parse(settings.rows[0]?.settings ?? '{}').dailyEnabled === true;
-          }
-          if (enabled) {
-            const pending = await db.execute({
-              sql: `SELECT 1 FROM repertoire_analysis_receipts WHERE user_id = ? AND state = 'pending' LIMIT 1`,
-              args: [user.id],
-            });
-            if (pending.rows.length) await processPendingOpeningGames(db, config, fetch, user.id);
-          }
+          const pending = await db.execute({
+            sql: `SELECT 1 FROM repertoire_analysis_receipts WHERE user_id = ? AND state = 'pending' LIMIT 1`,
+            args: [user.id],
+          });
+          if (pending.rows.length) await processPendingOpeningGames(db, config, fetch, user.id);
         }
       } catch {
         // The original page remains usable; a later request retries the receipt.
