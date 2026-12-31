@@ -40,6 +40,7 @@ async function setup() {
     readFailures: 0,
     dropComments: false,
     rejection: 0,
+    metadataRejection: false,
     active: 0,
     maxActive: 0,
   };
@@ -64,19 +65,26 @@ async function setup() {
           moves: [{ uci: 'e7e5', white: 20, draws: 0, black: 0 }],
         });
       }
-      if (url.pathname === '/api/token/test')
+      if (url.pathname === '/api/token/test') {
+        expect(headers.get('Accept')).toBe('application/json');
         return Response.json({ [`token-${owner}`]: { userId: owner, scopes: remote.scopes } });
+      }
       if (remote.rejection)
         return new Response('', { status: remote.rejection, headers: { 'Retry-After': '1' } });
-      if (url.pathname.startsWith('/api/study/by/'))
+      if (url.pathname.startsWith('/api/study/by/')) {
+        if (remote.metadataRejection || headers.get('Accept') !== 'application/x-ndjson')
+          return new Response('token-alice PRIVATE_STUDY_CONTENT', { status: 406 });
         return new Response(
           [...studies]
             .filter(([, s]) => s.owner === owner)
             .map(([id, s]) => JSON.stringify({ id, name: s.name }))
             .join('\n'),
+          { headers: { 'Content-Type': 'application/x-ndjson' } },
         );
+      }
       const body = new URLSearchParams(String(init.body ?? ''));
       if (url.pathname === '/api/study') {
+        expect(headers.get('Accept')).toBe('application/json');
         expect(body.get('visibility')).toBe('private');
         expect(body.get('cloneable')).toBe('nobody');
         const id = `study${String(nextStudy++).padStart(3, '0')}`;
@@ -88,6 +96,7 @@ async function setup() {
       const study = studies.get(studyId);
       if (!study || study.owner !== owner) return new Response('', { status: 403 });
       if (url.pathname.endsWith('.pgn')) {
+        expect(headers.get('Accept')).toBe('application/x-chess-pgn');
         expect(url.searchParams.get('comments')).toBe('true');
         expect(url.searchParams.get('variations')).toBe('true');
         if (remote.readFailures-- > 0) throw new Error('Export temporarily unavailable');
@@ -103,6 +112,7 @@ async function setup() {
         });
       }
       if (url.pathname.endsWith('/import-pgn')) {
+        expect(headers.get('Accept')).toBe('application/json');
         const game = parsePgn(body.get('pgn')!)[0]!;
         const id = `chap${String(nextChapter++).padStart(4, '0')}`;
         game.tags.ChapterName = body.get('name')!;
@@ -112,6 +122,7 @@ async function setup() {
         return Response.json({ chapters: [{ id }] });
       }
       if (url.pathname.endsWith('/moves')) {
+        expect(headers.get('Accept')).toBe('application/json');
         const chapterId = url.pathname.split('/')[4]!;
         const index = study.chapters.findIndex(pgn => parsePgn(pgn)[0]!.tags.ChapterURL!.endsWith(chapterId));
         if (index < 0) return new Response('', { status: 400 });
@@ -532,6 +543,53 @@ describe('study-backed repertoire', () => {
     ).toBe('pending');
     expect((await run(s => s.reconcile('create002'))).state).toBe('verified');
     expect(studies.size).toBe(2);
+  });
+
+  it('reconciles NDJSON metadata after 406 retries without repeating either creation', async () => {
+    const { run, remote, studies, fetchMock } = await setup();
+    remote.timeoutCreate = true;
+    expect((await run(s => s.create('white', 'create001'))).state).toBe('pending');
+    expect((await run(s => s.create('black', 'create002'))).state).toBe('pending');
+    const originalStudies = [...studies.values()].map(study => [...study.chapters]);
+    const before = fetchMock.mock.calls.length;
+
+    remote.metadataRejection = true;
+    for (const result of [
+      await run(s => s.reconcile('create001')),
+      await run(s => s.create('white', 'create001')),
+      await run(s => s.reconcile('create002')),
+    ]) {
+      expect(result.state).toBe('pending');
+      expect(result.error).toContain('response format (406)');
+      expect(result.error).toContain('retry reconciliation');
+      expect(result.error).toContain('Mutation will not be repeated');
+      expect(result.error).not.toContain('token-alice');
+      expect(result.error).not.toContain('PRIVATE_STUDY_CONTENT');
+    }
+
+    remote.metadataRejection = false;
+    expect((await run(s => s.reconcile('create001'))).state).toBe('verified');
+    const partial = await run(s => s.display());
+    expect(partial.studies.map(study => study.color)).toEqual(['white']);
+    expect(partial.receipts).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'create002', state: 'pending' })]),
+    );
+    expect((await run(s => s.reconcile('create002'))).state).toBe('verified');
+    const complete = await run(s => s.display());
+    expect(complete.studies.map(study => study.color).sort()).toEqual(['black', 'white']);
+    expect(complete.receipts.every(receipt => receipt.state !== 'pending')).toBe(true);
+    expect([...studies.values()].map(study => study.chapters)).toEqual(originalStudies);
+    expect(
+      fetchMock.mock.calls
+        .slice(before)
+        .filter(
+          ([input, options]) =>
+            options?.method === 'POST' && new URL(String(input)).pathname !== '/api/token/test',
+        ),
+    ).toHaveLength(0);
+    expect(
+      fetchMock.mock.calls.filter(([input]) => new URL(String(input)).pathname === '/api/study'),
+    ).toHaveLength(2);
   });
 
   it('recovers pending setup from official legacy Site identities without another remote mutation', async () => {

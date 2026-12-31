@@ -255,7 +255,9 @@ export class StudyService {
 
   private async readRemote(id: string, name: string, color: RepertoireColor): Promise<RepertoireStudy> {
     if (!validId(id)) throw new StudyError('Invalid managed study ID.', 'invalid', 400);
-    const text = await this.remote.request(`/api/study/${id}.pgn${exportQuery}`);
+    const text = await this.remote.request(`/api/study/${id}.pgn${exportQuery}`, {
+      headers: { Accept: 'application/x-chess-pgn' },
+    });
     let games: ReturnType<typeof parsePgn>;
     try {
       games = parsePgn(text);
@@ -592,6 +594,7 @@ export class StudyService {
         });
         const text = await this.remote.request(
           `/api/study/by/${encodeURIComponent(String(user.rows[0]?.username))}`,
+          { headers: { Accept: 'application/x-ndjson' } },
         );
         const matches = text
           .split(/\r?\n/)

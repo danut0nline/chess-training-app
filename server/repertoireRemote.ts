@@ -40,7 +40,6 @@ export class StudyRemote {
       const headers = new Headers(init.headers);
       headers.set('Authorization', `Bearer ${this.token}`);
       headers.set('User-Agent', STUDY_USER_AGENT);
-      headers.set('Accept', 'application/x-chess-pgn, application/json, application/x-ndjson');
       let response: Response;
       try {
         response = await this.fetchImpl(`${this.config.lichessHost}${path}`, {
@@ -69,6 +68,14 @@ export class StudyRemote {
       if (response.status === 401 || response.status === 403) {
         await response.body?.cancel();
         throw new StudyError('Reconnect Lichess and grant study:read and study:write.', 'reconnect', 403);
+      }
+      if (response.status === 406) {
+        await response.body?.cancel();
+        throw new StudyError(
+          'Lichess rejected the requested response format (406). Check study access on Lichess and retry reconciliation later.',
+          'invalid',
+          400,
+        );
       }
       if (!response.ok) {
         await response.body?.cancel();
@@ -108,7 +115,7 @@ export class StudyRemote {
     const json = JSON.parse(
       await this.request('/api/token/test', {
         method: 'POST',
-        headers: { 'Content-Type': 'text/plain' },
+        headers: { 'Content-Type': 'text/plain', Accept: 'application/json' },
         body: this.token,
       }),
     ) as Record<string, { userId: string; scopes: string } | null>;
@@ -125,7 +132,7 @@ export class StudyRemote {
   post(path: string, values: Record<string, string>): Promise<string> {
     return this.request(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
       body: new URLSearchParams(values),
     });
   }
