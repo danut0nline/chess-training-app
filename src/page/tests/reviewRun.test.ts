@@ -175,7 +175,7 @@ describe('ReviewRunPage', () => {
     expect(apiPost).not.toHaveBeenCalled();
   });
 
-  it('shows game-mistake comment and selects piece when hint is clicked', async () => {
+  it('hides position note on hint and shows it on solution reveal', async () => {
     const gmNext: ReviewNext = {
       ...next,
       puzzle: {
@@ -200,11 +200,21 @@ describe('ReviewRunPage', () => {
     expect(hintButton).toBeTruthy();
     hintButton!.click();
 
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Position note:'));
-    expect(document.body.textContent).toContain('Best move: Re8');
-    expect(document.body.textContent).toContain('Hint shown');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Hint shown'));
+    expect(document.body.textContent).toContain('Position details (hint)');
+    expect(document.body.textContent).not.toContain('Position note:');
+    expect(document.body.textContent).not.toContain('Best move: Re8');
     expect(page.hintShown).toBe(true);
     expect(page.board?.state.selected).toBe('e1');
     expect(apiPost).toHaveBeenCalledWith('/attempts', expect.objectContaining({ result: 'failed' }));
+
+    const showSolution = Array.from(document.querySelectorAll('button')).find(
+      b => b.textContent?.trim() === 'Show solution',
+    );
+    expect(showSolution).toBeTruthy();
+    showSolution!.click();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Position note:'));
+    expect(document.body.textContent).toContain('Best move: Re8');
   });
 });
