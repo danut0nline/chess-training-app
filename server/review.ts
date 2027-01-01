@@ -6,6 +6,7 @@ import type { Db } from './db.ts';
 import { requireUser, type Env } from './middleware.ts';
 import { readJsonBody, toInt } from './internal.ts';
 import { puzzlesByIds, themesForPuzzles } from './puzzles.ts';
+import { gameMistakeCommentsByPuzzleIds } from './gameMistakeComment.ts';
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import {
   flushPendingSubmissions,
@@ -336,14 +337,20 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
     const row = res.rows[0];
     if (!row) return c.json({ done: true, ...counts } satisfies ReviewNext);
     const puzzleId = String(row.puzzle_id);
-    const [puzzles, themesMap] = await Promise.all([
+    const [puzzles, themesMap, comments] = await Promise.all([
       puzzlesByIds(db, [puzzleId]),
       themesForPuzzles(db, [puzzleId]),
+      gameMistakeCommentsByPuzzleIds(db, [puzzleId]),
     ]);
     const puzzle = puzzles[0];
     if (!puzzle) return c.json({ error: 'Puzzle missing from library' }, 500);
     const themes = themesMap.get(puzzleId) ?? [];
-    return c.json({ done: false, ...counts, puzzle: { ...puzzle, themes } } satisfies ReviewNext);
+    const comment = comments.get(puzzleId);
+    return c.json({
+      done: false,
+      ...counts,
+      puzzle: { ...puzzle, themes, ...(comment ? { comment } : {}) },
+    } satisfies ReviewNext);
   });
 
   app.post('/attempts', async c => {

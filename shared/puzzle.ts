@@ -19,6 +19,8 @@ export interface PuzzleRunItem {
   moves: string;
   rating: number;
   themes: string[];
+  /** Short explanation for game-generated puzzles (from analyzed games). */
+  comment?: string;
 }
 
 /** Fields submitted when an attempt is recorded for a served puzzle. */

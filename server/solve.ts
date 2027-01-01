@@ -7,6 +7,7 @@ import { requireUser, requireFetchHeader, type Env } from './middleware.ts';
 import { readJsonBody, toInt, topWeakThemes } from './internal.ts';
 import { fetchPuzzleActivity, fetchPuzzleRating, ReconnectError } from './lichess.ts';
 import { puzzlesByIds, themesForPuzzles } from './puzzles.ts';
+import { gameMistakeCommentsByPuzzleIds } from './gameMistakeComment.ts';
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { queueFailedPuzzleStatement, type SqlStatement } from './review.ts';
 import {
@@ -432,6 +433,8 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
     } else if (!payload) {
       return c.json({ error: 'Puzzle missing from library' }, 500);
     }
+    const comments = await gameMistakeCommentsByPuzzleIds(db, [puzzleId]);
+    const comment = comments.get(puzzleId);
     const kind = item.kind;
     const position = item.position;
     const total = Math.max(summary.counts.total, position + 1);
@@ -444,6 +447,7 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
         moves: payload.moves,
         rating: payload.rating,
         themes: payload.themes ?? themes ?? [],
+        ...(comment ? { comment } : {}),
         kind,
         mode: kind === 'calculation' ? 'completeCalculation' : 'normal',
         position,

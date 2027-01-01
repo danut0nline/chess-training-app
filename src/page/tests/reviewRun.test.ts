@@ -174,4 +174,37 @@ describe('ReviewRunPage', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('Solved in practice'));
     expect(apiPost).not.toHaveBeenCalled();
   });
+
+  it('shows game-mistake comment and selects piece when hint is clicked', async () => {
+    const gmNext: ReviewNext = {
+      ...next,
+      puzzle: {
+        ...next.puzzle!,
+        id: 'gm:lichess:abc:12',
+        comment:
+          'Best move: Re8. You played Qh5, a blunder. Re8 is the better move because it avoids this blunder and improves your position.',
+      },
+    };
+    vi.mocked(apiPost).mockResolvedValueOnce({
+      due: 0,
+      total: 1,
+      nextDueAt: Date.now() + 86_400_000,
+      dueAt: Date.now() + 86_400_000,
+      intervalDays: 1,
+    });
+
+    const page = await render(gmNext);
+    const hintButton = Array.from(document.querySelectorAll('button')).find(
+      b => b.textContent?.trim() === 'Hint',
+    );
+    expect(hintButton).toBeTruthy();
+    hintButton!.click();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Position note:'));
+    expect(document.body.textContent).toContain('Best move: Re8');
+    expect(document.body.textContent).toContain('Hint shown');
+    expect(page.hintShown).toBe(true);
+    expect(page.board?.state.selected).toBe('e1');
+    expect(apiPost).toHaveBeenCalledWith('/attempts', expect.objectContaining({ result: 'failed' }));
+  });
 });

@@ -8,6 +8,7 @@ import { requireUser, requireFetchHeader, type Env } from '../middleware.ts';
 import { parseHangType, readJsonBody } from '../internal.ts';
 import { fetchLichessGamePgn } from '../lichessGame.ts';
 import { puzzlesByIds, themesForPuzzles } from '../puzzles.ts';
+import { gameMistakeCommentsByPuzzleIds } from '../gameMistakeComment.ts';
 import { parsePuzzlePayload } from '../lichessPuzzleBatch.ts';
 import { flushPendingSubmissions, submissionSummary } from '../submissions.ts';
 import { isValidPlanDate, type DailyPlanNext } from '../../shared/dailyPlan.ts';
@@ -245,10 +246,12 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
 
     // DB is source of truth (correction #21); payload kept for backward compat.
     const payload = parsePuzzlePayload(row.puzzle_payload == null ? undefined : String(row.puzzle_payload));
-    const [puzzles, themesMap] = await Promise.all([
+    const [puzzles, themesMap, comments] = await Promise.all([
       puzzlesByIds(db, [puzzleId]),
       themesForPuzzles(db, [puzzleId]),
+      gameMistakeCommentsByPuzzleIds(db, [puzzleId]),
     ]);
+    const comment = comments.get(puzzleId);
     const [puzzle] = puzzles;
     if (puzzle) {
       const themes = themesMap.get(puzzleId) ?? payload?.themes ?? [];
@@ -258,6 +261,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
         puzzle: {
           ...puzzle,
           themes,
+          ...(comment ? { comment } : {}),
           kind,
           mode: kind === 'calculation' ? 'completeCalculation' : 'normal',
           position,
@@ -276,6 +280,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
           moves: payload.moves,
           rating: payload.rating,
           themes: payload.themes,
+          ...(comment ? { comment } : {}),
           kind,
           mode: kind === 'calculation' ? 'completeCalculation' : 'normal',
           position,
