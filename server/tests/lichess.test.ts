@@ -589,6 +589,39 @@ describe('Lichess result sync', () => {
     expect(state.batchCalls).toHaveLength(2);
   });
 
+  it('retires legacy pending game-mistake submissions without sending them to Lichess', async () => {
+    const { app, db, state } = await setup();
+    const cookie = await login(app);
+    const puzzleId = 'gm:lichess:eCWUVmlP:24';
+    await db.execute({
+      sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, error, updated_at)
+            VALUES (?, ?, '', ?, 'pending', ?, ?)`,
+      args: ['legacy-gm-attempt', 'alice', puzzleId, `Lichess did not accept puzzle ${puzzleId}`, Date.now()],
+    });
+
+    const retry = await app.request(
+      'http://localhost/api/woodpecker/submissions/retry',
+      authed(cookie, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      }),
+    );
+    expect(retry.status).toBe(200);
+    expect(await jsonOf<LichessSubmissionSummary>(retry)).toEqual({
+      sent: 0,
+      pending: 0,
+      needsReconnect: false,
+    });
+    expect(state.batchCalls).toEqual([]);
+
+    const retired = await db.execute({
+      sql: 'SELECT status, error FROM lichess_submissions WHERE attempt_id = ?',
+      args: ['legacy-gm-attempt'],
+    });
+    expect(retired.rows).toEqual([{ status: 'skipped', error: null }]);
+  });
+
   it('submits a puzzle only once when it is pending more than once', async () => {
     const { app, db, state } = await setup();
     const cookie = await login(app);

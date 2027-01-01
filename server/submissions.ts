@@ -11,6 +11,9 @@ import type { LichessSubmissionSummary } from '../shared/lichess.ts';
 // lila validates `solutions.size < 100`, so 99 is the largest valid batch.
 const MAX_SUBMISSION_BATCH = 99;
 
+// Game-mistake puzzles use app-generated IDs, not IDs understood by Lichess.
+export const shouldSubmitPuzzleToLichess = (puzzleId: string): boolean => !puzzleId.startsWith('gm:');
+
 export async function submissionSummary(
   db: Db,
   userId: string,
@@ -19,7 +22,9 @@ export async function submissionSummary(
   const scope = runId === undefined ? 'user_id = ?' : 'user_id = ? AND run_id = ?';
   const args = runId === undefined ? [userId] : [userId, runId];
   const counts = await db.execute({
-    sql: `SELECT status, COUNT(*) AS n FROM lichess_submissions WHERE ${scope} GROUP BY status`,
+    sql: `SELECT status, COUNT(*) AS n FROM lichess_submissions
+          WHERE ${scope} AND (status <> 'pending' OR puzzle_id NOT LIKE 'gm:%')
+          GROUP BY status`,
     args,
   });
   let sent = 0;
@@ -33,7 +38,7 @@ export async function submissionSummary(
   if (pending > 0) {
     const latest = await db.execute({
       sql: `SELECT error, needs_reconnect FROM lichess_submissions
-            WHERE ${scope} AND status = 'pending' AND error IS NOT NULL
+            WHERE ${scope} AND status = 'pending' AND puzzle_id NOT LIKE 'gm:%' AND error IS NOT NULL
             ORDER BY updated_at DESC LIMIT 1`,
       args,
     });
@@ -45,7 +50,8 @@ export async function submissionSummary(
     if (!needsReconnect) {
       const reconnect = await db.execute({
         sql: `SELECT 1 AS ok FROM lichess_submissions
-              WHERE ${scope} AND status = 'pending' AND needs_reconnect = 1 LIMIT 1`,
+              WHERE ${scope} AND status = 'pending' AND puzzle_id NOT LIKE 'gm:%'
+                AND needs_reconnect = 1 LIMIT 1`,
         args,
       });
       needsReconnect = reconnect.rows.length > 0;
@@ -67,6 +73,14 @@ async function flushUserSubmissions(
   fetchImpl: typeof fetch,
   userId: string,
 ): Promise<LichessSubmissionSummary> {
+  // Retire generated puzzles queued by older versions. They are not Lichess
+  // IDs and would otherwise remain pending after every retry.
+  await db.execute({
+    sql: `UPDATE lichess_submissions
+          SET status = 'skipped', error = NULL, needs_reconnect = 0, updated_at = ?
+          WHERE user_id = ? AND status = 'pending' AND puzzle_id LIKE 'gm:%'`,
+    args: [Date.now(), userId],
+  });
   // Attempts come from Woodpecker runs, review sessions, daily plans or the
   // standalone puzzle-solving section.
   const pending = await db.execute({
@@ -77,6 +91,7 @@ async function flushUserSubmissions(
           LEFT JOIN daily_plan_attempts d ON d.id = s.attempt_id
           LEFT JOIN solve_attempts v ON v.id = s.attempt_id
           WHERE s.user_id = ? AND s.status = 'pending'
+            AND s.puzzle_id NOT LIKE 'gm:%'
             AND (a.result IS NOT NULL OR r.result IS NOT NULL OR d.result IS NOT NULL OR v.result IS NOT NULL)
           ORDER BY s.updated_at, s.attempt_id
           LIMIT ${MAX_SUBMISSION_BATCH}`,

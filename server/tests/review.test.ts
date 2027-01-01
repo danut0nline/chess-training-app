@@ -257,6 +257,40 @@ describe('review api', () => {
     ]);
   });
 
+  it('keeps generated game-mistake review attempts out of Lichess sync', async () => {
+    const { app, db } = await setup();
+    const cookie = await login(app);
+    const puzzleId = 'gm:lichess:eCWUVmlP:24';
+    const now = Date.now();
+    await db.execute({
+      sql: 'INSERT INTO puzzles (id, fen, moves, rating) VALUES (?, ?, ?, ?)',
+      args: [puzzleId, '6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1', 'g8h8 e1e8', 1500],
+    });
+    await db.execute({
+      sql: `INSERT INTO review_cards (user_id, puzzle_id, due_at, created_at)
+            VALUES ('alice', ?, 0, ?)`,
+      args: [puzzleId, now],
+    });
+
+    const next = await getJson<ReviewNext>(app, cookie, '/api/review/next');
+    expect(next.puzzle?.id).toBe(puzzleId);
+    const attempt = await postAttempt(app, cookie, {
+      puzzleId,
+      durationMs: 1500,
+      result: 'solved',
+      movesPlayed: 1,
+      moves: USER_MOVES,
+    });
+    expect(attempt.status).toBe(200);
+    await waitForPendingSubmissionFlushes(db, 'alice');
+
+    const submissions = await db.execute({
+      sql: 'SELECT status FROM lichess_submissions WHERE user_id = ? AND puzzle_id = ?',
+      args: ['alice', puzzleId],
+    });
+    expect(submissions.rows).toEqual([]);
+  });
+
   it('queues review results for Lichess and exposes the sync status', async () => {
     const { app, db } = await setup();
     const cookie = await login(app);

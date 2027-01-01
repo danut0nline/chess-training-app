@@ -11,7 +11,7 @@ import { puzzlesByIds } from '../puzzles.ts';
 import { parsePuzzlePayload, upsertPlayedPuzzle } from '../lichessPuzzleBatch.ts';
 import { validatePlayedMoves } from '../puzzleValidation.ts';
 import { prepareReviewAttempt, queueFailedPuzzleStatement, type SqlStatement } from '../review.ts';
-import { schedulePendingSubmissionFlush } from '../submissions.ts';
+import { schedulePendingSubmissionFlush, shouldSubmitPuzzleToLichess } from '../submissions.ts';
 import { orphanMistakeCardCleanupStatement } from '../gameMistakes.ts';
 import {
   ratingEventKey,
@@ -208,11 +208,15 @@ export const handlePlanAttempt = async (c: Context<Env>, deps: AttemptDeps): Pro
         ],
       },
       ...(parsed.result === 'failed' ? [queueFailedPuzzleStatement(userId, parsed.puzzleId, now)] : []),
-      {
-        sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
-              VALUES (?, ?, '', ?, 'pending', ?)`,
-        args: [attemptId, userId, parsed.puzzleId, now],
-      },
+      ...(shouldSubmitPuzzleToLichess(parsed.puzzleId)
+        ? [
+            {
+              sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
+                    VALUES (?, ?, '', ?, 'pending', ?)`,
+              args: [attemptId, userId, parsed.puzzleId, now],
+            },
+          ]
+        : []),
       ...(await ratingEventStatements(
         db,
         attemptId,

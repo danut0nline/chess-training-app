@@ -7,7 +7,12 @@ import { requireUser, type Env } from './middleware.ts';
 import { readJsonBody, toInt } from './internal.ts';
 import { puzzlesByIds, themesForPuzzles } from './puzzles.ts';
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
-import { flushPendingSubmissions, schedulePendingSubmissionFlush, submissionSummary } from './submissions.ts';
+import {
+  flushPendingSubmissions,
+  schedulePendingSubmissionFlush,
+  shouldSubmitPuzzleToLichess,
+  submissionSummary,
+} from './submissions.ts';
 import { ratingEventKey, ratingEventStatements } from './rating.ts';
 import { orphanMistakeCardCleanupStatement } from './gameMistakes.ts';
 import type {
@@ -134,13 +139,17 @@ export const prepareReviewAttempt = (
         parsed.puzzleId,
       ],
     },
-    {
-      // Review attempts share the submission queue with run attempts; an
-      // empty run_id keeps them out of per-run scopes.
-      sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
-            VALUES (?, ?, '', ?, 'pending', ?)`,
-      args: [attemptId, userId, parsed.puzzleId, now],
-    },
+    ...(shouldSubmitPuzzleToLichess(parsed.puzzleId)
+      ? [
+          {
+            // Review attempts share the submission queue with run attempts; an
+            // empty run_id keeps them out of per-run scopes.
+            sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
+                  VALUES (?, ?, '', ?, 'pending', ?)`,
+            args: [attemptId, userId, parsed.puzzleId, now],
+          },
+        ]
+      : []),
   ];
   return { attemptId, schedule, statements };
 };
