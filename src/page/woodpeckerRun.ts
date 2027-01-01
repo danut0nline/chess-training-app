@@ -34,14 +34,15 @@ export class WoodpeckerRunPage extends PuzzleRunCore {
       const next = await apiGet<NextPuzzle>(`/runs/${this.runId}/next`);
       if (!this.isActive) return;
       this.next = next;
+      this.loading = false;
       if (next.done) await this.loadReport();
       else this.beginPuzzle();
     } catch (err) {
       if (!this.isActive) return;
       this.error = errorMessage(err);
+      this.loading = false;
     }
     if (!this.isActive) return;
-    this.loading = false;
     this.redraw();
   };
 

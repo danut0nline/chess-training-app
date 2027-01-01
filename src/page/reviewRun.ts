@@ -33,15 +33,16 @@ export class ReviewRunPage extends PuzzleRunCore {
       const next = await apiGet<ReviewNext>('/next');
       if (!this.isActive) return;
       this.next = next;
+      this.loading = false;
       if (this.startDue === undefined && !next.done) this.startDue = next.due;
       if (next.done) this.stopTimer();
       else this.beginPuzzle();
     } catch (err) {
       if (!this.isActive) return;
       this.error = errorMessage(err);
+      this.loading = false;
     }
     if (!this.isActive) return;
-    this.loading = false;
     this.redraw();
   };
 

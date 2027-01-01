@@ -193,6 +193,28 @@ describe('DailyPlanRunPage', () => {
     vi.restoreAllMocks();
   });
 
+  it('enables moves immediately after a puzzle loads without pause/resume', async () => {
+    let nextCalls = 0;
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/submissions') return undefined as never;
+      if (path.startsWith('/puzzles/') && path.includes('/game?'))
+        return { pgn: `[SetUp "1"]\n[FEN "${basePuzzle.fen}"]\n\n1... Kh8 2. Re8# *` } as never;
+      nextCalls++;
+      return (nextCalls === 1 ? nextRating : nextCalculation) as never;
+    });
+    const run = new DailyPlanRunPage(app());
+    await vi.waitFor(() => expect(run.board?.state.movable.color).toBe('white'));
+
+    await (run as unknown as { load: () => Promise<void> }).load();
+
+    await vi.waitFor(() => expect(run.loading).toBe(false));
+    expect(run.next?.puzzle?.kind).toBe('calculation');
+    expect(run.isCompleteCalculation()).toBe(true);
+    expect(run.paused).toBe(false);
+    expect(run.board?.state.movable.color).toBe('white');
+    expect(run.board?.state.draggable.enabled).toBe(true);
+  });
+
   it('records a solved review and advances to the summary', async () => {
     localStorage.setItem('puzzle-auto-next', 'true');
     const after: DailyPlanSummary = {
