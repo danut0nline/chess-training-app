@@ -25,6 +25,7 @@ import { turnIndicator } from '../view/turnIndicator';
 import { href } from '../view/util';
 import { BoardSettingsCore } from './boardSettings';
 import { PROMOTION_PIECES } from '../puzzle/ui';
+import { positionHint } from '../puzzle/positionHint';
 
 type PendingStep = 'user' | 'opponent' | undefined;
 type ChallengeResult = { kind: 'solved' | 'failed' | 'abandoned'; message: string };
@@ -61,6 +62,7 @@ export class EndgameRunPage extends BoardSettingsCore {
   submissionBusy = false;
   submissionSaved = false;
   submissionError?: string;
+  hintShown = false;
   isActive = true;
 
   constructor(app: App, challengeId: string, dailyPlanDate?: string) {
@@ -601,6 +603,18 @@ export class EndgameRunPage extends BoardSettingsCore {
     );
   };
 
+  renderHint = () => {
+    if (!this.hintShown || !this.challenge || !this.chess) return undefined;
+    const message = positionHint(this.chess.fen(), {
+      objective: this.challenge.objective,
+      sideToTrain: this.challenge.sideToTrain,
+    });
+    return h('div.alert.alert-secondary.mb-3', [
+      h('strong.d-block.mb-1', 'Position details (hint)'),
+      h('div.small', message),
+    ]);
+  };
+
   renderActions = () => {
     if (this.loading) return undefined;
     const actions = [
@@ -643,6 +657,21 @@ export class EndgameRunPage extends BoardSettingsCore {
       );
     }
     if (!this.result && this.challenge) {
+      actions.push(
+        h(
+          'button.btn.btn-outline-secondary',
+          {
+            attrs: { type: 'button', 'aria-pressed': this.hintShown ? 'true' : 'false' },
+            on: {
+              click: () => {
+                this.hintShown = !this.hintShown;
+                this.redraw();
+              },
+            },
+          },
+          this.hintShown ? 'Hide hint' : 'Hint',
+        ),
+      );
       actions.push(
         h(
           'button.btn.btn-outline-danger',
@@ -751,6 +780,7 @@ export class EndgameRunPage extends BoardSettingsCore {
                   [
                     h('div.card-body', [
                       h('h2.h5', 'Move list'),
+                      this.renderHint(),
                       this.renderMoves(),
                       this.renderActions(),
                       this.dailyPlanDate

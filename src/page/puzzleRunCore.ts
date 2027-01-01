@@ -25,6 +25,7 @@ import {
   loadPuzzleAutoNext,
   savePuzzleAutoNext,
 } from '../puzzle/ui';
+import { positionHint } from '../puzzle/positionHint';
 import { BlindSquareControls } from '../view/blindSquareControls';
 import { syncAttemptExtras } from './attemptSync';
 
@@ -1401,6 +1402,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
                 : undefined,
               this.renderTimerSection(),
               this.renderFeedbackSection(),
+              this.renderHintSection(),
               this.blindGameError
                 ? h(
                     'div.alert.alert-warning',
@@ -1454,6 +1456,21 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     if (this.feedback)
       return h('div', [hintComment, h(`div.alert.alert-${this.feedback.kind}`, this.feedback.text)]);
     return h('div', [hintComment, h('p.text-body-secondary', this.promptText())]);
+  };
+
+  protected hintMessage = (): string | undefined => {
+    const puzzle = this.currentPuzzle();
+    if (!puzzle || !this.hintShown || !this.session) return undefined;
+    return positionHint(this.session.fen());
+  };
+
+  protected renderHintSection = (): VNode | undefined => {
+    const message = this.hintMessage();
+    if (!message) return undefined;
+    return h('div.alert.alert-secondary.puzzle-hint.mb-3', [
+      h('strong.d-block.mb-1', 'Position details (hint)'),
+      h('div.small', message),
+    ]);
   };
 
   protected renderSolutionSection = (): VNode | undefined =>
