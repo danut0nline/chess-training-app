@@ -9,7 +9,12 @@ import { fetchPuzzleActivity, fetchPuzzleRating, ReconnectError } from './liches
 import { puzzlesByIds, themesForPuzzles } from './puzzles.ts';
 import { parsePlayedMoves, validatePlayedMoves } from './puzzleValidation.ts';
 import { queueFailedPuzzleStatement, type SqlStatement } from './review.ts';
-import { flushPendingSubmissions, schedulePendingSubmissionFlush, submissionSummary } from './submissions.ts';
+import {
+  flushPendingSubmissions,
+  schedulePendingSubmissionFlush,
+  shouldSubmitPuzzleToLichess,
+  submissionSummary,
+} from './submissions.ts';
 import { ratingEventKey, ratingEventStatements, skillTypeForSolveKind } from './rating.ts';
 import { fetchLichessGamePgn } from './lichessGame.ts';
 import {
@@ -512,11 +517,15 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
           parsed.failedAtMove ?? null,
         ],
       },
-      {
-        sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
-              VALUES (?, ?, '', ?, 'pending', ?)`,
-        args: [attemptId, userId, parsed.puzzleId, now],
-      },
+      ...(shouldSubmitPuzzleToLichess(parsed.puzzleId)
+        ? [
+            {
+              sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
+                    VALUES (?, ?, '', ?, 'pending', ?)`,
+              args: [attemptId, userId, parsed.puzzleId, now],
+            },
+          ]
+        : []),
       ...(await ratingEventStatements(
         db,
         attemptId,

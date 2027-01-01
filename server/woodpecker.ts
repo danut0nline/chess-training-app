@@ -14,6 +14,7 @@ import { rankUserWeaknesses } from './weaknesses.ts';
 import {
   flushPendingSubmissions as flushSubmissions,
   schedulePendingSubmissionFlush,
+  shouldSubmitPuzzleToLichess,
   submissionSummary as summarizeSubmissions,
 } from './submissions.ts';
 import { seededShuffle } from './random.ts';
@@ -785,14 +786,16 @@ export function woodpeckerRoutes(deps: { db: Db; config: Config; fetch: typeof f
       } catch (err) {
         console.warn('Failed to update the app puzzle rating', err);
       }
-      try {
-        await db.execute({
-          sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
-                VALUES (?, ?, ?, ?, 'pending', ?)`,
-          args: [attemptId, c.get('user').id, String(run.id), parsed.puzzleId, Date.now()],
-        });
-      } catch (err) {
-        console.warn('Failed to queue puzzle result for Lichess', err);
+      if (shouldSubmitPuzzleToLichess(parsed.puzzleId)) {
+        try {
+          await db.execute({
+            sql: `INSERT INTO lichess_submissions (attempt_id, user_id, run_id, puzzle_id, status, updated_at)
+                  VALUES (?, ?, ?, ?, 'pending', ?)`,
+            args: [attemptId, c.get('user').id, String(run.id), parsed.puzzleId, Date.now()],
+          });
+        } catch (err) {
+          console.warn('Failed to queue puzzle result for Lichess', err);
+        }
       }
     }
 
