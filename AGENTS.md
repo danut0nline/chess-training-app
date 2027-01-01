@@ -32,7 +32,7 @@ Cross-reference: RTK/caveman rules above remain authoritative; do not duplicate.
 - After creating the issue, assess its size and scope. If it is too large or contains independently deliverable work, split it into linked sub-issues with clear scope and acceptance criteria before implementation.
 - For each issue fix, open a dedicated pull request that references the issue (for example, `Closes #123`). Review the full diff and run relevant checks; merge only after required checks pass and repository rules allow it. Do not bundle unrelated issue fixes into one PR.
 - Complete and present an implementation plan, including dependencies and verification, then ask the user to confirm before starting implementation.
-- After confirmation, use the `parallel-issue-fanout` skill to implement the planned issue or sub-issues, following its documented prerequisites and merge gates. If its prerequisites do not fit the work, ask before choosing another execution approach.
+- After confirmation, use the `code-conductor` skill for parallel backlog/issue fan-out (self-contained) or `parallel-issue-fanout` when appropriate; follow the selected skill's prerequisites and merge gates. For a single small issue, implement directly in an isolated worktree/branch. If prerequisites do not fit the work, ask before choosing another execution approach.
 - After a PR is confirmed merged, delete its feature branch locally and remotely if it still exists, and remove every local worktree used for that PR. First ensure each worktree has no uncommitted work that must be preserved; never remove the primary checkout, unrelated worktrees or branches, or branches/worktrees belonging to unmerged work.
 
 ## Development and verification environment (required)
