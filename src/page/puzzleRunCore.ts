@@ -1442,7 +1442,6 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     const comment = this.currentPuzzle()?.comment;
     if (!comment) return undefined;
     const show =
-      this.hintShown ||
       this.phase === 'solution' ||
       (this.phase === 'practice' && (this.practiceSolved || Boolean(this.solutionLine)));
     if (!show) return undefined;
