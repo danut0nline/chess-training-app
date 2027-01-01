@@ -305,12 +305,12 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
       this.pendingAttempt = pending;
       if (!(await pending) || !this.isActive || this.session !== session) return;
       this.phase = 'practice';
-      this.feedback = {
-        kind: 'info',
-        text: 'Hint shown. Continue in uncounted practice.',
-      };
       this.syncBoard();
     }
+    this.feedback = {
+      kind: 'info',
+      text: 'Hint shown. Continue in uncounted practice.',
+    };
     this.hintShown = true;
     this.board?.selectSquare(nextMove.from as Key, true);
     this.redraw();
@@ -1436,12 +1436,25 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
       },
     });
 
-  protected renderFeedbackSection = (): VNode =>
-    this.paused
-      ? h('div.alert.alert-info', 'Paused - click Resume to continue.')
-      : this.feedback
-        ? h(`div.alert.alert-${this.feedback.kind}`, this.feedback.text)
-        : h('p.text-body-secondary', this.promptText());
+  protected renderHintComment = (): VNode | undefined => {
+    const comment = this.currentPuzzle()?.comment;
+    if (!comment) return undefined;
+    const show =
+      this.hintShown ||
+      this.phase === 'solution' ||
+      (this.phase === 'practice' && (this.practiceSolved || Boolean(this.solutionLine)));
+    if (!show) return undefined;
+    return h('div.alert.alert-secondary.mb-2', [h('strong', 'Position note: '), comment]);
+  };
+
+  protected renderFeedbackSection = (): VNode => {
+    const hintComment = this.renderHintComment();
+    if (this.paused)
+      return h('div', [hintComment, h('div.alert.alert-info', 'Paused - click Resume to continue.')]);
+    if (this.feedback)
+      return h('div', [hintComment, h(`div.alert.alert-${this.feedback.kind}`, this.feedback.text)]);
+    return h('div', [hintComment, h('p.text-body-secondary', this.promptText())]);
+  };
 
   protected renderSolutionSection = (): VNode | undefined =>
     this.solutionLine
