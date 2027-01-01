@@ -108,6 +108,7 @@ export class DailyPlanRunPage extends PuzzleRunCore {
       );
       if (!this.isActive) return;
       this.next = next;
+      this.loading = false;
       if (next.endgame) {
         page(
           `/endpoint/endgame/runs/${encodeURIComponent(next.endgame.challengeId)}?dailyPlanDate=${encodeURIComponent(this.planDate)}`,
@@ -121,9 +122,9 @@ export class DailyPlanRunPage extends PuzzleRunCore {
     } catch (err) {
       if (!this.isActive) return;
       this.error = errorMessage(err);
+      this.loading = false;
     }
     if (!this.isActive) return;
-    this.loading = false;
     this.redraw();
   };
 

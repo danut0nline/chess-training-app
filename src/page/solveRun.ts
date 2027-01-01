@@ -68,14 +68,15 @@ export class SolveRunPage extends PuzzleRunCore {
       const next = await apiGet<SolveNext>(`/sessions/${this.sessionId}/next`);
       if (!this.isActive) return;
       this.next = next;
+      this.loading = false;
       if (next.done) this.stopTimer();
       else this.beginPuzzle();
     } catch (err) {
       if (!this.isActive) return;
       this.error = errorMessage(err);
+      this.loading = false;
     }
     if (!this.isActive) return;
-    this.loading = false;
     this.redraw();
   };
 
