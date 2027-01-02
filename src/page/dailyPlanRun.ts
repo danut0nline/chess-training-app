@@ -620,7 +620,7 @@ export class DailyPlanRunPage extends PuzzleRunCore {
         ]);
       return undefined;
     }
-    if (this.phase === 'playing' && !this.attemptSent)
+    if (this.phase === 'playing' && !this.attemptSent && !this.isBlind())
       return h('div.d-flex.flex-wrap.gap-2', [
         h('button.btn.btn-outline-danger', { on: { click: this.giveUpPuzzle } }, 'Give up'),
         analyze,

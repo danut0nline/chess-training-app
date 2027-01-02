@@ -468,6 +468,14 @@ describe('DailyPlanRunPage', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('Daily plan complete'));
   });
 
+  it('shows a single Give up action for a blind puzzle', async () => {
+    await render(nextBlind, done);
+    await vi.waitFor(() => expect(document.querySelector('.blind-square-controls')).toBeTruthy());
+
+    const giveUps = [...document.querySelectorAll('button')].filter(b => b.textContent?.trim() === 'Give up');
+    expect(giveUps).toHaveLength(1);
+  });
+
   it('submits a hanging-piece answer and advances when it is correct', async () => {
     const finishedSummary = {
       ...summary,
