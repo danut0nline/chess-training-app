@@ -15,12 +15,13 @@ import { StockfishEngine, STOCKFISH_NAME } from '../chesscom/engine';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
-const formatEval = (plan: PositionPlan): string => {
-  if (plan.mate !== null) return `M${plan.mate}`;
-  if (plan.evalCp === null) return '—';
-  const pawns = plan.evalCp / 100;
-  const sign = pawns > 0 ? '+' : '';
-  return `${sign}${pawns.toFixed(2)}`;
+const shuffle = <T>(items: T[]): T[] => {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
 };
 
 export class PositionPlansPage {
@@ -68,11 +69,10 @@ export class PositionPlansPage {
   private shapes = (): DrawShape[] => {
     const plan = this.result?.plans[this.selected];
     if (!plan) return [];
-    return plan.arrows.map((arrow, i) => ({
+    return plan.arrows.map(arrow => ({
       orig: arrow.orig as DrawShape['orig'],
       dest: arrow.dest as DrawShape['dest'],
       brush: arrow.brush,
-      ...(i === 0 ? { label: { text: formatEval(plan) } } : {}),
     }));
   };
 
@@ -111,7 +111,7 @@ export class PositionPlansPage {
     try {
       const fen = this.normalizedFen();
       const lines = await engine.evaluateMultiPv(fen, 14, 6);
-      const plans = buildPlans(fen, lines, 6);
+      const plans = shuffle(buildPlans(fen, lines, 6));
       if (!plans.length) throw new Error('No legal engine plans found for this position');
       this.result = {
         fen,
@@ -149,7 +149,6 @@ export class PositionPlansPage {
       [
         h('div.d-flex.justify-content-between.align-items-start.gap-2', [
           h('div', [h('strong.me-2', `${index + 1}. ${plan.san}`), h('span', plan.text)]),
-          h('span.badge.text-bg-secondary', formatEval(plan)),
         ]),
         plan.pv.length > 1
           ? h(

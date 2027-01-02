@@ -822,6 +822,8 @@ describe('WoodpeckerRunPage', () => {
     expect(document.body.textContent).not.toContain('Solution:');
     expect(document.body.textContent).toContain('Plans for');
     expect(document.body.textContent).toContain('engine suggestions');
+    expect(document.body.textContent).not.toContain('+0.30');
+    expect(document.body.textContent).not.toMatch(/\bM\d/);
     expect([...document.querySelectorAll('button')].some(b => b.textContent === 'Next puzzle')).toBe(true);
   });
 
