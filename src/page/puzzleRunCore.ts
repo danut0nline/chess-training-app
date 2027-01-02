@@ -489,6 +489,23 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     ]);
   };
 
+  protected hintInBoardControls = (): boolean => true;
+
+  protected renderHintAction = (small = false): VNode | undefined =>
+    this.canShowHint()
+      ? h(
+          small ? 'button.btn.btn-sm.btn-outline-secondary' : 'button.btn.btn-outline-secondary',
+          {
+            attrs: {
+              type: 'button',
+              'aria-pressed': this.hintShown ? 'true' : 'false',
+            },
+            on: { click: this.toggleHint },
+          },
+          this.hintShown ? 'Hide hint' : 'Hint',
+        )
+      : undefined;
+
   private renderBoardControls = (): VNode | undefined => {
     const puzzle = this.currentPuzzle();
     if (!puzzle || this.paused || this.loading || this.isBlind()) return undefined;
@@ -504,19 +521,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
             'Flip board',
           )
         : undefined,
-      this.canShowHint()
-        ? h(
-            'button.btn.btn-sm.btn-outline-secondary',
-            {
-              attrs: {
-                type: 'button',
-                'aria-pressed': this.hintShown ? 'true' : 'false',
-              },
-              on: { click: this.toggleHint },
-            },
-            this.hintShown ? 'Hide hint' : 'Hint',
-          )
-        : undefined,
+      this.hintInBoardControls() ? this.renderHintAction() : undefined,
       canDraw
         ? h(
             'button.btn.btn-sm.btn-outline-secondary',
