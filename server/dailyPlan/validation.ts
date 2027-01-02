@@ -139,5 +139,14 @@ export const validateHangingAttempt = (body: unknown): DailyHangingAttemptInput 
       answer: { kind: 'squares', squares: answer.squares as string[] },
     };
   }
-  return { error: 'answer must be moves or squares' };
+  if (answer.kind === 'choice') {
+    if (typeof answer.uci !== 'string' || !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(answer.uci))
+      return { error: 'choice must be a UCI move' };
+    return {
+      date: b.date,
+      exerciseId: b.exerciseId,
+      answer: { kind: 'choice', uci: answer.uci },
+    };
+  }
+  return { error: 'answer must be moves, squares, or choice' };
 };

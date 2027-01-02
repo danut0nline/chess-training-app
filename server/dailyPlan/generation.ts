@@ -44,8 +44,34 @@ type BatchPlan =
 const failedOutcome = (error: unknown): BatchOutcome => ({ payloads: [], error });
 
 const assertLegalHangingExercise = (
-  exercise: NonNullable<ReturnType<typeof generateExerciseFromPuzzles>>,
+  exercise:
+    | NonNullable<ReturnType<typeof generateExerciseFromPuzzles>>
+    | {
+        type: HangingExerciseType;
+        fen: string;
+        payload: any;
+        answer: any;
+        sourcePuzzleId?: string;
+      },
 ): void => {
+  if (exercise.type === 'analyzedBlunder') {
+    if (exercise.payload.kind !== 'analyzedBlunder' || exercise.answer.kind !== 'choice') {
+      throw new Error('Invalid analyzed blunder exercise payload.');
+    }
+    if (!Array.isArray(exercise.payload.choices) || exercise.payload.choices.length !== 2) {
+      throw new Error('Analyzed blunder exercise must have two choices.');
+    }
+    const fensOk = (() => {
+      try {
+        new Chess(exercise.fen);
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    if (!fensOk) throw new Error('Analyzed blunder exercise FEN is invalid.');
+    return;
+  }
   if (exercise.type === 'oneMoveBlunder') {
     if (exercise.payload.kind !== 'oneMoveBlunder' || exercise.answer.kind !== 'moves') {
       throw new Error('Invalid one-move hanging exercise payload.');
@@ -391,14 +417,98 @@ const ensureHangingExercises = async (
     const typeOrder = shuffle(
       Array.from({ length: count }, (_, index) => HANG_PATTERN[index % HANG_PATTERN.length]),
     );
-    const generated: {
+    const analyzedRes = await db.execute({
+      sql: `SELECT gmp.puzzle_id, gmp.fen_before, gmp.played_san, gmp.played_uci, gmp.best_uci, gmp.classification
+            FROM game_mistake_puzzles gmp
+            WHERE gmp.user_id = ?
+              AND gmp.classification IN ('mistake', 'blunder')
+              AND gmp.best_uci IS NOT NULL
+              AND gmp.played_uci IS NOT NULL
+              AND gmp.fen_before IS NOT NULL
+              AND gmp.played_uci <> gmp.best_uci
+            ORDER BY RANDOM()
+            LIMIT ?`,
+      args: [userId, Math.max(10, count * 3)],
+    });
+    const analyzedCandidates = analyzedRes.rows
+      .map(row => {
+        const fen = String(row.fen_before);
+        const playedUci = String(row.played_uci);
+        const bestUci = String(row.best_uci);
+        const playedSan = String(row.played_san);
+        const classification = String(row.classification) === 'mistake' ? 'mistake' : 'blunder';
+        try {
+          const best = new Chess(fen).move({
+            from: bestUci.slice(0, 2),
+            to: bestUci.slice(2, 4),
+            ...(bestUci.length > 4 ? { promotion: bestUci[4] } : {}),
+          });
+          const played = new Chess(fen).move({
+            from: playedUci.slice(0, 2),
+            to: playedUci.slice(2, 4),
+            ...(playedUci.length > 4 ? { promotion: playedUci[4] } : {}),
+          });
+          if (!best || !played) return undefined;
+          const choices = [
+            { uci: playedUci, san: playedSan || played.san },
+            { uci: bestUci, san: best.san },
+          ];
+          if (Math.random() < 0.5) choices.reverse();
+          return {
+            id: randomUUID(),
+            type: 'analyzedBlunder' as HangingExerciseType,
+            exercise: {
+              type: 'analyzedBlunder' as HangingExerciseType,
+              fen,
+              payload: {
+                kind: 'analyzedBlunder' as const,
+                choices,
+                playedUci,
+                classification,
+              },
+              answer: { kind: 'choice' as const, uci: bestUci },
+              puzzleRating: 1500,
+              puzzleDeviation: 0,
+              sourcePuzzleId: String(row.puzzle_id),
+              sourcePuzzlePayload: undefined,
+            },
+          };
+        } catch {
+          return undefined;
+        }
+      })
+      .filter((v): v is NonNullable<typeof v> => Boolean(v));
+
+    const generated: Array<{
       id: string;
       type: HangingExerciseType;
-      exercise: NonNullable<ReturnType<typeof generateExerciseFromPuzzles>>;
-    }[] = [];
+      exercise: {
+        type: HangingExerciseType;
+        fen: string;
+        payload: any;
+        answer: any;
+        puzzleRating?: number;
+        puzzleDeviation?: number;
+        sourcePuzzleId: string;
+        sourcePuzzlePayload?: any;
+      };
+    }> = [];
     const usedFens = new Set<string>();
     const usedPuzzleIds = new Set<string>();
     for (const type of typeOrder) {
+      // Prefer analyzed-game blunder/mistake choices for blunder-style slots.
+      if (type === 'oneMoveBlunder') {
+        const analyzed = analyzedCandidates.find(
+          candidate =>
+            !usedPuzzleIds.has(candidate.exercise.sourcePuzzleId) && !usedFens.has(candidate.exercise.fen),
+        );
+        if (analyzed) {
+          usedFens.add(analyzed.exercise.fen);
+          usedPuzzleIds.add(analyzed.exercise.sourcePuzzleId);
+          generated.push(analyzed);
+          continue;
+        }
+      }
       // Prefer the requested type from unused payloads, then any hanging type.
       const pickExercise = (allowDuplicateFen: boolean): (typeof generated)[number] | undefined => {
         for (const types of [[type], HANG_PATTERN]) {

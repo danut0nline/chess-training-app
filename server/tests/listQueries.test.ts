@@ -212,6 +212,7 @@ describe('list endpoints use set-based queries', () => {
       'oneMoveBlunder',
       'variationBlunder',
       'loosePieces',
+      'analyzedBlunder',
     ]);
     expect(populatedQueries).toBe(4);
 

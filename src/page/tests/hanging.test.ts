@@ -50,9 +50,27 @@ const oneMoveExercise: HangingExercise = {
   wrongAttempts: 0,
 };
 
-const nextOneMoveExercise: HangingExercise = {
-  ...oneMoveExercise,
-  id: 'e2',
+const analyzedBlunderExercise: HangingExercise = {
+  id: 'ab1',
+  position: 1,
+  type: 'analyzedBlunder',
+  fen: START_FEN,
+  orientation: 'white',
+  prompt: {
+    kind: 'analyzedBlunder',
+    choices: [
+      { uci: 'e2e4', san: 'e4' },
+      { uci: 'd2d4', san: 'd4' },
+    ],
+    playedUci: 'e2e4',
+    classification: 'blunder',
+  },
+  wrongAttempts: 0,
+};
+
+const nextAnalyzedBlunderExercise: HangingExercise = {
+  ...analyzedBlunderExercise,
+  id: 'ab2',
   position: 2,
 };
 
@@ -175,7 +193,7 @@ describe("Don't hang your pieces", () => {
       new HangingPage(app(), true).redraw();
 
       expect(document.body.textContent).toContain('Blunder prevention');
-      expect(document.body.textContent).toContain('opponent’s strongest reply');
+      expect(document.body.textContent).toContain('mistakes from your analyzed games');
       expect(document.body.textContent).toContain("Don't hang your pieces");
       expect(document.body.textContent).not.toContain('Personal bests');
       [...document.querySelectorAll<HTMLButtonElement>('button')]
@@ -244,60 +262,63 @@ describe("Don't hang your pieces", () => {
       await vi.waitFor(() => expect(document.body.textContent).toContain('These moves were played'));
     });
 
-    it('blunder prevention: explains candidate feedback and saves one tracked exercise per run', async () => {
+    it('blunder prevention: shows two analyzed-game choices and submits selected move', async () => {
       vi.mocked(apiPost)
         .mockResolvedValueOnce({
           correct: false,
-          run: makeRun(),
+          run: makeRun({ activity: 'blunder-prevention' }),
           wrongAttempts: 1,
         })
         .mockResolvedValueOnce({
           correct: true,
           run: makeRun({ activity: 'blunder-prevention', score: 1, solved: 1 }),
-          nextExercise: nextOneMoveExercise,
+          nextExercise: nextAnalyzedBlunderExercise,
         })
         .mockResolvedValueOnce(
           makeRun({ activity: 'blunder-prevention', status: 'finished', score: 1, solved: 1 }),
         );
-      const runPage = await renderRun({
-        run: makeRun({ activity: 'blunder-prevention' }),
-        exercise: oneMoveExercise,
-      });
+
+      await renderRun(
+        {
+          run: makeRun({ activity: 'blunder-prevention' }),
+          exercise: analyzedBlunderExercise,
+        },
+        { blunderPrevention: true },
+      );
 
       expect(document.body.textContent).toContain('Blunder prevention');
-      runPage.onBoardMove('d2' as Key, 'd4' as Key);
-      expect(document.body.textContent).toContain('That candidate is not the blunder under review');
+      expect(document.body.textContent).toContain('Which move is correct?');
+      const choiceButtons = [...document.querySelectorAll<HTMLButtonElement>('button[data-choice-uci]')];
+      expect(choiceButtons.map(b => b.getAttribute('data-choice-uci')).sort()).toEqual(['d2d4', 'e2e4']);
 
-      runPage.onBoardMove('e2' as Key, 'e4' as Key);
-      expect(document.body.textContent).toContain(
-        'Now test the opponent’s best reply to see whether the candidate hangs material.',
-      );
-      runPage.onBoardMove('e7' as Key, 'e5' as Key);
+      choiceButtons.find(b => b.getAttribute('data-choice-uci') === 'e2e4')!.click();
       await vi.waitFor(() =>
-        expect(document.body.textContent).toContain('This reply does not win the hanging material'),
+        expect(vi.mocked(apiPost)).toHaveBeenCalledWith('/runs/r1/answers', {
+          exerciseId: 'ab1',
+          answer: { kind: 'choice', uci: 'e2e4' },
+        }),
       );
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Incorrect (1/3)'));
 
-      runPage.onBoardMove('e7' as Key, 'e5' as Key);
-      await vi.waitFor(() => expect(document.body.textContent).toContain('Solution:'));
-      expect(document.body.textContent).toContain('Correct: this reply wins the hanging material.');
-      expect(vi.mocked(apiPost)).toHaveBeenLastCalledWith('/runs/r1/answers', {
-        exerciseId: 'e1',
-        answer: { kind: 'moves', moves: ['e2e4', 'e7e5'] },
-      });
+      choiceButtons.find(b => b.getAttribute('data-choice-uci') === 'd2d4')!.click();
+      await vi.waitFor(() =>
+        expect(vi.mocked(apiPost)).toHaveBeenCalledWith('/runs/r1/answers', {
+          exerciseId: 'ab1',
+          answer: { kind: 'choice', uci: 'd2d4' },
+        }),
+      );
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Best move: d4'));
       expect(document.body.textContent).toContain('Next (Enter)');
 
       [...document.querySelectorAll<HTMLButtonElement>('button')]
         .find(button => button.textContent === 'Next (Enter)')!
         .click();
       await vi.waitFor(() => expect(document.body.textContent).toContain('Position 2'));
-      expect(document.body.textContent).toContain('Test the candidate move');
 
       [...document.querySelectorAll<HTMLButtonElement>('button')]
         .find(button => button.textContent === 'Finish run')!
         .click();
       await vi.waitFor(() => expect(document.body.textContent).toContain('Blunder prevention complete'));
-      expect(document.body.textContent).toContain('Exercise result');
-      expect(document.body.textContent).toContain('Try another blunder');
     });
 
     it('variationBlunder: marks two squares, keeps them on a wrong guess and toggles off', async () => {

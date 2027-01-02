@@ -277,6 +277,7 @@ describe('hanging api', { timeout: 30_000 }, () => {
       'oneMoveBlunder',
       'variationBlunder',
       'loosePieces',
+      'analyzedBlunder',
     ]);
     expect(start.exercise.position).toBe(1);
     expect(start.exercise.type).toBe('oneMoveBlunder');
@@ -342,8 +343,58 @@ describe('hanging api', { timeout: 30_000 }, () => {
     expect(overview.best[0].solved).toBe(1);
   });
 
-  it('keeps blunder-prevention runs one-move-only after reload', async () => {
-    const { app, db, cookie } = await setup([{ fen: T1_FEN, moves: '' }]);
+  const seedAnalyzedMistake = async (
+    db: Awaited<ReturnType<typeof setup>>['db'],
+    row: {
+      puzzleId: string;
+      fenBefore: string;
+      playedSan: string;
+      playedUci: string;
+      bestUci: string;
+      classification?: 'mistake' | 'blunder';
+      ply?: number;
+    },
+  ) => {
+    const now = Date.now();
+    await db.execute({
+      sql: `INSERT INTO game_mistake_puzzles
+              (id, user_id, source, source_game_id, game_url, ply, classification, played_san, played_uci, best_uci, fen_before, puzzle_id, created_at)
+            VALUES (?, 'alice', 'chesscom', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        `gm-${row.puzzleId}`,
+        `game-${row.puzzleId}`,
+        row.ply ?? 10,
+        row.classification ?? 'blunder',
+        row.playedSan,
+        row.playedUci,
+        row.bestUci,
+        row.fenBefore,
+        row.puzzleId,
+        now,
+      ],
+    });
+  };
+
+  it('serves blunder-prevention from analyzed-game mistakes/blunders as a two-choice quiz', async () => {
+    const { app, db, cookie } = await setup();
+    await seedAnalyzedMistake(db, {
+      puzzleId: 'gm1',
+      fenBefore: T1_FEN,
+      playedSan: 'Qb4',
+      playedUci: 'a4b4',
+      bestUci: 'a5b6',
+      classification: 'blunder',
+    });
+    await seedAnalyzedMistake(db, {
+      puzzleId: 'gm2',
+      fenBefore: T1_FEN,
+      playedSan: 'Qb4',
+      playedUci: 'a4b4',
+      bestUci: 'a5b6',
+      classification: 'mistake',
+      ply: 12,
+    });
+
     const start = await jsonOf<HangingStartResult>(
       await postJson(app, cookie, '/api/hanging/runs', {
         mode: 'untimed',
@@ -352,28 +403,31 @@ describe('hanging api', { timeout: 30_000 }, () => {
     );
     expect(start.run.mode).toBe('untimed');
     expect(start.run.activity).toBe('blunder-prevention');
-    expect(start.exercise.type).toBe('oneMoveBlunder');
+    expect(start.exercise.type).toBe('analyzedBlunder');
+    expect(start.exercise.prompt.kind).toBe('analyzedBlunder');
+    if (start.exercise.prompt.kind !== 'analyzedBlunder') throw new Error('Expected analyzed blunder prompt');
+    expect(start.exercise.prompt.choices).toHaveLength(2);
+    const ucis = start.exercise.prompt.choices.map(c => c.uci).sort();
+    expect(ucis).toEqual(['a4b4', 'a5b6']);
+    expect(start.exercise.prompt.choices.every(c => c.san.length > 0)).toBe(true);
 
     const stored = await db.execute({
-      sql: 'SELECT answer FROM hanging_exercises WHERE id = ?',
+      sql: 'SELECT answer, source_puzzle_id FROM hanging_exercises WHERE id = ?',
       args: [start.exercise.id],
     });
     const answer = JSON.parse(String(stored.rows[0].answer)) as HangingAnswer;
-    if (answer.kind !== 'moves') throw new Error('Expected one-move exercise answer');
-    const wrongAnswer = [
-      ['a1a2', 'b1b2'],
-      ['a2a3', 'b2b3'],
-      ['h2h3', 'h7h6'],
-    ].find(candidate => JSON.stringify(candidate) !== JSON.stringify(answer.moves))!;
+    expect(answer).toEqual({ kind: 'choice', uci: 'a5b6' });
+    expect(['gm1', 'gm2']).toContain(String(stored.rows[0].source_puzzle_id));
+
     const wrong = await postJson(app, cookie, `/api/hanging/runs/${start.run.id}/answers`, {
       exerciseId: start.exercise.id,
-      answer: { kind: 'moves', moves: wrongAnswer },
+      answer: { kind: 'choice', uci: 'a4b4' },
     });
     expect((await jsonOf<HangingAnswerResult>(wrong)).run.status).toBe('active');
 
     const resumed = await getJson<HangingRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
     expect(resumed.run.activity).toBe('blunder-prevention');
-    expect(resumed.exercise?.type).toBe('oneMoveBlunder');
+    expect(resumed.exercise?.type).toBe('analyzedBlunder');
     expect(resumed.exercise?.wrongAttempts).toBe(1);
 
     const response = await postJson(app, cookie, `/api/hanging/runs/${start.run.id}/answers`, {
@@ -384,55 +438,72 @@ describe('hanging api', { timeout: 30_000 }, () => {
     const result = await jsonOf<HangingAnswerResult>(response);
     expect(result.correct).toBe(true);
     expect(result.run.status).toBe('active');
-    expect(result.run.byType.find(stat => stat.type === 'oneMoveBlunder')?.solved).toBe(1);
+    expect(result.run.byType.find(stat => stat.type === 'analyzedBlunder')?.solved).toBe(1);
     expect(result.nextExercise?.position).toBe(2);
-    expect(result.nextExercise?.type).toBe('oneMoveBlunder');
-
-    const state = await getJson<HangingRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
-    expect(state.run.activity).toBe('blunder-prevention');
-    expect(state.exercise?.position).toBe(2);
-    expect(state.exercise?.type).toBe('oneMoveBlunder');
+    expect(result.nextExercise?.type).toBe('analyzedBlunder');
   });
 
-  it('serves another one-move exercise after a blunder-prevention reveal', async () => {
-    const { app, db, cookie } = await setup([{ fen: T1_FEN, moves: '' }]);
+  it('serves another analyzed blunder after a blunder-prevention reveal', async () => {
+    const { app, db, cookie } = await setup();
+    await seedAnalyzedMistake(db, {
+      puzzleId: 'gm1',
+      fenBefore: T1_FEN,
+      playedSan: 'Qb4',
+      playedUci: 'a4b4',
+      bestUci: 'a5b6',
+      classification: 'blunder',
+    });
+    await seedAnalyzedMistake(db, {
+      puzzleId: 'gm2',
+      fenBefore: '4k3/8/8/8/3q4/8/4P3/4K3 w - - 0 1',
+      playedSan: 'e4',
+      playedUci: 'e2e4',
+      bestUci: 'e2e3',
+      classification: 'mistake',
+      ply: 20,
+    });
+
     const start = await jsonOf<HangingStartResult>(
       await postJson(app, cookie, '/api/hanging/runs', {
         mode: 'untimed',
         activity: 'blunder-prevention',
       }),
     );
+    expect(start.exercise.type).toBe('analyzedBlunder');
+
     const stored = await db.execute({
       sql: 'SELECT answer FROM hanging_exercises WHERE id = ?',
       args: [start.exercise.id],
     });
     const answer = JSON.parse(String(stored.rows[0].answer)) as HangingAnswer;
-    if (answer.kind !== 'moves') throw new Error('Expected one-move exercise answer');
-    const alternatives = [
-      ['a1a2', 'b1b2'],
-      ['a2a3', 'b2b3'],
-      ['h2h3', 'h7h6'],
-    ];
-    const wrongMoves = alternatives.find(
-      candidate => JSON.stringify(candidate) !== JSON.stringify(answer.moves),
-    )!;
+    if (answer.kind !== 'choice') throw new Error('Expected choice answer');
+    const prompt = start.exercise.prompt;
+    if (prompt.kind !== 'analyzedBlunder') throw new Error('Expected analyzed blunder');
+    const wrongUci = prompt.choices.find(c => c.uci !== answer.uci)!.uci;
 
     let last: HangingAnswerResult | undefined;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < HANG_WRONG_LIMIT; attempt++) {
       const response = await postJson(app, cookie, `/api/hanging/runs/${start.run.id}/answers`, {
         exerciseId: start.exercise.id,
-        answer: { kind: 'moves', moves: wrongMoves },
+        answer: { kind: 'choice', uci: wrongUci },
       });
       last = await jsonOf<HangingAnswerResult>(response);
     }
 
     expect(last?.reveal).toBe(true);
     expect(last?.run.status).toBe('active');
-    expect(last?.nextExercise?.type).toBe('oneMoveBlunder');
-    const state = await getJson<HangingRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
-    expect(state.run.activity).toBe('blunder-prevention');
-    expect(state.exercise?.position).toBe(2);
-    expect(state.exercise?.type).toBe('oneMoveBlunder');
+    expect(last?.nextExercise?.type).toBe('analyzedBlunder');
+  });
+
+  it('returns 503 when no analyzed-game mistakes/blunders exist for blunder prevention', async () => {
+    const { app, cookie } = await setup();
+    const res = await postJson(app, cookie, '/api/hanging/runs', {
+      mode: 'untimed',
+      activity: 'blunder-prevention',
+    });
+    expect(res.status).toBe(503);
+    const body = await jsonOf<{ error: string }>(res);
+    expect(body.error).toContain('No analyzed-game mistakes or blunders');
   });
 
   it('scores a concurrently answered exercise only once', async () => {

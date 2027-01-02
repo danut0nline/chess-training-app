@@ -26,7 +26,9 @@ export const shuffle = <T>(items: T[]): T[] => {
 };
 
 export const parseHangType = (value: unknown): HangingExerciseType =>
-  value === 'variationBlunder' || value === 'loosePieces' ? value : 'oneMoveBlunder';
+  value === 'variationBlunder' || value === 'loosePieces' || value === 'analyzedBlunder'
+    ? value
+    : 'oneMoveBlunder';
 
 // The single answer matcher used by the hanging drill and the daily plan.
 // Moves must match exactly and in order; squares are a set, so order is
@@ -43,6 +45,7 @@ export const answersMatch = (expected: HangingAnswer, actual: HangingAnswer): bo
     const right = [...actual.squares].sort();
     return left.length === right.length && left.every((square, index) => square === right[index]);
   }
+  if (expected.kind === 'choice' && actual.kind === 'choice') return expected.uci === actual.uci;
   return false;
 };
 

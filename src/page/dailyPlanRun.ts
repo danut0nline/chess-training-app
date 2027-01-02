@@ -54,6 +54,8 @@ export class DailyPlanRunPage extends PuzzleRunCore {
   hangingMarks: Key[] = [];
   hangingLastMove?: [Key, Key];
   hangingDone = false;
+  selectedChoiceUci?: string;
+  correctChoiceUci?: string;
   checkingVariationAnswer = false;
   private retryId?: string;
 
@@ -80,6 +82,8 @@ export class DailyPlanRunPage extends PuzzleRunCore {
       return 'Click a piece, then click its destination square.';
     const hanging = this.next?.puzzle?.hanging;
     if (hanging) {
+      if (hanging.prompt.kind === 'analyzedBlunder')
+        return 'One of these moves was played in your game. The other is the best move. Pick the correct move.';
       if (hanging.prompt.kind === 'oneMoveBlunder')
         return `Play ${hanging.prompt.san}, then find the opponent's best reply.`;
       if (hanging.prompt.kind === 'variationBlunder')
@@ -146,6 +150,8 @@ export class DailyPlanRunPage extends PuzzleRunCore {
       this.hangingMarks = [];
       this.hangingLastMove = undefined;
       this.hangingDone = false;
+      this.selectedChoiceUci = undefined;
+      this.correctChoiceUci = undefined;
       this.boardOrientation = puzzle.hanging.orientation;
     } else {
       this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
@@ -225,6 +231,18 @@ export class DailyPlanRunPage extends PuzzleRunCore {
           animation: { enabled: true, duration: 200 },
           highlight: { lastMove: true, check: true },
           draggable: { enabled: true, showGhost: true },
+        };
+      }
+      if (exercise.type === 'analyzedBlunder') {
+        return {
+          fen: chess.fen(),
+          orientation: exercise.orientation,
+          turnColor: turn,
+          movable: { free: false, color: undefined, dests: new Map() },
+          selectable: { enabled: false },
+          draggable: { enabled: false },
+          animation: { enabled: true, duration: 200 },
+          highlight: { lastMove: true, check: true },
         };
       }
       return {
@@ -331,7 +349,14 @@ export class DailyPlanRunPage extends PuzzleRunCore {
 
   onHangingSelect = (key: Key) => {
     const exercise = this.next?.puzzle?.hanging;
-    if (!exercise || exercise.type === 'oneMoveBlunder' || this.attemptSent || this.paused) return;
+    if (
+      !exercise ||
+      exercise.type === 'oneMoveBlunder' ||
+      exercise.type === 'analyzedBlunder' ||
+      this.attemptSent ||
+      this.paused
+    )
+      return;
     const index = this.hangingMarks.indexOf(key);
     if (index >= 0) this.hangingMarks.splice(index, 1);
     else {
