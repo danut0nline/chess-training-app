@@ -496,6 +496,93 @@ describe('hanging api', { timeout: 30_000 }, () => {
     expect(last.nextExercise?.type).toBe('analyzedBlunder');
   });
 
+  it('prioritizes missed analyzed blunders over never-seen, then previously-correct', async () => {
+    const { app, db, cookie } = await setup();
+    const seenFen = T1_FEN;
+    const missedFen = '4k3/8/8/8/3q4/8/4P3/4K3 w - - 0 1';
+    await seedAnalyzedMistake(db, {
+      puzzleId: 'gm-seen-ok',
+      fenBefore: seenFen,
+      playedSan: 'Qb4',
+      playedUci: 'a4b4',
+      bestUci: 'a5b6',
+      classification: 'blunder',
+    });
+    await seedAnalyzedMistake(db, {
+      puzzleId: 'gm-missed',
+      fenBefore: missedFen,
+      playedSan: 'e4',
+      playedUci: 'e2e4',
+      bestUci: 'e2e3',
+      classification: 'mistake',
+      ply: 12,
+    });
+    const now = Date.now();
+    await db.execute({
+      sql: `INSERT INTO hanging_runs (id, user_id, mode, status, score, started_at, finished_at)
+            VALUES (?, ?, 'blunder-prevention', 'finished', 1, ?, ?)`,
+      args: ['old-ok', 'alice', now - 2000, now - 1500],
+    });
+    await db.execute({
+      sql: `INSERT INTO hanging_exercises
+              (id, run_id, position, type, fen, payload, answer, puzzle_rating, puzzle_deviation, source_puzzle_id, source_puzzle_payload, served_at, solved_at, gave_up_at, wrong_attempts)
+            VALUES (?, ?, 1, 'analyzedBlunder', ?, ?, ?, 1500, 0, ?, NULL, ?, ?, NULL, 0)`,
+      args: [
+        'old-ok-ex',
+        'old-ok',
+        seenFen,
+        JSON.stringify({
+          kind: 'analyzedBlunder',
+          choices: [
+            { uci: 'a4b4', san: 'Qb4' },
+            { uci: 'a5b6', san: 'axb6' },
+          ],
+          playedUci: 'a4b4',
+          classification: 'blunder',
+        }),
+        JSON.stringify({ kind: 'choice', uci: 'a5b6' }),
+        'gm-seen-ok',
+        now - 1900,
+        now - 1800,
+      ],
+    });
+    await db.execute({
+      sql: `INSERT INTO hanging_runs (id, user_id, mode, status, score, started_at, finished_at)
+            VALUES (?, ?, 'blunder-prevention', 'finished', 0, ?, ?)`,
+      args: ['old-missed', 'alice', now - 1000, now - 500],
+    });
+    await db.execute({
+      sql: `INSERT INTO hanging_exercises
+              (id, run_id, position, type, fen, payload, answer, puzzle_rating, puzzle_deviation, source_puzzle_id, source_puzzle_payload, served_at, solved_at, gave_up_at, wrong_attempts)
+            VALUES (?, ?, 1, 'analyzedBlunder', ?, ?, ?, 1500, 0, ?, NULL, ?, NULL, ?, 1)`,
+      args: [
+        'old-missed-ex',
+        'old-missed',
+        missedFen,
+        JSON.stringify({
+          kind: 'analyzedBlunder',
+          choices: [
+            { uci: 'e2e4', san: 'e4' },
+            { uci: 'e2e3', san: 'e3' },
+          ],
+          playedUci: 'e2e4',
+          classification: 'mistake',
+        }),
+        JSON.stringify({ kind: 'choice', uci: 'e2e3' }),
+        'gm-missed',
+        now - 900,
+        now - 800,
+      ],
+    });
+
+    const start = await jsonOf<HangingStartResult>(
+      await postJson(app, cookie, '/api/hanging/runs', { mode: 'untimed', activity: 'blunder-prevention' }),
+    );
+    expect(start.exercise.prompt.kind).toBe('analyzedBlunder');
+    if (start.exercise.prompt.kind !== 'analyzedBlunder') throw new Error('expected analyzed');
+    expect(start.exercise.prompt.playedUci).toBe('e2e4');
+  });
+
   it('returns 503 when no analyzed-game mistakes/blunders exist for blunder prevention', async () => {
     const { app, cookie } = await setup();
     const res = await postJson(app, cookie, '/api/hanging/runs', {

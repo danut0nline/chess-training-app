@@ -418,17 +418,50 @@ const ensureHangingExercises = async (
       Array.from({ length: count }, (_, index) => HANG_PATTERN[index % HANG_PATTERN.length]),
     );
     const analyzedRes = await db.execute({
-      sql: `SELECT gmp.puzzle_id, gmp.fen_before, gmp.played_san, gmp.played_uci, gmp.best_uci, gmp.classification
-            FROM game_mistake_puzzles gmp
-            WHERE gmp.user_id = ?
-              AND gmp.classification IN ('mistake', 'blunder')
-              AND gmp.best_uci IS NOT NULL
-              AND gmp.played_uci IS NOT NULL
-              AND gmp.fen_before IS NOT NULL
-              AND gmp.played_uci <> gmp.best_uci
-            ORDER BY RANDOM()
+      sql: `SELECT * FROM (
+              SELECT gmp.puzzle_id, gmp.fen_before, gmp.played_san, gmp.played_uci, gmp.best_uci, gmp.classification,
+                COALESCE((
+                  SELECT MAX(ts) FROM (
+                    SELECT COALESCE(e.gave_up_at, e.solved_at, e.served_at) AS ts
+                    FROM hanging_exercises e JOIN hanging_runs r ON r.id = e.run_id
+                    WHERE r.user_id = ? AND e.source_puzzle_id = gmp.puzzle_id
+                      AND (e.gave_up_at IS NOT NULL OR e.wrong_attempts > 0)
+                    UNION ALL
+                    SELECT i.completed_at AS ts
+                    FROM daily_plan_hanging_exercises d
+                    JOIN daily_plan_items i ON i.user_id = d.user_id AND i.plan_date = d.plan_date AND i.puzzle_id = d.id AND i.kind = 'hanging'
+                    WHERE d.user_id = ? AND d.source_puzzle_id = gmp.puzzle_id
+                      AND i.completed_at IS NOT NULL AND i.result = 'failed'
+                  ) missed
+                ), 0) AS last_missed_at,
+                COALESCE((
+                  SELECT MAX(ts) FROM (
+                    SELECT COALESCE(e.solved_at, e.served_at) AS ts
+                    FROM hanging_exercises e JOIN hanging_runs r ON r.id = e.run_id
+                    WHERE r.user_id = ? AND e.source_puzzle_id = gmp.puzzle_id
+                      AND e.solved_at IS NOT NULL AND e.gave_up_at IS NULL AND e.wrong_attempts = 0
+                    UNION ALL
+                    SELECT i.completed_at AS ts
+                    FROM daily_plan_hanging_exercises d
+                    JOIN daily_plan_items i ON i.user_id = d.user_id AND i.plan_date = d.plan_date AND i.puzzle_id = d.id AND i.kind = 'hanging'
+                    WHERE d.user_id = ? AND d.source_puzzle_id = gmp.puzzle_id
+                      AND i.completed_at IS NOT NULL AND i.result = 'solved'
+                  ) solved
+                ), 0) AS last_correct_at
+              FROM game_mistake_puzzles gmp
+              WHERE gmp.user_id = ?
+                AND gmp.classification IN ('mistake', 'blunder')
+                AND gmp.best_uci IS NOT NULL
+                AND gmp.played_uci IS NOT NULL
+                AND gmp.fen_before IS NOT NULL
+                AND gmp.played_uci <> gmp.best_uci
+            ) ranked
+            ORDER BY
+              CASE WHEN last_missed_at > 0 THEN 0 WHEN last_correct_at = 0 THEN 1 ELSE 2 END,
+              CASE WHEN last_missed_at > 0 THEN last_missed_at ELSE 0 END DESC,
+              RANDOM()
             LIMIT ?`,
-      args: [userId, Math.max(10, count * 3)],
+      args: [userId, userId, userId, userId, userId, Math.max(10, count * 3)],
     });
     const analyzedCandidates = analyzedRes.rows
       .map(row => {
