@@ -15,7 +15,8 @@
     "hono": "^5.0.3",
     "page": "~1.11.6",
     "pg": "^8.23.1",
-    "snabbdom": "~3.6.3"
+    "snabbdom": "~3.6.3",
+    "stockfish": "19.0.2"
   },
   "devDependencies": {
     "@libsql/client": "^0.18.0",

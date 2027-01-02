@@ -42,6 +42,7 @@ describe('Training Room', () => {
         '/endpoint/blunder-prevention',
         '/endpoint/attacked-pieces',
         '/endpoint/endgame',
+        '/endpoint/position-plans',
       ].map(url),
     );
     expect(main().querySelector('button')).toBeNull();
