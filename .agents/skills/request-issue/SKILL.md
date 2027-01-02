@@ -15,7 +15,8 @@ Run this before implementation for any user request.
 
 ## Workflow (required gate)
 
-1. **Issue first**
+1. **Session start + issue first**
+   - Use `self-improving-agents`: read `project` memory for lessons learned before work.
    - Search for an existing GitHub issue that matches the request (avoid duplicates).
    - If none exists, create one framed as a user story with context and acceptance criteria.
    - If issue creation/search is blocked (missing `gh` auth/tooling/access), report the blocker clearly and stop. Do not proceed silently.
@@ -37,6 +38,7 @@ Run this before implementation for any user request.
 5. **Verify and report**
    - Run targeted checks first; then required checks (`pnpm tsc`, `pnpm check-format`, `pnpm test`, `pnpm build` as applicable).
    - Report evidence (commands/results, key file refs). Do not claim done without evidence.
+   - Capture durable lessons in `project` memory via `self-improving-agents` (no secrets/one-offs).
    - After PR is confirmed merged, clean up feature branch/worktree per AGENTS.md.
 
 ## Prompt template

@@ -27,6 +27,7 @@ Cross-reference: RTK/caveman rules above remain authoritative; do not duplicate.
 
 ## Request-to-Issue Workflow
 
+- At session start and before work, use the `self-improving-agents` skill: read `project` memory for lessons learned; after verified work, capture durable lessons in project memory.
 - For every user request that changes code (and for any code change), always create a GitHub issue first, framed as a user story where applicable, with context and acceptance criteria. Check for an existing issue first to avoid duplicates. If issue creation is blocked by missing access or tooling, explain the blocker and wait rather than silently proceeding. Do not start code changes until the issue exists or the blocker is reported.
 - If requirements are unclear, use the `grill-me` skill to clarify them before proceeding. If that skill is unavailable, ask one focused clarifying question at a time. Ask only one question at a time, wait for the answer, and do not start work until everything is clear.
 - After creating the issue, assess its size and scope. If it is too large or contains independently deliverable work, split it into linked sub-issues with clear scope and acceptance criteria before implementation. Split work into distinct, small, independent changes (one issue/branch/worktree/PR per change) and sequence or parallelize only when scope does not overlap.
