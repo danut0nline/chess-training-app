@@ -27,12 +27,14 @@ export async function selectMistakeReviews(
     };
   }
   const due = await db.execute({
-    sql: `SELECT c.puzzle_id, c.due_at, gmp.ply, gmp.classification
+    sql: `SELECT c.puzzle_id, c.due_at, gmp.ply, gmp.classification, c.last_result
           FROM review_cards c
           JOIN puzzles p ON p.id = c.puzzle_id
           JOIN game_mistake_puzzles gmp ON gmp.user_id = c.user_id AND gmp.puzzle_id = c.puzzle_id
           WHERE c.user_id = ? AND c.due_at <= ?
-          ORDER BY c.due_at, c.puzzle_id`,
+          ORDER BY c.due_at,
+                   CASE WHEN c.last_result = 'failed' THEN 0 WHEN c.last_result IS NULL THEN 1 ELSE 2 END,
+                   c.puzzle_id`,
     args: [userId, now],
   });
   const ranked = new Map(areas.map((area, index) => [area.startMove, index]));

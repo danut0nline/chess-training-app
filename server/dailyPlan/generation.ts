@@ -307,6 +307,67 @@ const awaitHangingOutcome = async (
   return { payloads: allocated.hanging };
 };
 
+const servePriority = (lastResult: unknown): number => {
+  if (lastResult === 'failed' || lastResult === 'gave_up') return 0; // missed
+  if (lastResult === 'solved') return 2;
+  return 1; // new / never attempted
+};
+
+const itemPriorityKey = (row: { kind?: unknown; puzzle_id?: unknown }): string =>
+  `${String(row.kind)}\u0000${String(row.puzzle_id)}`;
+
+const loadMixedItemPriorities = async (
+  tx: { execute: (stmt: { sql: string; args: (string | number | null)[] }) => Promise<{ rows: any[] }> },
+  userId: string,
+  items: any[],
+): Promise<Map<string, number>> => {
+  const out = new Map<string, number>();
+  const puzzleIds = [
+    ...new Set(
+      items.filter(row => row.kind !== 'hanging' && row.kind !== 'endgame').map(row => String(row.puzzle_id)),
+    ),
+  ];
+  if (puzzleIds.length) {
+    const placeholders = puzzleIds.map(() => '?').join(', ');
+    // SM-2 state (review_cards) is authoritative when present; otherwise use the most
+    // recent completed daily-plan attempt result for that puzzle in the same type context.
+    const [cards, attempts] = await Promise.all([
+      tx.execute({
+        sql: `SELECT puzzle_id, last_result FROM review_cards WHERE user_id = ? AND puzzle_id IN (${placeholders})`,
+        args: [userId, ...puzzleIds],
+      }),
+      tx.execute({
+        sql: `SELECT puzzle_id, kind, result
+              FROM (
+                SELECT puzzle_id, kind, result, completed_at,
+                       ROW_NUMBER() OVER (PARTITION BY kind, puzzle_id ORDER BY completed_at DESC) AS rn
+                FROM daily_plan_items
+                WHERE user_id = ? AND completed_at IS NOT NULL AND puzzle_id IN (${placeholders})
+              ) WHERE rn = 1`,
+        args: [userId, ...puzzleIds],
+      }),
+    ]);
+    const cardPriority = new Map<string, number>();
+    for (const row of cards.rows) cardPriority.set(String(row.puzzle_id), servePriority(row.last_result));
+    const attemptPriority = new Map<string, number>();
+    for (const row of attempts.rows) {
+      attemptPriority.set(`${String(row.kind)}\u0000${String(row.puzzle_id)}`, servePriority(row.result));
+    }
+    for (const item of items) {
+      if (item.kind === 'hanging' || item.kind === 'endgame') {
+        out.set(itemPriorityKey(item), 1); // generated fresh / no stable history
+        continue;
+      }
+      const puzzleId = String(item.puzzle_id);
+      const key = itemPriorityKey(item);
+      out.set(key, attemptPriority.get(key) ?? cardPriority.get(puzzleId) ?? 1);
+    }
+  } else {
+    for (const item of items) out.set(itemPriorityKey(item), 1);
+  }
+  return out;
+};
+
 const randomizeHangingPositions = async (db: Db, userId: string, planDate: string) => {
   await db.transaction('write', async tx => {
     await lockDailyPlanItems(tx, userId, planDate);
@@ -320,7 +381,7 @@ const randomizeHangingPositions = async (db: Db, userId: string, planDate: strin
       row => row.kind !== 'review' && row.kind !== 'reviewMistake' && row.kind !== 'hanging',
     );
     const hanging = shuffle(res.rows.filter(row => row.kind === 'hanging'));
-    if (!hanging.length) return;
+    if (!regular.length && !hanging.length) return;
 
     const total = regular.length + hanging.length;
     const hangingPositions = new Set(
@@ -332,8 +393,18 @@ const randomizeHangingPositions = async (db: Db, userId: string, planDate: strin
     for (let position = 0; position < total; position++) {
       mixed.push(hangingPositions.has(position) ? hanging[hangingIndex++] : regular[regularIndex++]);
     }
+    // Serve missed -> new -> solved (SM-2-like pass/fail signal). Keep random
+    // interleaving as tie-breaker by preserving the mixed order within buckets.
+    const priorities = await loadMixedItemPriorities(tx, userId, mixed);
+    const stable = mixed.map((row, index) => ({
+      row,
+      index,
+      priority: priorities.get(itemPriorityKey(row)) ?? 1,
+    }));
+    stable.sort((a, b) => a.priority - b.priority || a.index - b.index);
+    const orderedMixed = stable.map(entry => entry.row);
 
-    const orderedIds = [...reviews, ...mixed].map(row => String(row.puzzle_id));
+    const orderedIds = [...reviews, ...orderedMixed].map(row => String(row.puzzle_id));
     // (user_id, plan_date, position) is the primary key, so a permutation has to
     // move every row out of the way first. After that single shift, one CASE
     // statement assigns all final positions; the targets (0..N-1) are all free

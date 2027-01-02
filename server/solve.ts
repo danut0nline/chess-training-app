@@ -58,6 +58,53 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
   const app = new Hono<Env>();
   app.use('*', requireUser(db));
 
+  const servePriority = (lastResult: unknown): number => {
+    if (lastResult === 'failed' || lastResult === 'gave_up') return 0; // missed
+    if (lastResult === 'solved') return 2;
+    return 1; // new
+  };
+
+  const pickByServePriority = async (
+    userId: string,
+    candidates: PuzzlePayload[],
+  ): Promise<PuzzlePayload | undefined> => {
+    if (!candidates.length) return undefined;
+    const ids = [...new Set(candidates.map(p => p.id))];
+    const placeholders = ids.map(() => '?').join(', ');
+    const [cards, attempts] = await Promise.all([
+      db.execute({
+        sql: `SELECT puzzle_id, last_result FROM review_cards WHERE user_id = ? AND puzzle_id IN (${placeholders})`,
+        args: [userId, ...ids],
+      }),
+      db.execute({
+        sql: `SELECT puzzle_id, result FROM (
+                SELECT ssi.puzzle_id, ssi.result,
+                       ROW_NUMBER() OVER (PARTITION BY ssi.puzzle_id ORDER BY ssi.completed_at DESC) AS rn
+                FROM solve_session_items ssi
+                JOIN solve_sessions ss ON ss.id = ssi.session_id
+                WHERE ss.user_id = ? AND ssi.completed_at IS NOT NULL AND ssi.puzzle_id IN (${placeholders})
+              ) WHERE rn = 1`,
+        args: [userId, ...ids],
+      }),
+    ]);
+    const priority = new Map<string, number>();
+    for (const row of attempts.rows) priority.set(String(row.puzzle_id), servePriority(row.result));
+    for (const row of cards.rows) {
+      if (!priority.has(String(row.puzzle_id)))
+        priority.set(String(row.puzzle_id), servePriority(row.last_result));
+    }
+    let best = candidates[0]!;
+    let bestPriority = priority.get(best.id) ?? 1;
+    for (const candidate of candidates) {
+      const p = priority.get(candidate.id) ?? 1;
+      if (p < bestPriority) {
+        best = candidate;
+        bestPriority = p;
+      }
+    }
+    return best;
+  };
+
   const getSessionRow = async (userId: string, sessionId: string): Promise<Row | undefined> => {
     const res = await db.execute({
       sql: 'SELECT * FROM solve_sessions WHERE id = ? AND user_id = ?',
@@ -385,7 +432,8 @@ export function solveRoutes(deps: { db: Db; config: Config; fetch: typeof fetch 
         return c.json({ error: message }, 502);
       }
       // fetchPuzzleBatch persists all fetched puzzles to DB before serving.
-      const picked = batch.find(p => !excludeIds.has(p.id));
+      const candidates = batch.filter(p => !excludeIds.has(p.id));
+      const picked = await pickByServePriority(userId, candidates);
       if (!picked) return c.json({ error: 'No more puzzles available for this session.' }, 422);
 
       await db.execute({
