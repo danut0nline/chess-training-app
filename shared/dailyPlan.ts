@@ -34,6 +34,7 @@ export interface DailyPlanSettings {
   calculation: number;
   blind: number;
   hanging: number;
+  analyzedBlunders: number;
   endgameEnabled: boolean;
   endgameMaterialFamily: GeneratedMaterialFamily;
   endgameSide: EndgameSide;
@@ -126,6 +127,7 @@ export const DEFAULT_DAILY_PLAN_SETTINGS: DailyPlanSettings = {
   calculation: DAILY_PLAN_RANDOM_COUNT,
   blind: DAILY_PLAN_RANDOM_COUNT,
   hanging: DAILY_PLAN_RANDOM_COUNT,
+  analyzedBlunders: 5,
   endgameEnabled: true,
   endgameMaterialFamily: 'KPvK',
   endgameSide: 'white',

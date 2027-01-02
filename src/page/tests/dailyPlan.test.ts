@@ -25,6 +25,7 @@ const plan: DailyPlan = {
     calculation: 5,
     blind: 5,
     hanging: 5,
+    analyzedBlunders: 5,
     endgameEnabled: true,
     endgameMaterialFamily: 'KPvK',
     endgameSide: 'white',

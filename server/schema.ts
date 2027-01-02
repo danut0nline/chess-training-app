@@ -607,6 +607,7 @@ export const dailyPlanSettings = pgTable('daily_plan_settings', {
   calculationCount: integer('calculation_count').notNull().default(5),
   blindCount: integer('blind_count').notNull().default(5),
   hangingCount: integer('hanging_count').notNull().default(5),
+  analyzedBlundersCount: integer('analyzed_blunders_count').notNull().default(5),
   openingEnabled: integer('opening_enabled').notNull().default(0),
   openingCount: integer('opening_count').notNull().default(10),
   endgameEnabled: integer('endgame_enabled').notNull().default(1),

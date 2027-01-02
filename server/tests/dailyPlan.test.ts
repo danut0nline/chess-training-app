@@ -325,6 +325,7 @@ describe('daily plan api', () => {
       calculation: 0,
       blind: 0,
       hanging: 0,
+      analyzedBlunders: 0,
       endgameEnabled: true,
       endgameMaterialFamily: 'KPvK' as const,
       endgameSide: 'white' as const,
@@ -337,6 +338,7 @@ describe('daily plan api', () => {
       calculation: 0,
       blind: 0,
       hanging: 0,
+      analyzedBlunders: 5,
       endgameEnabled: true,
       endgameMaterialFamily: 'KQvK' as const,
       endgameSide: 'black' as const,
@@ -511,6 +513,7 @@ describe('daily plan api', () => {
       calculation: 0,
       blind: 0,
       hanging: 0,
+      analyzedBlunders: 0,
       endgameEnabled: false,
     };
     const first = await postJson<{ plan: DailyPlan }>(app, cookie, '/api/daily-plan/settings', {
@@ -572,6 +575,7 @@ describe('daily plan api', () => {
       calculation: 0,
       blind: 0,
       hanging: 0,
+      analyzedBlunders: 0,
       endgameEnabled: false,
     };
     await postJson(app, cookie, '/api/daily-plan/settings', { date: DATE, settings });
@@ -615,6 +619,7 @@ describe('daily plan api', () => {
       calculation: 0,
       blind: 0,
       hanging: 0,
+      analyzedBlunders: 0,
       endgameEnabled: false,
     };
     await postJson(app, cookie, '/api/daily-plan/settings', { date: DATE, settings });
@@ -1128,6 +1133,7 @@ describe('daily plan api', () => {
           calculation: 0,
           blind: 0,
           hanging: 0,
+          analyzedBlunders: 0,
           endgameEnabled: false,
         },
       },

@@ -375,6 +375,7 @@ const ensureHangingExercises = async (
   userId: string,
   planDate: string,
   count: number,
+  analyzedBlundersCount: number,
   prefetched?: BatchOutcome,
 ): Promise<EnsureOutcome> => {
   const claimed = await db.execute({
@@ -385,7 +386,8 @@ const ensureHangingExercises = async (
   if (!claimed.rowsAffected) return { changed: false };
 
   try {
-    if (count <= 0) {
+    const totalCount = Math.max(0, count) + Math.max(0, analyzedBlundersCount);
+    if (totalCount <= 0) {
       await db.execute({
         sql: `UPDATE daily_plans SET hanging_ready = 1, updated_at = ? WHERE user_id = ? AND plan_date = ? AND hanging_ready = -1`,
         args: [Date.now(), userId, planDate],
@@ -393,30 +395,36 @@ const ensureHangingExercises = async (
       return { changed: true };
     }
 
-    let batch: PuzzlePayload[];
-    if (prefetched) {
-      if (prefetched.error !== undefined) throw prefetched.error;
-      batch = prefetched.payloads;
-      if (batch.length < count) {
-        const extra = await fetchPuzzleBatch(db, config, userId, fetchImpl, {
+    let batch: PuzzlePayload[] = [];
+    if (count > 0) {
+      if (prefetched) {
+        if (prefetched.error !== undefined) throw prefetched.error;
+        batch = prefetched.payloads;
+        if (batch.length < count) {
+          const extra = await fetchPuzzleBatch(db, config, userId, fetchImpl, {
+            angle: 'mix',
+            nb: hangingBatchSize(count),
+            difficulty: 'normal',
+            ...(batch.length ? { excludeIds: batch.map(payload => payload.id) } : {}),
+          });
+          batch = [...batch, ...extra];
+        }
+      } else {
+        batch = await fetchPuzzleBatch(db, config, userId, fetchImpl, {
           angle: 'mix',
           nb: hangingBatchSize(count),
           difficulty: 'normal',
-          ...(batch.length ? { excludeIds: batch.map(payload => payload.id) } : {}),
         });
-        batch = [...batch, ...extra];
       }
-    } else {
-      batch = await fetchPuzzleBatch(db, config, userId, fetchImpl, {
-        angle: 'mix',
-        nb: hangingBatchSize(count),
-        difficulty: 'normal',
-      });
     }
     const payloads = uniquePayloads(batch, new Set());
-    const typeOrder = shuffle(
-      Array.from({ length: count }, (_, index) => HANG_PATTERN[index % HANG_PATTERN.length]),
-    );
+    const typeOrder = shuffle([
+      ...Array.from(
+        { length: Math.max(0, analyzedBlundersCount) },
+        () => 'analyzedBlunder' as HangingExerciseType,
+      ),
+      ...Array.from({ length: Math.max(0, count) }, (_, index) => HANG_PATTERN[index % HANG_PATTERN.length]),
+    ]);
     const analyzedRes = await db.execute({
       sql: `SELECT * FROM (
               SELECT gmp.puzzle_id, gmp.fen_before, gmp.played_san, gmp.played_uci, gmp.best_uci, gmp.classification,
@@ -529,6 +537,20 @@ const ensureHangingExercises = async (
     const usedFens = new Set<string>();
     const usedPuzzleIds = new Set<string>();
     for (const type of typeOrder) {
+      if (type === 'analyzedBlunder') {
+        const analyzed = analyzedCandidates.find(
+          candidate =>
+            !usedPuzzleIds.has(candidate.exercise.sourcePuzzleId) && !usedFens.has(candidate.exercise.fen),
+        );
+        if (analyzed) {
+          usedFens.add(analyzed.exercise.fen);
+          usedPuzzleIds.add(analyzed.exercise.sourcePuzzleId);
+          generated.push(analyzed);
+          continue;
+        }
+        // No analyzed-game blunder available for this slot: skip rather than inventing one.
+        continue;
+      }
       // Prefer analyzed-game blunder/mistake choices for blunder-style slots.
       if (type === 'oneMoveBlunder') {
         const analyzed = analyzedCandidates.find(
@@ -860,7 +882,8 @@ const runEnsurePlan = async (
 
   const regularTotal = settings.rating + settings.calculation;
   const randomTotal = regularTotal + settings.blind;
-  const needHanging = Number(plan.hanging_ready ?? 0) === 0 && settings.hanging > 0;
+  const needHanging =
+    Number(plan.hanging_ready ?? 0) === 0 && (settings.hanging > 0 || settings.analyzedBlunders > 0);
   const needBlind = Number(plan.blind_ready ?? 0) === 0 && settings.blind > 0;
 
   let result: PlanError;
@@ -882,6 +905,7 @@ const runEnsurePlan = async (
           userId,
           planDate,
           settings.hanging,
+          settings.analyzedBlunders ?? 5,
           needHanging ? outcomes.hanging : undefined,
         );
         changed = hanging.changed || changed;
@@ -914,6 +938,7 @@ const runEnsurePlan = async (
           userId,
           planDate,
           settings.hanging,
+          settings.analyzedBlunders ?? 5,
           needHanging ? outcomes.hanging : undefined,
         );
         changed = hanging.changed || changed;
@@ -945,6 +970,7 @@ const runEnsurePlan = async (
           userId,
           planDate,
           settings.hanging,
+          settings.analyzedBlunders ?? 5,
           hangingOutcome,
         );
         changed = hanging.changed || changed;
@@ -966,6 +992,7 @@ const runEnsurePlan = async (
           userId,
           planDate,
           settings.hanging,
+          settings.analyzedBlunders ?? 5,
           hangingOutcome,
         );
         changed = hanging.changed || changed;
@@ -1003,6 +1030,7 @@ const runEnsurePlan = async (
             userId,
             planDate,
             settings.hanging,
+            settings.analyzedBlunders ?? 5,
             needHanging ? outcomes.hanging : undefined,
           );
           changed = hanging.changed || changed;
@@ -1056,6 +1084,7 @@ const runEnsurePlan = async (
         userId,
         planDate,
         settings.hanging,
+        settings.analyzedBlunders ?? 5,
         needHanging ? outcomes.hanging : undefined,
       );
       changed = hanging.changed || changed;
