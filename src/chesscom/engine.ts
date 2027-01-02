@@ -6,6 +6,14 @@ export const DEFAULT_ANALYSIS_DEPTH = 12;
 
 type Resolver = (value: EngineEval) => void;
 
+export interface MultiPvLine {
+  multipv: number;
+  cp: number | null;
+  mate: number | null;
+  pv: string[];
+  depth: number;
+}
+
 const parseScore = (line: string): Pick<EngineEval, 'cp' | 'mate'> | null => {
   // Example: "info depth 12 ... score cp 34 ..." or "score mate -2"
   const mate = line.match(/\bscore\s+mate\s+(-?\d+)/);
@@ -22,6 +30,19 @@ const parseBestMove = (line: string): string | null => {
   return uci === '(none)' ? null : uci;
 };
 
+const parsePvLine = (line: string): MultiPvLine | null => {
+  if (!line.startsWith('info ')) return null;
+  const pvMatch = line.match(/\bpv\s+(.+)$/);
+  if (!pvMatch) return null;
+  const pv = pvMatch[1]!.trim().split(/\s+/).filter(Boolean);
+  if (!pv.length) return null;
+  const depth = parseInt(line.match(/\bdepth\s+(\d+)/)?.[1] ?? '0', 10);
+  if (!Number.isFinite(depth) || depth <= 0) return null;
+  const multipv = parseInt(line.match(/\bmultipv\s+(\d+)/)?.[1] ?? '1', 10);
+  const score = parseScore(line) ?? { cp: null, mate: null };
+  return { multipv: Number.isFinite(multipv) ? multipv : 1, cp: score.cp, mate: score.mate, pv, depth };
+};
+
 export class StockfishEngine {
   private worker: Worker;
   private ready: Promise<void>;
@@ -29,6 +50,11 @@ export class StockfishEngine {
     resolve: Resolver;
     reject: (error: Error) => void;
     score: Pick<EngineEval, 'cp' | 'mate'> | null;
+  } | null = null;
+  private multiCurrent: {
+    resolve: (lines: MultiPvLine[]) => void;
+    reject: (error: Error) => void;
+    lines: Map<number, MultiPvLine>;
   } | null = null;
   private waiters: Array<{
     test: (line: string) => boolean;
@@ -52,6 +78,11 @@ export class StockfishEngine {
       this.current = null;
       c.reject(err);
     }
+    if (this.multiCurrent) {
+      const c = this.multiCurrent;
+      this.multiCurrent = null;
+      c.reject(err);
+    }
     for (const w of this.waiters) w.reject(err);
     this.waiters = [];
   }
@@ -64,6 +95,16 @@ export class StockfishEngine {
         w.resolve();
         break;
       }
+    }
+    if (this.multiCurrent) {
+      const pv = parsePvLine(line);
+      if (pv) this.multiCurrent.lines.set(pv.multipv, pv);
+      if (line.startsWith('bestmove ')) {
+        const c = this.multiCurrent;
+        this.multiCurrent = null;
+        c.resolve([...c.lines.values()].sort((a, b) => a.multipv - b.multipv));
+      }
+      return;
     }
     if (!this.current) return;
     const score = parseScore(line);
@@ -110,6 +151,24 @@ export class StockfishEngine {
     return result;
   }
 
+  async evaluateMultiPv(fen: string, depth: number, multiPv: number): Promise<MultiPvLine[]> {
+    await this.ready;
+    if (this.dead) throw new Error('Engine is not available');
+    this.send('ucinewgame');
+    this.send(`setoption name MultiPV value ${multiPv}`);
+    this.send(`position fen ${fen}`);
+    this.send('isready');
+    await this.waitFor(l => l === 'readyok');
+    const result = new Promise<MultiPvLine[]>((resolve, reject) => {
+      this.multiCurrent = { resolve, reject, lines: new Map() };
+    });
+    this.send(`go depth ${depth}`);
+    const lines = await result;
+    // Reset to single PV for normal analysis callers.
+    this.send('setoption name MultiPV value 1');
+    return lines;
+  }
+
   stop(): void {
     if (!this.dead) this.send('stop');
   }
@@ -130,6 +189,11 @@ export class StockfishEngine {
       const c = this.current;
       this.current = null;
       c.resolve({ cp: c.score?.cp ?? null, mate: c.score?.mate ?? null, bestUci: null });
+    }
+    if (this.multiCurrent) {
+      const c = this.multiCurrent;
+      this.multiCurrent = null;
+      c.resolve([...c.lines.values()]);
     }
     for (const w of this.waiters) w.reject(new Error('Engine stopped'));
     this.waiters = [];

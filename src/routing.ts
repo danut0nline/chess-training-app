@@ -229,6 +229,14 @@ export default function (app: App) {
         ),
     ),
   );
+  page('/endpoint/position-plans', _ =>
+    withAuth(
+      () =>
+        void load(import('./page/positionPlans'), ({ PositionPlansPage }) =>
+          new PositionPlansPage(app).redraw(),
+        ),
+    ),
+  );
   page('/endpoint/chesscom', _ => page.redirect('/endpoint/games'));
   page('/endpoint/chesscom/games/:id', ctx => page.redirect(`/endpoint/games/${ctx.params.id}`));
   page('/settings', _ =>

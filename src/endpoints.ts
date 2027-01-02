@@ -86,6 +86,11 @@ export const endpoints: Endpoint[] = [
     path: '/endpoint/games',
   },
   {
+    name: 'Position plans',
+    desc: 'Enter any FEN and see local Stockfish MultiPV candidate plans with arrows',
+    path: '/endpoint/position-plans',
+  },
+  {
     name: 'Settings',
     desc: 'Manage your profile and Chess.com connection',
     path: '/settings',
@@ -116,5 +121,5 @@ export const trainingGroups = [
       '/endpoint/endgame',
     ],
   },
-  { title: 'Tools', paths: ['/endpoint/games'] },
+  { title: 'Tools', paths: ['/endpoint/games', '/endpoint/position-plans'] },
 ];
