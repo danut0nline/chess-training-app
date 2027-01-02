@@ -1,4 +1,5 @@
 import { h } from 'snabbdom';
+import type { VNode } from 'snabbdom';
 import { App } from '../app';
 import layout from '../view/layout';
 import { trainingBreadcrumbs as breadcrumbs } from '../view/breadcrumbs';
@@ -24,6 +25,8 @@ export class ReviewRunPage extends PuzzleRunCore {
     this.load();
     this.loadSubmissions();
   }
+
+  protected hintInBoardControls = (): boolean => false;
 
   protected load = async () => {
     const showLoading = !this.loading;
@@ -163,36 +166,56 @@ export class ReviewRunPage extends PuzzleRunCore {
           'Analyze on Lichess',
         )
       : undefined;
-    if (this.phase === 'playing' && !this.attemptSent)
-      return h('div.d-flex.flex-wrap.gap-2', [
-        h('button.btn.btn-outline-danger', { on: { click: this.giveUpPuzzle } }, 'Give up'),
+    const hint = this.renderHintAction();
+    const secondary = (...items: Array<VNode | undefined>) => {
+      const visible = items.filter((item): item is VNode => item !== undefined);
+      return visible.length ? h('div.d-flex.flex-wrap.gap-2.align-items-center', visible) : undefined;
+    };
+    const group = (primary: Array<VNode | undefined>, extra: Array<VNode | undefined> = []) =>
+      h('div.d-flex.flex-column.gap-2', [
         h(
-          'button.btn.btn-outline-secondary',
-          { attrs: { type: 'button' }, on: { click: this.showPlans } },
-          'Show plans',
+          'div.d-flex.flex-wrap.gap-2.align-items-center',
+          primary.filter((item): item is VNode => item !== undefined),
         ),
-        analyze,
+        secondary(hint, ...extra),
       ]);
+
+    if (this.phase === 'playing' && !this.attemptSent)
+      return group(
+        [h('button.btn.btn-outline-danger', { on: { click: this.giveUpPuzzle } }, 'Give up')],
+        [
+          h(
+            'button.btn.btn-outline-secondary',
+            { attrs: { type: 'button' }, on: { click: this.showPlans } },
+            'Show plans',
+          ),
+          analyze,
+        ],
+      );
     if (this.phase === 'choice') {
-      return h('div.d-flex.flex-wrap.gap-2', [
-        h('button.btn.btn-warning', { on: { click: this.retry } }, 'Retry'),
-        h('button.btn.btn-outline-secondary', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
-        h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution'),
-        analyze,
-      ]);
+      return group(
+        [
+          h('button.btn.btn-primary', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
+          h('button.btn.btn-warning', { on: { click: this.retry } }, 'Retry'),
+          h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution'),
+        ],
+        [analyze],
+      );
     }
     if (this.phase === 'practice' && !this.practiceSolved)
-      return h('div.d-flex.flex-wrap.gap-2', [
-        h('button.btn.btn-outline-secondary', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
-        h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution'),
-        analyze,
-      ]);
+      return group(
+        [h('button.btn.btn-primary', { on: { click: this.nextPuzzle } }, 'Next puzzle')],
+        [
+          h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution'),
+          analyze,
+        ],
+      );
     if (this.phase === 'solution' || this.practiceSolved)
-      return h('div.d-flex.flex-wrap.gap-2', [
-        h('button.btn.btn-primary.btn-lg', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
-        analyze,
-      ]);
-    return undefined;
+      return group(
+        [h('button.btn.btn-primary.btn-lg', { on: { click: this.nextPuzzle } }, 'Next puzzle')],
+        [analyze],
+      );
+    return secondary(hint, analyze);
   };
 
   renderSummary = () => {

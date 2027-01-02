@@ -182,7 +182,7 @@ describe('ReviewRunPage', () => {
         ...next.puzzle!,
         id: 'gm:lichess:abc:12',
         comment:
-          'Best move: Re8. You played Qh5, a blunder. Re8 is the better move because it avoids this blunder and improves your position.',
+          'Best move: Re8. You played Qh5, a blunder. Position plan: Material: White has 1 rook, 5 pawns; Black has 5 pawns. Material is equal. Re8 fits this plan better than Qh5.',
       },
     };
     vi.mocked(apiPost).mockResolvedValueOnce({

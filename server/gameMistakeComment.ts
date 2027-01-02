@@ -1,5 +1,6 @@
 import { Chess } from 'chess.js';
 import type { Db } from './db.ts';
+import { positionPlanSummary } from '../shared/positionHint.ts';
 
 export interface GameMistakeCommentRow {
   puzzleId: string;
@@ -26,7 +27,11 @@ const uciToSan = (fen: string, uci: string): string | undefined => {
 export const gameMistakeComment = (row: GameMistakeCommentRow): string => {
   const bestSan = uciToSan(row.fenBefore, row.bestUci) ?? row.bestUci;
   const label = row.classification === 'blunder' ? 'blunder' : 'mistake';
-  return `Best move: ${bestSan}. You played ${row.playedSan}, a ${label}. ${bestSan} is the better move because it avoids this ${label} and improves your position.`;
+  const plan = positionPlanSummary(row.fenBefore);
+  const planText = plan
+    ? `Position plan: ${plan}`
+    : 'Position plan: compare material, king safety, pawn structure, and piece activity before choosing a move.';
+  return `Best move: ${bestSan}. You played ${row.playedSan}, a ${label}. ${planText} ${bestSan} fits this plan better than ${row.playedSan}.`;
 };
 
 export const gameMistakeCommentsByPuzzleIds = async (db: Db, ids: string[]): Promise<Map<string, string>> => {
