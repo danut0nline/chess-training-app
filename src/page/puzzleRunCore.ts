@@ -32,6 +32,15 @@ import { StockfishEngine, STOCKFISH_NAME } from '../chesscom/engine';
 import { buildPlans } from '../../shared/positionPlans';
 import type { PositionPlan } from '../../shared/positionPlans';
 
+const shuffle = <T>(items: T[]): T[] => {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+};
+
 export type RunPhase = 'playing' | 'choice' | 'practice' | 'solution';
 
 export const SOLUTION_PLAYBACK_DELAY_MS = 650;
@@ -1380,7 +1389,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     try {
       const lines = await engine.evaluateMultiPv(fen, 14, 3);
       if (!this.isActive || requestId !== this.plansRequestId) return;
-      this.plans = buildPlans(fen, lines, 3);
+      this.plans = shuffle(buildPlans(fen, lines, 3));
       if (!this.plans.length) this.plansError = 'No legal engine plans found for this position.';
     } catch (err) {
       if (!this.isActive || requestId !== this.plansRequestId) return;
@@ -1691,14 +1700,6 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
                   [
                     h('div.d-flex.justify-content-between.gap-2', [
                       h('span', [h('strong', `${index + 1}. ${plan.san}`), ` ${plan.text}`]),
-                      h(
-                        'span.small',
-                        plan.mate !== null
-                          ? `M${plan.mate}`
-                          : plan.evalCp !== null
-                            ? `${plan.evalCp > 0 ? '+' : ''}${(plan.evalCp / 100).toFixed(2)}`
-                            : '',
-                      ),
                     ]),
                   ],
                 ),
