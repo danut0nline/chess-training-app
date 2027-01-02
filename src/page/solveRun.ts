@@ -248,6 +248,7 @@ export class SolveRunPage extends PuzzleRunCore {
     }
     if (this.phase === 'practice' && !this.practiceSolved)
       return h('div.d-flex.flex-wrap.gap-2', [
+        h('button.btn.btn-outline-secondary', { on: { click: this.nextPuzzle } }, 'Next puzzle'),
         h('button.btn.btn-outline-secondary', { on: { click: this.showSolution } }, 'Show solution'),
         analyze,
       ]);
