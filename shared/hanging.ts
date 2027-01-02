@@ -21,6 +21,10 @@ export const HANG_POINTS: Record<HangingExerciseType, number> = {
 /** Wrong attempts allowed before the solution is revealed and the exercise is skipped. */
 export const HANG_WRONG_LIMIT = 3;
 
+/** Per-type wrong-attempt limit. Analyzed-game blunders reveal on the first wrong answer. */
+export const hangWrongLimit = (type: HangingExerciseType): number =>
+  type === 'analyzedBlunder' ? 1 : HANG_WRONG_LIMIT;
+
 /** Exercises cycle through this pattern, repeating. */
 export const HANG_PATTERN: HangingExerciseType[] = [
   'oneMoveBlunder',

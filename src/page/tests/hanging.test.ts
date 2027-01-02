@@ -262,20 +262,18 @@ describe("Don't hang your pieces", () => {
       await vi.waitFor(() => expect(document.body.textContent).toContain('These moves were played'));
     });
 
-    it('blunder prevention: shows two analyzed-game choices and submits selected move', async () => {
+    it('blunder prevention: shows two analyzed-game choices and reveals on first wrong answer', async () => {
       vi.mocked(apiPost)
         .mockResolvedValueOnce({
           correct: false,
+          reveal: true,
+          answer: { kind: 'choice', uci: 'd2d4' },
           run: makeRun({ activity: 'blunder-prevention' }),
           wrongAttempts: 1,
-        })
-        .mockResolvedValueOnce({
-          correct: true,
-          run: makeRun({ activity: 'blunder-prevention', score: 1, solved: 1 }),
           nextExercise: nextAnalyzedBlunderExercise,
         })
         .mockResolvedValueOnce(
-          makeRun({ activity: 'blunder-prevention', status: 'finished', score: 1, solved: 1 }),
+          makeRun({ activity: 'blunder-prevention', status: 'finished', score: 0, solved: 0 }),
         );
 
       await renderRun(
@@ -298,17 +296,9 @@ describe("Don't hang your pieces", () => {
           answer: { kind: 'choice', uci: 'e2e4' },
         }),
       );
-      await vi.waitFor(() => expect(document.body.textContent).toContain('Incorrect (1/3)'));
-
-      choiceButtons.find(b => b.getAttribute('data-choice-uci') === 'd2d4')!.click();
-      await vi.waitFor(() =>
-        expect(vi.mocked(apiPost)).toHaveBeenCalledWith('/runs/r1/answers', {
-          exerciseId: 'ab1',
-          answer: { kind: 'choice', uci: 'd2d4' },
-        }),
-      );
       await vi.waitFor(() => expect(document.body.textContent).toContain('Best move: d4'));
       expect(document.body.textContent).toContain('Next (Enter)');
+      expect(document.body.textContent).not.toContain('Incorrect (1/3)');
 
       [...document.querySelectorAll<HTMLButtonElement>('button')]
         .find(button => button.textContent === 'Next (Enter)')!

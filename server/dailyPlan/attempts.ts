@@ -275,11 +275,13 @@ export const handleHangingAttempt = async (c: Context<Env>, deps: AttemptDeps): 
   const skillType = skillTypeForHangingType(String(exercise.type));
   if (!skillType) return c.json({ error: 'Unsupported hanging exercise type' }, 500);
   const expected = JSON.parse(String(exercise.answer)) as HangingAnswer;
-  if (!parsed.giveUp && parsed.answer && !answersMatch(expected, parsed.answer))
-    return c.json({ correct: false });
+  const wrongAnswer = !parsed.giveUp && !!parsed.answer && !answersMatch(expected, parsed.answer);
+  const analyzedBlunder = String(exercise.type) === 'analyzedBlunder';
+  if (wrongAnswer && !analyzedBlunder) return c.json({ correct: false });
 
   const now = Date.now();
-  const solved = !parsed.giveUp;
+  // Analyzed-game blunders allow one attempt: a wrong answer is final (revealed).
+  const solved = !parsed.giveUp && !wrongAnswer;
   const payload = parsePuzzlePayload(
     exercise.source_puzzle_payload == null ? undefined : String(exercise.source_puzzle_payload),
   );
@@ -315,6 +317,7 @@ export const handleHangingAttempt = async (c: Context<Env>, deps: AttemptDeps): 
   return c.json({
     correct: solved,
     ...(parsed.giveUp ? { gaveUp: true, answer: expected } : {}),
+    ...(wrongAnswer && analyzedBlunder ? { revealed: true, answer: expected } : {}),
     plan: summaryOf(await loadPlan(userId, parsed.date)),
   });
 };

@@ -16,7 +16,7 @@ import { sameSet, uciOf } from '../puzzle/ui';
 import { boardAppearanceStyle } from '../board/themes';
 import { playBoardSound, setSoundEnabled } from '../board/sounds';
 import { apiGet, apiPost } from '../hanging/api';
-import { HANG_EXERCISE_LABELS, HANG_TIME_LIMIT_MS, HANG_WRONG_LIMIT } from '../../shared/hanging';
+import { HANG_EXERCISE_LABELS, HANG_TIME_LIMIT_MS, hangWrongLimit } from '../../shared/hanging';
 import type {
   HangingAnswer,
   HangingAnswerResult,
@@ -558,8 +558,9 @@ export class HangingRunPage extends BoardSettingsCore {
   handleIncorrect = () => {
     const ex = this.exercise;
     if (!ex) return;
-    const remaining = Math.max(0, HANG_WRONG_LIMIT - this.wrongAttempts);
-    const count = `Incorrect (${this.wrongAttempts}/${HANG_WRONG_LIMIT}).`;
+    const limit = hangWrongLimit(ex.type);
+    const remaining = Math.max(0, limit - this.wrongAttempts);
+    const count = `Incorrect (${this.wrongAttempts}/${limit}).`;
     const tail =
       remaining > 0 ? ` ${remaining} ${remaining === 1 ? 'try' : 'tries'} left.` : ' No tries left.';
     if (ex.type === 'oneMoveBlunder') {
@@ -935,7 +936,7 @@ export class HangingRunPage extends BoardSettingsCore {
       ),
       h(
         'span.text-body-secondary.small.align-self-center',
-        `Wrong attempts: ${this.wrongAttempts}/${HANG_WRONG_LIMIT}`,
+        `Wrong attempts: ${this.wrongAttempts}/${hangWrongLimit(this.exercise.type)}`,
       ),
     ]);
   };

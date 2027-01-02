@@ -386,7 +386,13 @@ export class DailyPlanRunPage extends PuzzleRunCore {
     this.feedback = undefined;
     this.redraw();
     try {
-      const result = await apiPost<{ correct: boolean; plan?: DailyPlanSummary }>('/hanging-attempts', {
+      const result = await apiPost<{
+        correct: boolean;
+        revealed?: boolean;
+        gaveUp?: boolean;
+        answer?: HangingAnswer;
+        plan?: DailyPlanSummary;
+      }>('/hanging-attempts', {
         date: this.planDate,
         ...(this.next?.plan.sessionId ? { sessionId: this.next.plan.sessionId } : {}),
         exerciseId: exercise.id,
@@ -400,6 +406,19 @@ export class DailyPlanRunPage extends PuzzleRunCore {
         playBoardSound('success');
         this.redraw();
         await this.nextPuzzle();
+        return;
+      }
+      if (result.revealed) {
+        if (this.next && result.plan) this.next.plan = result.plan;
+        this.hangingDone = true;
+        this.hangingChess = undefined;
+        this.session = undefined;
+        playBoardSound('wrong');
+        this.feedback = {
+          kind: 'danger',
+          text: `Not quite. ${this.hangingSolutionText(exercise, result.answer)}`,
+        };
+        this.redraw();
         return;
       }
       this.attemptSent = false;
