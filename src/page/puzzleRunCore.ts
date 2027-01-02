@@ -95,6 +95,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   private setupAnimationSession?: PuzzleSession;
   private attemptInFlight = false;
   private attemptRecordingFailed = false;
+  private autoRetryTimer?: ReturnType<typeof setTimeout>;
 
   blindFrozenFen?: string;
   blindStartTurn?: 'w' | 'b';
@@ -123,6 +124,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   destroy = () => {
     this.isActive = false;
     this.stopSolutionPlayback();
+    this.clearAutoRetry();
     this.clearBoardTransition(false);
     this.stopTimer();
     this.stopBoardResize();
@@ -132,6 +134,11 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     if (this.solutionPlaybackTimer !== undefined) clearTimeout(this.solutionPlaybackTimer);
     this.solutionPlaybackTimer = undefined;
     this.solutionPlaybackId++;
+  };
+
+  private clearAutoRetry = () => {
+    if (this.autoRetryTimer !== undefined) clearTimeout(this.autoRetryTimer);
+    this.autoRetryTimer = undefined;
   };
 
   private playSolution = (startFen: string, line: PuzzleSolutionPly[]) => {
@@ -614,6 +621,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
 
   pause = () => {
     if (this.paused || !this.canPause()) return;
+    this.clearAutoRetry();
     this.clearBoardTransition();
     this.paused = true;
     this.pausedAt = Date.now();
@@ -784,6 +792,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
 
   /** Resets the clock and per-puzzle state, then starts the timer and board. */
   protected startPuzzleRun = () => {
+    this.clearAutoRetry();
     this.stopSolutionPlayback();
     this.clearBoardTransition(false);
     this.clearInteractionState();
@@ -940,6 +949,15 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     const pending = this.postAttempt('failed');
     this.pendingAttempt = pending;
     await pending;
+    if (
+      !this.isActive ||
+      this.paused ||
+      this.phase !== 'choice' ||
+      !this.attemptSent ||
+      this.attemptRecordingFailed
+    )
+      return;
+    this.scheduleAutoRetry();
   };
 
   finishSolved = async () => {
@@ -1003,9 +1021,58 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     return recorded;
   };
 
+  protected autoRetryText(): string {
+    return `${this.wrongMoveText()} Try again.`;
+  }
+
+  private scheduleAutoRetry = () => {
+    this.clearAutoRetry();
+    const delay = this.boardTransitionActive ? BOARD_MOVE_FEEDBACK_MS : 0;
+    if (this.boardTransitionActive) {
+      // Take over the wrong-move reveal timer to avoid a double snap-back.
+      if (this.boardTransitionTimer !== undefined) clearTimeout(this.boardTransitionTimer);
+      this.boardTransitionTimer = undefined;
+    }
+    this.autoRetryTimer = setTimeout(() => {
+      this.autoRetryTimer = undefined;
+      if (
+        !this.isActive ||
+        this.paused ||
+        this.phase !== 'choice' ||
+        !this.attemptSent ||
+        this.attemptRecordingFailed
+      )
+        return;
+      this.autoRetryAfterWrong();
+    }, delay);
+  };
+
+  private autoRetryAfterWrong = () => {
+    const puzzle = this.currentPuzzle();
+    if (!puzzle || this.paused || this.phase !== 'choice') return;
+    this.clearBoardTransition(false);
+    this.clearInteractionState();
+    this.phase = 'practice';
+    this.practiceSolved = false;
+    this.moveDeadlineAt = undefined;
+    this.pausedMoveRemainingMs = undefined;
+    this.solutionLine = undefined;
+    this.session = new PuzzleSession(puzzle.fen, puzzle.moves);
+    this.setupAnimationSession = this.session;
+    this.boardOrientation = this.session.orientation();
+    this.blindSelectedFrom = undefined;
+    this.blindLegalDests = [];
+    this.blindRevealed = false;
+    this.feedback = { kind: 'danger', text: this.autoRetryText() };
+    this.syncBoard();
+    this.updateTimerText();
+    this.redraw();
+  };
+
   retry = () => {
     const puzzle = this.currentPuzzle();
     if (!puzzle || this.paused) return;
+    this.clearAutoRetry();
     this.stopSolutionPlayback();
     this.clearBoardTransition(false);
     this.clearInteractionState();
@@ -1028,6 +1095,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
 
   showSolution = () => {
     const session = this.session;
+    this.clearAutoRetry();
     this.stopSolutionPlayback();
     this.clearBoardTransition(false);
     this.clearInteractionState();
@@ -1046,6 +1114,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
 
   nextPuzzle = async () => {
     if (this.loading) return;
+    this.clearAutoRetry();
     this.stopSolutionPlayback();
     this.clearBoardTransition(false);
     this.clearInteractionState();

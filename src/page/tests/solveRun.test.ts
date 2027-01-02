@@ -285,16 +285,15 @@ describe('SolveRunPage', () => {
     expect(back?.getAttribute('href')).toContain('/endpoint/visualization');
   });
 
-  it('allows blind square moves in an uncounted retry after a failed attempt', async () => {
+  it('auto-retries after a failed blind attempt and allows uncounted moves', async () => {
     vi.mocked(apiPost).mockResolvedValueOnce(summary);
     const page = await render(nextNormal, nextNormal, true);
     document.querySelector<HTMLButtonElement>('[aria-label="Select piece on e1"]')!.click();
     document.querySelector<HTMLButtonElement>('[aria-label="Move to e7"]')!.click();
 
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Retry'));
-    page.retry();
-
-    expect(document.body.textContent).toContain('Retry mode');
+    await vi.waitFor(() => expect(page.phase).toBe('practice'));
+    expect(document.body.textContent).toContain('Try again.');
+    expect(document.body.textContent).toContain('Wrong move');
     expect(document.querySelector<HTMLButtonElement>('[aria-label="Select piece on e1"]')?.disabled).toBe(
       false,
     );
@@ -306,7 +305,7 @@ describe('SolveRunPage', () => {
     expect(apiPost).toHaveBeenCalledTimes(1);
   });
 
-  it('shows Retry again after a wrong move during blind retry practice', async () => {
+  it('auto-retries after a failed blind attempt then offers retry after a wrong practice move', async () => {
     vi.mocked(apiPost).mockResolvedValueOnce(summary);
     const page = await render(nextNormal, nextNormal, true);
 
@@ -316,8 +315,7 @@ describe('SolveRunPage', () => {
     };
 
     missWithRe7();
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Retry'));
-    page.retry();
+    await vi.waitFor(() => expect(page.phase).toBe('practice'));
     missWithRe7();
 
     expect(document.body.textContent).toContain('Not the solution move - retry or show the solution.');
