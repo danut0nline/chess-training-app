@@ -16,7 +16,10 @@ export async function selectPlanReviews(
           FROM review_cards c JOIN puzzles p ON p.id = c.puzzle_id
           WHERE c.user_id = ? AND c.due_at <= ?
             AND NOT EXISTS (SELECT 1 FROM game_mistake_puzzles gmp WHERE gmp.user_id = c.user_id AND gmp.puzzle_id = c.puzzle_id)
-          ORDER BY c.due_at, c.puzzle_id LIMIT ?`,
+          ORDER BY c.due_at,
+                   CASE WHEN c.last_result = 'failed' THEN 0 WHEN c.last_result IS NULL THEN 1 ELSE 2 END,
+                   c.puzzle_id
+          LIMIT ?`,
     args: [userId, now, settings.review],
   });
   const statements: SqlStatement[] = [

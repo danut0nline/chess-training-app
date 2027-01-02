@@ -288,7 +288,9 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
         sql: `SELECT c.*, p.rating
               FROM review_cards c LEFT JOIN puzzles p ON p.id = c.puzzle_id
               WHERE c.user_id = ?
-              ORDER BY c.due_at, c.puzzle_id
+              ORDER BY c.due_at,
+                       CASE WHEN c.last_result = 'failed' THEN 0 WHEN c.last_result IS NULL THEN 1 ELSE 2 END,
+                       c.puzzle_id
               LIMIT ${MAX_LISTED_CARDS}`,
         args: [userId],
       }),
@@ -330,7 +332,10 @@ export function reviewRoutes(deps: { db: Db; config: Config; fetch: typeof fetch
         sql: `SELECT c.puzzle_id FROM review_cards c
               JOIN puzzles p ON p.id = c.puzzle_id
               WHERE c.user_id = ? AND c.due_at <= ?
-              ORDER BY c.due_at, c.puzzle_id LIMIT 1`,
+              ORDER BY c.due_at,
+                       CASE WHEN c.last_result = 'failed' THEN 0 WHEN c.last_result IS NULL THEN 1 ELSE 2 END,
+                       c.puzzle_id
+              LIMIT 1`,
         args: [userId, Date.now()],
       }),
     ]);

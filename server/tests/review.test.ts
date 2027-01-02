@@ -189,6 +189,34 @@ describe('review api', () => {
     expect(bobOverview.cards).toEqual([]);
   });
 
+  it('serves missed review cards before solved ones when due dates tie', async () => {
+    const { app, db } = await setup();
+    const cookie = await login(app);
+    const now = Date.now();
+    await db.batch(
+      [
+        {
+          sql: `INSERT INTO review_cards (user_id, puzzle_id, due_at, ease, interval_days, reps, lapses, last_result, last_reviewed_at, created_at)
+                VALUES ('alice', 'p2', ?, 2.5, 6, 2, 0, 'solved', ?, ?)`,
+          args: [0, now, now],
+        },
+        {
+          sql: `INSERT INTO review_cards (user_id, puzzle_id, due_at, ease, interval_days, reps, lapses, last_result, last_reviewed_at, created_at)
+                VALUES ('alice', 'p1', ?, 2.3, 1, 0, 1, 'failed', ?, ?)`,
+          args: [0, now, now],
+        },
+      ],
+      'write',
+    );
+
+    const next = await getJson<ReviewNext>(app, cookie, '/api/review/next');
+    expect(next.done).toBe(false);
+    expect(next.puzzle?.id).toBe('p1');
+
+    const overview = await getJson<ReviewOverview>(app, cookie, '/api/review/overview');
+    expect(overview.cards.map(card => card.puzzleId)).toEqual(['p1', 'p2']);
+  });
+
   it('serves due cards, records attempts and reschedules them', async () => {
     const { app, db } = await setup();
     const cookie = await login(app);
