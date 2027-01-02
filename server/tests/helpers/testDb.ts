@@ -50,6 +50,14 @@ export async function createTestDb(): Promise<Db> {
   return db;
 }
 
+export function testDbUrl(db: Db): string {
+  const name = (db as any).__testDbName as string | undefined;
+  if (!name) throw new Error('Not a test database');
+  const url = new URL(adminUrl());
+  url.pathname = `/${name}`;
+  return url.toString();
+}
+
 export async function destroyTestDb(db: Db): Promise<void> {
   const name = (db as any).__testDbName as string | undefined;
   if ((db as any).__testDbDestroyed) return;

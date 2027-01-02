@@ -12,6 +12,7 @@ import { DAILY_PLAN_BAND } from '../../shared/dailyPlan.ts';
 import { HANG_PATTERN, type HangingExerciseType } from '../../shared/hanging.ts';
 import { getPlan, getSettings } from './store.ts';
 import { ensureDailyPlanEndgame } from './endgame.ts';
+import { lockDailyPlanItems, nextDailyPlanPosition } from './itemPositions.ts';
 import { selectPlanReviews } from './reviews.ts';
 import type { EnsureOutcome, PickedBand, PlanError } from './types.ts';
 
@@ -281,50 +282,53 @@ const awaitHangingOutcome = async (
 };
 
 const randomizeHangingPositions = async (db: Db, userId: string, planDate: string) => {
-  const res = await db.execute({
-    sql: `SELECT position, kind, puzzle_id FROM daily_plan_items
-          WHERE user_id = ? AND plan_date = ? ORDER BY position`,
-    args: [userId, planDate],
+  await db.transaction('write', async tx => {
+    await lockDailyPlanItems(tx, userId, planDate);
+    const res = await tx.execute({
+      sql: `SELECT position, kind, puzzle_id FROM daily_plan_items
+            WHERE user_id = ? AND plan_date = ? ORDER BY position`,
+      args: [userId, planDate],
+    });
+    const reviews = res.rows.filter(row => row.kind === 'review' || row.kind === 'reviewMistake');
+    const regular = res.rows.filter(
+      row => row.kind !== 'review' && row.kind !== 'reviewMistake' && row.kind !== 'hanging',
+    );
+    const hanging = shuffle(res.rows.filter(row => row.kind === 'hanging'));
+    if (!hanging.length) return;
+
+    const total = regular.length + hanging.length;
+    const hangingPositions = new Set(
+      shuffle(Array.from({ length: total }, (_, index) => index)).slice(0, hanging.length),
+    );
+    const mixed: typeof res.rows = [];
+    let regularIndex = 0;
+    let hangingIndex = 0;
+    for (let position = 0; position < total; position++) {
+      mixed.push(hangingPositions.has(position) ? hanging[hangingIndex++] : regular[regularIndex++]);
+    }
+
+    const orderedIds = [...reviews, ...mixed].map(row => String(row.puzzle_id));
+    // (user_id, plan_date, position) is the primary key, so a permutation has to
+    // move every row out of the way first. After that single shift, one CASE
+    // statement assigns all final positions; the targets (0..N-1) are all free
+    // because every row is temporarily negative.
+    const cases = orderedIds.map(() => 'WHEN ? THEN ?').join(' ');
+    await tx.batch(
+      [
+        {
+          sql: `UPDATE daily_plan_items SET position = -position - 1
+                WHERE user_id = ? AND plan_date = ?`,
+          args: [userId, planDate],
+        },
+        {
+          sql: `UPDATE daily_plan_items SET position = CASE puzzle_id ${cases} ELSE position END
+                WHERE user_id = ? AND plan_date = ?`,
+          args: [...orderedIds.flatMap((id, position) => [id, position]), userId, planDate],
+        },
+      ],
+      'write',
+    );
   });
-  const reviews = res.rows.filter(row => row.kind === 'review' || row.kind === 'reviewMistake');
-  const regular = res.rows.filter(
-    row => row.kind !== 'review' && row.kind !== 'reviewMistake' && row.kind !== 'hanging',
-  );
-  const hanging = shuffle(res.rows.filter(row => row.kind === 'hanging'));
-  if (!hanging.length) return;
-
-  const total = regular.length + hanging.length;
-  const hangingPositions = new Set(
-    shuffle(Array.from({ length: total }, (_, index) => index)).slice(0, hanging.length),
-  );
-  const mixed: typeof res.rows = [];
-  let regularIndex = 0;
-  let hangingIndex = 0;
-  for (let position = 0; position < total; position++) {
-    mixed.push(hangingPositions.has(position) ? hanging[hangingIndex++] : regular[regularIndex++]);
-  }
-
-  const orderedIds = [...reviews, ...mixed].map(row => String(row.puzzle_id));
-  // (user_id, plan_date, position) is the primary key, so a permutation has to
-  // move every row out of the way first. After that single shift, one CASE
-  // statement assigns all final positions; the targets (0..N-1) are all free
-  // because every row is temporarily negative.
-  const cases = orderedIds.map(() => 'WHEN ? THEN ?').join(' ');
-  await db.batch(
-    [
-      {
-        sql: `UPDATE daily_plan_items SET position = -position - 1
-              WHERE user_id = ? AND plan_date = ?`,
-        args: [userId, planDate],
-      },
-      {
-        sql: `UPDATE daily_plan_items SET position = CASE puzzle_id ${cases} ELSE position END
-              WHERE user_id = ? AND plan_date = ?`,
-        args: [...orderedIds.flatMap((id, position) => [id, position]), userId, planDate],
-      },
-    ],
-    'write',
-  );
 };
 
 const uniquePayloads = (payloads: PuzzlePayload[], excludeIds: Set<string>): PuzzlePayload[] => {
@@ -421,45 +425,44 @@ const ensureHangingExercises = async (
       generated.push(picked);
     }
 
-    const itemCount = await db.execute({
-      sql: `SELECT COUNT(*) AS n FROM daily_plan_items WHERE user_id = ? AND plan_date = ?`,
-      args: [userId, planDate],
+    await db.transaction('write', async tx => {
+      await lockDailyPlanItems(tx, userId, planDate);
+      const startPosition = await nextDailyPlanPosition(tx, userId, planDate);
+      const statements: SqlStatement[] = [];
+      for (const [index, item] of generated.entries()) {
+        statements.push(
+          {
+            sql: `INSERT INTO daily_plan_hanging_exercises
+                  (id, user_id, plan_date, type, fen, payload, answer, puzzle_rating, puzzle_deviation, source_puzzle_id, source_puzzle_payload)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            args: [
+              item.id,
+              userId,
+              planDate,
+              item.type,
+              item.exercise.fen,
+              JSON.stringify(item.exercise.payload),
+              JSON.stringify(item.exercise.answer),
+              item.exercise.puzzleRating ?? 1500,
+              item.exercise.puzzleDeviation ?? 0,
+              item.exercise.sourcePuzzleId,
+              encodePuzzlePayload(item.exercise.sourcePuzzlePayload),
+            ],
+          },
+          {
+            sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
+                  VALUES (?, ?, ?, 'hanging', ?)`,
+            args: [userId, planDate, startPosition + index, item.id],
+          },
+        );
+      }
+      statements.push({
+        sql: `UPDATE daily_plans SET hanging_ready = 1, updated_at = ?
+              WHERE user_id = ? AND plan_date = ? AND hanging_ready = -1`,
+        args: [Date.now(), userId, planDate],
+      });
+      await tx.batch(statements, 'write');
     });
-    const startPosition = Number(itemCount.rows[0]?.n ?? 0);
-    const statements: SqlStatement[] = [];
-    for (const [index, item] of generated.entries()) {
-      statements.push(
-        {
-          sql: `INSERT INTO daily_plan_hanging_exercises
-                (id, user_id, plan_date, type, fen, payload, answer, puzzle_rating, puzzle_deviation, source_puzzle_id, source_puzzle_payload)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          args: [
-            item.id,
-            userId,
-            planDate,
-            item.type,
-            item.exercise.fen,
-            JSON.stringify(item.exercise.payload),
-            JSON.stringify(item.exercise.answer),
-            item.exercise.puzzleRating ?? 1500,
-            item.exercise.puzzleDeviation ?? 0,
-            item.exercise.sourcePuzzleId,
-            encodePuzzlePayload(item.exercise.sourcePuzzlePayload),
-          ],
-        },
-        {
-          sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
-                VALUES (?, ?, ?, 'hanging', ?)`,
-          args: [userId, planDate, startPosition + index, item.id],
-        },
-      );
-    }
-    statements.push({
-      sql: `UPDATE daily_plans SET hanging_ready = 1, updated_at = ?
-            WHERE user_id = ? AND plan_date = ? AND hanging_ready = -1`,
-      args: [Date.now(), userId, planDate],
-    });
-    await db.batch(statements, 'write');
     return { changed: true };
   } catch (err) {
     await db.execute({
@@ -624,28 +627,35 @@ const ensureBlindPuzzles = async (
       };
     }
 
-    const count = await db.execute({
-      sql: `SELECT COUNT(*) AS n FROM daily_plan_items WHERE user_id = ? AND plan_date = ?`,
-      args: [userId, planDate],
+    await db.transaction('write', async tx => {
+      await lockDailyPlanItems(tx, userId, planDate);
+      // Another section may have inserted one of these puzzles while we were
+      // fetching; skip those rather than violating the per-plan puzzle index.
+      const existingNow = await tx.execute({
+        sql: `SELECT puzzle_id FROM daily_plan_items WHERE user_id = ? AND plan_date = ?`,
+        args: [userId, planDate],
+      });
+      const taken = new Set(existingNow.rows.map(row => String(row.puzzle_id)));
+      const items = picked.payloads.filter(payload => !taken.has(payload.id));
+      const startPosition = await nextDailyPlanPosition(tx, userId, planDate);
+      await tx.batch(
+        [
+          ...items.map((payload, index) => ({
+            sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id, puzzle_payload)
+                  VALUES (?, ?, ?, 'blind', ?, ?)`,
+            args: [userId, planDate, startPosition + index, payload.id, encodePuzzlePayload(payload)],
+          })),
+          {
+            sql: `UPDATE daily_plans
+                  SET blind_ready = 1, rating_min = LEAST(rating_min, ?), rating_max = GREATEST(rating_max, ?),
+                      updated_at = ?
+                  WHERE user_id = ? AND plan_date = ? AND blind_ready = -1`,
+            args: [picked.ratingMin, picked.ratingMax, Date.now(), userId, planDate],
+          },
+        ],
+        'write',
+      );
     });
-    const startPosition = Number(count.rows[0]?.n ?? 0);
-    await db.batch(
-      [
-        ...picked.payloads.map((payload, index) => ({
-          sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id, puzzle_payload)
-                VALUES (?, ?, ?, 'blind', ?, ?)`,
-          args: [userId, planDate, startPosition + index, payload.id, encodePuzzlePayload(payload)],
-        })),
-        {
-          sql: `UPDATE daily_plans
-                SET blind_ready = 1, rating_min = LEAST(rating_min, ?), rating_max = GREATEST(rating_max, ?),
-                    updated_at = ?
-                WHERE user_id = ? AND plan_date = ? AND blind_ready = -1`,
-          args: [picked.ratingMin, picked.ratingMax, Date.now(), userId, planDate],
-        },
-      ],
-      'write',
-    );
     return { changed: true };
   } catch (err) {
     await db.execute({
@@ -675,16 +685,18 @@ const runEnsurePlan = async (
   const existing = await getPlan(db, userId, planDate);
   if (!existing) {
     const reviews = await selectPlanReviews(db, userId, planDate, now, settings);
-    const inserted = await db.execute({
-      sql: `INSERT INTO daily_plans
-              (user_id, plan_date, created_at, updated_at, mistake_explanation)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT (user_id, plan_date) DO NOTHING`,
-      args: [userId, planDate, now, now, JSON.stringify(reviews.explanation)],
+    await db.transaction('write', async tx => {
+      const inserted = await tx.execute({
+        sql: `INSERT INTO daily_plans
+                (user_id, plan_date, created_at, updated_at, mistake_explanation)
+              VALUES (?, ?, ?, ?, ?)
+              ON CONFLICT (user_id, plan_date) DO NOTHING`,
+        args: [userId, planDate, now, now, JSON.stringify(reviews.explanation)],
+      });
+      if (inserted.rowsAffected > 0 && reviews.statements.length) {
+        await tx.batch(reviews.statements, 'write');
+      }
     });
-    if (inserted.rowsAffected > 0) {
-      if (reviews.statements.length) await db.batch(reviews.statements, 'write');
-    }
   }
 
   const plan = await getPlan(db, userId, planDate);
@@ -863,32 +875,37 @@ const runEnsurePlan = async (
         }
       }
 
-      const countRes = await db.execute({
-        sql: 'SELECT COUNT(*) AS n FROM daily_plan_items WHERE user_id = ? AND plan_date = ?',
-        args: [userId, planDate],
+      const insertedRegular = await db.transaction('write', async tx => {
+        await lockDailyPlanItems(tx, userId, planDate);
+        const current = await tx.execute({
+          sql: 'SELECT puzzle_rating FROM daily_plans WHERE user_id = ? AND plan_date = ?',
+          args: [userId, planDate],
+        });
+        if (current.rows[0]?.puzzle_rating != null) return false;
+        const startPosition = await nextDailyPlanPosition(tx, userId, planDate);
+        const statements: SqlStatement[] = picked.payloads.map((payload, i) => ({
+          sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id, puzzle_payload)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT DO NOTHING`,
+          args: [
+            userId,
+            planDate,
+            startPosition + i,
+            i < settings.rating ? 'rating' : 'calculation',
+            payload.id,
+            encodePuzzlePayload(payload),
+          ],
+        }));
+        statements.push({
+          sql: `UPDATE daily_plans
+                SET puzzle_rating = ?, rating_min = ?, rating_max = ?, updated_at = ?
+                WHERE user_id = ? AND plan_date = ? AND puzzle_rating IS NULL`,
+          args: [rating, picked.ratingMin, picked.ratingMax, Date.now(), userId, planDate],
+        });
+        const results = await tx.batch(statements, 'write');
+        return results.slice(0, picked.payloads.length).some(result => result.rowsAffected > 0);
       });
-      const startPosition = Number(countRes.rows[0]?.n ?? 0);
-      const statements: SqlStatement[] = picked.payloads.map((payload, i) => ({
-        sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id, puzzle_payload)
-              VALUES (?, ?, ?, ?, ?, ?)
-              ON CONFLICT DO NOTHING`,
-        args: [
-          userId,
-          planDate,
-          startPosition + i,
-          i < settings.rating ? 'rating' : 'calculation',
-          payload.id,
-          encodePuzzlePayload(payload),
-        ],
-      }));
-      statements.push({
-        sql: `UPDATE daily_plans
-              SET puzzle_rating = ?, rating_min = ?, rating_max = ?, updated_at = ?
-              WHERE user_id = ? AND plan_date = ? AND puzzle_rating IS NULL`,
-        args: [rating, picked.ratingMin, picked.ratingMax, Date.now(), userId, planDate],
-      });
-      await db.batch(statements, 'write');
-      if (picked.payloads.length) changed = true;
+      if (insertedRegular) changed = true;
       const hanging = await ensureHangingExercises(
         db,
         config,

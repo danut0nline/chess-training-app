@@ -20,6 +20,7 @@ import { validateSettingsUpdate } from './validation.ts';
 import { handleHangingAttempt, handlePlanAttempt, type AttemptDeps } from './attempts.ts';
 import { getEndgameChallenge } from '../endgameRepository.ts';
 import { resetUnattemptedWeeklyEndgame } from './endgame.ts';
+import { lockDailyPlanItems } from './itemPositions.ts';
 import { selectPlanReviews } from './reviews.ts';
 import type { PlanError } from './types.ts';
 import { dailyPlanSessionRoutes } from './sessions.ts';
@@ -118,6 +119,7 @@ export function dailyPlanRoutes(deps: { db: Db; config: Config; fetch: typeof fe
           const now = Date.now();
           const reviews = await selectPlanReviews(db, userId, parsed.date, now, parsed.settings);
           return db.transaction('write', async tx => {
+            await lockDailyPlanItems(tx, userId, parsed.date);
             const items = await tx.execute({
               sql: `SELECT i.completed_at FROM daily_plan_items i
                     WHERE i.user_id = ? AND i.plan_date = ? FOR UPDATE OF i`,
