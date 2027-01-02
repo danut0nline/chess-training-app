@@ -224,7 +224,39 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
     | undefined
   > => {
     const res = await db.execute({
-      sql: `SELECT gmp.puzzle_id, gmp.fen_before, gmp.played_san, gmp.played_uci, gmp.best_uci, gmp.classification
+      sql: `SELECT gmp.puzzle_id, gmp.fen_before, gmp.played_san, gmp.played_uci, gmp.best_uci, gmp.classification,
+              COALESCE((
+                SELECT MAX(ts) FROM (
+                  SELECT COALESCE(e.gave_up_at, e.solved_at, e.served_at) AS ts
+                  FROM hanging_exercises e
+                  JOIN hanging_runs r ON r.id = e.run_id
+                  WHERE r.user_id = ? AND e.source_puzzle_id = gmp.puzzle_id
+                    AND (e.gave_up_at IS NOT NULL OR e.wrong_attempts > 0)
+                  UNION ALL
+                  SELECT i.completed_at AS ts
+                  FROM daily_plan_hanging_exercises d
+                  JOIN daily_plan_items i
+                    ON i.user_id = d.user_id AND i.plan_date = d.plan_date AND i.puzzle_id = d.id AND i.kind = 'hanging'
+                  WHERE d.user_id = ? AND d.source_puzzle_id = gmp.puzzle_id
+                    AND i.completed_at IS NOT NULL AND i.result = 'failed'
+                ) missed
+              ), 0) AS last_missed_at,
+              COALESCE((
+                SELECT MAX(ts) FROM (
+                  SELECT COALESCE(e.solved_at, e.served_at) AS ts
+                  FROM hanging_exercises e
+                  JOIN hanging_runs r ON r.id = e.run_id
+                  WHERE r.user_id = ? AND e.source_puzzle_id = gmp.puzzle_id
+                    AND e.solved_at IS NOT NULL AND e.gave_up_at IS NULL AND e.wrong_attempts = 0
+                  UNION ALL
+                  SELECT i.completed_at AS ts
+                  FROM daily_plan_hanging_exercises d
+                  JOIN daily_plan_items i
+                    ON i.user_id = d.user_id AND i.plan_date = d.plan_date AND i.puzzle_id = d.id AND i.kind = 'hanging'
+                  WHERE d.user_id = ? AND d.source_puzzle_id = gmp.puzzle_id
+                    AND i.completed_at IS NOT NULL AND i.result = 'solved'
+                ) solved
+              ), 0) AS last_correct_at
             FROM game_mistake_puzzles gmp
             WHERE gmp.user_id = ?
               AND gmp.classification IN ('mistake', 'blunder')
@@ -236,9 +268,55 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
                 SELECT 1 FROM hanging_exercises e
                 WHERE e.run_id = ? AND e.source_puzzle_id = gmp.puzzle_id
               )
-            ORDER BY RANDOM()
+            ORDER BY
+              CASE
+                WHEN COALESCE((
+                  SELECT MAX(ts) FROM (
+                    SELECT COALESCE(e.gave_up_at, e.solved_at, e.served_at) AS ts
+                    FROM hanging_exercises e JOIN hanging_runs r ON r.id = e.run_id
+                    WHERE r.user_id = gmp.user_id AND e.source_puzzle_id = gmp.puzzle_id
+                      AND (e.gave_up_at IS NOT NULL OR e.wrong_attempts > 0)
+                    UNION ALL
+                    SELECT i.completed_at AS ts
+                    FROM daily_plan_hanging_exercises d
+                    JOIN daily_plan_items i ON i.user_id = d.user_id AND i.plan_date = d.plan_date AND i.puzzle_id = d.id AND i.kind = 'hanging'
+                    WHERE d.user_id = gmp.user_id AND d.source_puzzle_id = gmp.puzzle_id
+                      AND i.completed_at IS NOT NULL AND i.result = 'failed'
+                  ) missed2
+                ), 0) > 0 THEN 0
+                WHEN COALESCE((
+                  SELECT MAX(ts) FROM (
+                    SELECT COALESCE(e.solved_at, e.served_at) AS ts
+                    FROM hanging_exercises e JOIN hanging_runs r ON r.id = e.run_id
+                    WHERE r.user_id = gmp.user_id AND e.source_puzzle_id = gmp.puzzle_id
+                      AND e.solved_at IS NOT NULL AND e.gave_up_at IS NULL AND e.wrong_attempts = 0
+                    UNION ALL
+                    SELECT i.completed_at AS ts
+                    FROM daily_plan_hanging_exercises d
+                    JOIN daily_plan_items i ON i.user_id = d.user_id AND i.plan_date = d.plan_date AND i.puzzle_id = d.id AND i.kind = 'hanging'
+                    WHERE d.user_id = gmp.user_id AND d.source_puzzle_id = gmp.puzzle_id
+                      AND i.completed_at IS NOT NULL AND i.result = 'solved'
+                  ) solved2
+                ), 0) = 0 THEN 1
+                ELSE 2
+              END,
+              COALESCE((
+                SELECT MAX(ts) FROM (
+                  SELECT COALESCE(e.gave_up_at, e.solved_at, e.served_at) AS ts
+                  FROM hanging_exercises e JOIN hanging_runs r ON r.id = e.run_id
+                  WHERE r.user_id = gmp.user_id AND e.source_puzzle_id = gmp.puzzle_id
+                    AND (e.gave_up_at IS NOT NULL OR e.wrong_attempts > 0)
+                  UNION ALL
+                  SELECT i.completed_at AS ts
+                  FROM daily_plan_hanging_exercises d
+                  JOIN daily_plan_items i ON i.user_id = d.user_id AND i.plan_date = d.plan_date AND i.puzzle_id = d.id AND i.kind = 'hanging'
+                  WHERE d.user_id = gmp.user_id AND d.source_puzzle_id = gmp.puzzle_id
+                    AND i.completed_at IS NOT NULL AND i.result = 'failed'
+                ) missed3
+              ), 0) DESC,
+              RANDOM()
             LIMIT 20`,
-      args: [userId, runId],
+      args: [userId, userId, userId, userId, userId, runId],
     });
     for (const row of res.rows) {
       const fen = String(row.fen_before);
