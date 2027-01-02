@@ -23,6 +23,7 @@ const SETTINGS_ROWS: { key: keyof DailyPlanSettings; label: string; help: string
   { key: 'calculation', label: 'Full calculation', help: 'Puzzles with the complete-calculation timer.' },
   { key: 'blind', label: 'Blind tactics', help: 'Game-backed puzzles with hidden moves.' },
   { key: 'hanging', label: 'Hanging pieces', help: 'Exercises to spot and punish hanging pieces.' },
+  { key: 'analyzedBlunders', label: 'Blunder prevention', help: 'Analyzed-game mistake/blunder quiz items.' },
 ];
 
 const ENDGAME_FAMILY_GROUPS = [3, 4, 5, 6, 7].map(pieceCount => ({

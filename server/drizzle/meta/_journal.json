@@ -155,6 +155,13 @@
       "when": 1798624806000,
       "tag": "0021_remove_daily_openings",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798624807000,
+      "tag": "0022_daily_plan_analyzed_blunders_count",
+      "breakpoints": true
     }
   ]
 }
