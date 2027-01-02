@@ -7,6 +7,7 @@ import type { Db } from '../db.ts';
 import { generateEndgameChallenge, type EndgameProbe } from '../endgameGenerator.ts';
 import { optimalTraineeMoveCount } from '../endgameLine.ts';
 import { getEndgameChallenge, saveEndgameChallenge } from '../endgameRepository.ts';
+import { lockDailyPlanItems, nextDailyPlanPosition } from './itemPositions.ts';
 
 function weekKey(planDate: string): string {
   const date = new Date(`${planDate}T00:00:00.000Z`);
@@ -110,6 +111,7 @@ export async function ensureDailyPlanEndgame(
 
   const tx = await db.transaction('write');
   try {
+    await lockDailyPlanItems(tx, userId, planDate);
     const existing = await tx.execute({
       sql: `SELECT 1 FROM daily_plan_items
             WHERE user_id = ? AND plan_date = ? AND kind = 'endgame' AND puzzle_id = ?`,
@@ -119,19 +121,15 @@ export async function ensureDailyPlanEndgame(
       await tx.commit();
       return { changed: false };
     }
-    const position = await tx.execute({
-      sql: `SELECT COALESCE(MAX(position), -1) + 1 AS next_position
-            FROM daily_plan_items WHERE user_id = ? AND plan_date = ?`,
-      args: [userId, planDate],
-    });
-    await tx.execute({
+    const position = await nextDailyPlanPosition(tx, userId, planDate);
+    const inserted = await tx.execute({
       sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
             VALUES (?, ?, ?, 'endgame', ?)
             ON CONFLICT DO NOTHING`,
-      args: [userId, planDate, Number(position.rows[0]?.next_position ?? 0), active.challenge.challengeId],
+      args: [userId, planDate, position, active.challenge.challengeId],
     });
     await tx.commit();
-    return { changed: true };
+    return { changed: inserted.rowsAffected > 0 };
   } catch (error) {
     await tx.rollback();
     throw error;
@@ -193,7 +191,8 @@ export async function resetUnattemptedWeeklyEndgame(
       sql: `SELECT s.challenge_id, c.material_family, c.side_to_train, c.objective
             FROM daily_plan_weekly_endgame s
             JOIN endgame_challenges c ON c.challenge_id = s.challenge_id
-            WHERE s.user_id = ? AND s.completed_at IS NULL`,
+            WHERE s.user_id = ? AND s.completed_at IS NULL
+            FOR UPDATE OF s`,
       args: [userId],
     });
     const row = active.rows[0];
@@ -217,6 +216,17 @@ export async function resetUnattemptedWeeklyEndgame(
       await tx.commit();
       return;
     }
+    await tx.execute({
+      sql: `SELECT plan_date FROM daily_plans
+            WHERE user_id = ? AND EXISTS (
+              SELECT 1 FROM daily_plan_items i
+              WHERE i.user_id = daily_plans.user_id AND i.plan_date = daily_plans.plan_date
+                AND i.kind = 'endgame' AND i.puzzle_id = ? AND i.completed_at IS NULL
+            )
+            ORDER BY plan_date
+            FOR UPDATE`,
+      args: [userId, row.challenge_id],
+    });
     await tx.execute({
       sql: `DELETE FROM daily_plan_items
             WHERE user_id = ? AND kind = 'endgame' AND puzzle_id = ? AND completed_at IS NULL`,

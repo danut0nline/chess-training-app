@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { Chess } from 'chess.js';
 import { createApp } from '../app.ts';
 import { loadConfig } from '../config.ts';
-import { createTestDb } from './helpers/testDb.ts';
-import type { Db } from '../db.ts';
+import { createTestDb, testDbUrl } from './helpers/testDb.ts';
+import { closeDb, createDb, type Db } from '../db.ts';
 import { createSession } from '../sessions.ts';
 import type { DailyPlan, DailyPlanNext, DailyPlanSummary } from '../../shared/dailyPlan.ts';
 import type { HangingAnswer, HangingExerciseType } from '../../shared/hanging.ts';
@@ -268,7 +268,7 @@ const setup = async (opts: { puzzles?: number; inBand?: number } = {}) => {
     headers: { Cookie: stateCookie },
   });
   const cookie = cookieOf(callback);
-  return { app, db, state, cookie };
+  return { app, db, state, cookie, config, fetchMock };
 };
 
 const authed = (cookie: string, init: RequestInit = {}): RequestInit => {
@@ -911,6 +911,101 @@ describe('daily plan api', () => {
     expect(
       plan.items.filter(item => item.kind === 'blind').every(item => !/^p([1-9]|10)$/.test(item.puzzleId)),
     ).toBe(true);
+  });
+
+  it('appends plan sections after position gaps without colliding', async () => {
+    const { app, db, cookie } = await setup();
+    const now = Date.now();
+    await db.execute({
+      sql: `UPDATE daily_plan_settings
+            SET review_count = 0, review_mistakes_count = 0, rating_count = 0,
+                calculation_count = 0, blind_count = 1, hanging_count = 1
+            WHERE user_id = 'alice'`,
+    });
+    await db.execute({
+      sql: `INSERT INTO daily_plans
+            (user_id, plan_date, puzzle_rating, rating_min, rating_max, created_at, updated_at)
+            VALUES ('alice', ?, 1500, 1400, 1600, ?, ?)`,
+      args: [DATE, now, now],
+    });
+    await db.batch(
+      [
+        {
+          sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
+                VALUES ('alice', ?, 0, 'rating', 'p1')`,
+          args: [DATE],
+        },
+        {
+          sql: `INSERT INTO daily_plan_items (user_id, plan_date, position, kind, puzzle_id)
+                VALUES ('alice', ?, 2, 'calculation', 'p2')`,
+          args: [DATE],
+        },
+      ],
+      'write',
+    );
+
+    const plan = await getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+    expect(plan.randomError).toBeUndefined();
+    expect(plan.counts).toMatchObject({
+      total: 4,
+      rating: { total: 1 },
+      calculation: { total: 1 },
+      blind: { total: 1 },
+      hanging: { total: 1 },
+    });
+    expect(plan.items.map(item => item.position)).toEqual([0, 1, 2, 3]);
+  });
+
+  it('serializes concurrent plan generation across separate database connections', async () => {
+    const { app, db, config, fetchMock, cookie } = await setup();
+    const secondDb = createDb(testDbUrl(db));
+    const secondApp = createApp({ db: secondDb, config, fetch: fetchMock as unknown as typeof fetch });
+    const baseImpl = vi.mocked(fetchPuzzleBatch).getMockImplementation()!;
+    const gate = deferred();
+    const bothFetching = deferred();
+    let batchCalls = 0;
+    vi.mocked(fetchPuzzleBatch).mockImplementation(async (...args) => {
+      batchCalls++;
+      if (batchCalls === 2) bothFetching.resolve();
+      await gate.promise;
+      return baseImpl(...args);
+    });
+    try {
+      const firstPromise = getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`);
+      const secondPromise = getJson<DailyPlan>(secondApp, cookie, `/api/daily-plan/overview?date=${DATE}`);
+      await withTimeout(bothFetching.promise, 5000);
+      gate.resolve();
+      const [first, second] = await Promise.all([firstPromise, secondPromise]);
+      for (const plan of [first, second]) {
+        expect(plan.randomError).toBeUndefined();
+        expect(plan.needsReconnect).toBe(false);
+      }
+      const stored = await db.execute({
+        sql: `SELECT position FROM daily_plan_items
+              WHERE user_id = 'alice' AND plan_date = ? ORDER BY position`,
+        args: [DATE],
+      });
+      expect(stored.rows.map(row => Number(row.position))).toEqual(
+        Array.from({ length: 20 }, (_, index) => index),
+      );
+      const [reloadedFirst, reloadedSecond] = await Promise.all([
+        getJson<DailyPlan>(app, cookie, `/api/daily-plan/overview?date=${DATE}`),
+        getJson<DailyPlan>(secondApp, cookie, `/api/daily-plan/overview?date=${DATE}`),
+      ]);
+      for (const plan of [reloadedFirst, reloadedSecond]) {
+        expect(plan.counts).toMatchObject({
+          total: 20,
+          rating: { total: 5 },
+          calculation: { total: 5 },
+          blind: { total: 5 },
+          hanging: { total: 5 },
+        });
+      }
+    } finally {
+      gate.resolve();
+      vi.mocked(fetchPuzzleBatch).mockImplementation(baseImpl);
+      await closeDb(secondDb);
+    }
   });
 
   it('reports an error when too few random puzzles exist in the library', async () => {
