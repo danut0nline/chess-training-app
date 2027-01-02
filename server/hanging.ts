@@ -2,6 +2,7 @@
 // their answers; the server validates every submission and keeps the score.
 import { Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
+import { Chess } from 'chess.js';
 import type { Row } from './db.ts';
 import type { Db } from './db.ts';
 import type { Config } from './config.ts';
@@ -28,13 +29,21 @@ import type {
   HangingTypeMetrics,
 } from '../shared/hanging.ts';
 
-const EXERCISE_TYPES: HangingExerciseType[] = ['oneMoveBlunder', 'variationBlunder', 'loosePieces'];
+const EXERCISE_TYPES: HangingExerciseType[] = [
+  'oneMoveBlunder',
+  'variationBlunder',
+  'loosePieces',
+  'analyzedBlunder',
+];
 // Store the activity in the existing text mode column; old timed/untimed rows keep the default pattern.
 const BLUNDER_PREVENTION_MODE: HangingActivity = 'blunder-prevention';
 const UCI_MOVE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 const SQUARE = /^[a-h][1-8]$/;
 
-type ParsedAnswer = { kind: 'moves'; moves: string[] } | { kind: 'squares'; squares: string[] };
+type ParsedAnswer =
+  | { kind: 'moves'; moves: string[] }
+  | { kind: 'squares'; squares: string[] }
+  | { kind: 'choice'; uci: string };
 
 const parseMode = (value: unknown): HangingMode | undefined =>
   value === 'timed' || value === 'untimed' ? value : undefined;
@@ -76,7 +85,12 @@ const parseAnswer = (value: unknown): ParsedAnswer | { error: string } => {
     if (new Set(squares).size !== squares.length) return { error: 'squares must be unique' };
     return { kind: 'squares', squares: squares as string[] };
   }
-  return { error: 'answer must be moves or squares' };
+  if (answer.kind === 'choice') {
+    const uci = answer.uci;
+    if (typeof uci !== 'string' || !UCI_MOVE.test(uci)) return { error: 'choice must be a UCI move' };
+    return { kind: 'choice', uci };
+  }
+  return { error: 'answer must be moves, squares, or choice' };
 };
 
 export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetch }): Hono<Env> {
@@ -182,6 +196,83 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
   const mapRun = async (userId: string, row: Row): Promise<HangingRun> =>
     mapRunFrom(row, (await typeStatsFor(userId, [String(row.id)])).get(String(row.id)));
 
+  const bestMoveSan = (fen: string, uci: string): string | undefined => {
+    try {
+      const chess = new Chess(fen);
+      const move = chess.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        ...(uci.length > 4 ? { promotion: uci[4] } : {}),
+      });
+      return move?.san;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const generateAnalyzedBlunderExercise = async (
+    userId: string,
+    runId: string,
+  ): Promise<
+    | {
+        type: HangingExerciseType;
+        fen: string;
+        payload: HangingPrompt;
+        answer: HangingAnswer;
+        sourcePuzzleId: string;
+      }
+    | undefined
+  > => {
+    const res = await db.execute({
+      sql: `SELECT gmp.puzzle_id, gmp.fen_before, gmp.played_san, gmp.played_uci, gmp.best_uci, gmp.classification
+            FROM game_mistake_puzzles gmp
+            WHERE gmp.user_id = ?
+              AND gmp.classification IN ('mistake', 'blunder')
+              AND gmp.best_uci IS NOT NULL
+              AND gmp.played_uci IS NOT NULL
+              AND gmp.fen_before IS NOT NULL
+              AND gmp.played_uci <> gmp.best_uci
+              AND NOT EXISTS (
+                SELECT 1 FROM hanging_exercises e
+                WHERE e.run_id = ? AND e.source_puzzle_id = gmp.puzzle_id
+              )
+            ORDER BY RANDOM()
+            LIMIT 20`,
+      args: [userId, runId],
+    });
+    for (const row of res.rows) {
+      const fen = String(row.fen_before);
+      const playedUci = String(row.played_uci);
+      const bestUci = String(row.best_uci);
+      const playedSan = String(row.played_san);
+      const classification = String(row.classification) === 'mistake' ? 'mistake' : 'blunder';
+      const correctSan = bestMoveSan(fen, bestUci);
+      if (!correctSan) continue;
+      // Also validate played move is legal in this FEN (defensive).
+      const playedOk = bestMoveSan(fen, playedUci);
+      if (!playedOk) continue;
+      const choices = [
+        { uci: playedUci, san: playedSan || playedOk },
+        { uci: bestUci, san: correctSan },
+      ];
+      // Shuffle choices so correct answer position is not predictable.
+      if (Math.random() < 0.5) choices.reverse();
+      return {
+        type: 'analyzedBlunder',
+        fen,
+        payload: {
+          kind: 'analyzedBlunder',
+          choices,
+          playedUci,
+          classification,
+        },
+        answer: { kind: 'choice', uci: bestUci },
+        sourcePuzzleId: String(row.puzzle_id),
+      };
+    }
+    return undefined;
+  };
+
   // Creates and persists the next exercise of the run's pattern. Returns
   // undefined when no exercise could be generated from the puzzle library.
   const serveNext = async (userId: string, run: Row): Promise<HangingExercise | undefined> => {
@@ -193,22 +284,51 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
       args: [runId, userId],
     });
     const position = Number(countRes.rows[0]?.n ?? 0) + 1;
-    const type =
-      String(run.mode) === BLUNDER_PREVENTION_MODE
-        ? 'oneMoveBlunder'
-        : HANG_PATTERN[(position - 1) % HANG_PATTERN.length];
-    let desiredPlies: number | undefined;
-    if (type === 'variationBlunder') {
-      const solvedRes = await db.execute({
-        sql: `SELECT COUNT(*) AS n FROM hanging_exercises e
-              JOIN hanging_runs r ON r.id = e.run_id
-              WHERE e.run_id = ? AND r.user_id = ?
-                AND e.type = 'variationBlunder' AND e.solved_at IS NOT NULL`,
-        args: [runId, userId],
-      });
-      desiredPlies = Math.min(7, 3 + 2 * Math.floor(Number(solvedRes.rows[0]?.n ?? 0) / 3));
+    const blunderPrevention = String(run.mode) === BLUNDER_PREVENTION_MODE;
+    const type = blunderPrevention ? 'analyzedBlunder' : HANG_PATTERN[(position - 1) % HANG_PATTERN.length];
+
+    let generated:
+      | {
+          type: HangingExerciseType;
+          fen: string;
+          payload: HangingPrompt;
+          answer: HangingAnswer;
+          puzzleRating?: number;
+          puzzleDeviation?: number;
+          sourcePuzzleId?: string;
+          sourcePuzzlePayload?: Parameters<typeof encodePuzzlePayload>[0];
+        }
+      | undefined;
+
+    if (blunderPrevention) {
+      generated = await generateAnalyzedBlunderExercise(userId, runId);
+    } else {
+      let desiredPlies: number | undefined;
+      if (type === 'variationBlunder') {
+        const solvedRes = await db.execute({
+          sql: `SELECT COUNT(*) AS n FROM hanging_exercises e
+                JOIN hanging_runs r ON r.id = e.run_id
+                WHERE e.run_id = ? AND r.user_id = ?
+                  AND e.type = 'variationBlunder' AND e.solved_at IS NOT NULL`,
+          args: [runId, userId],
+        });
+        desiredPlies = Math.min(7, 3 + 2 * Math.floor(Number(solvedRes.rows[0]?.n ?? 0) / 3));
+      }
+      const puzzleGenerated = await generateExercise(db, config, userId, fetchImpl, type, desiredPlies, 10);
+      if (puzzleGenerated) {
+        generated = {
+          type: puzzleGenerated.type,
+          fen: puzzleGenerated.fen,
+          payload: puzzleGenerated.payload,
+          answer: puzzleGenerated.answer,
+          puzzleRating: puzzleGenerated.puzzleRating,
+          puzzleDeviation: puzzleGenerated.puzzleDeviation,
+          sourcePuzzleId: puzzleGenerated.sourcePuzzleId,
+          sourcePuzzlePayload: puzzleGenerated.sourcePuzzlePayload,
+        };
+      }
     }
-    const generated = await generateExercise(db, config, userId, fetchImpl, type, desiredPlies, 10);
+
     if (!generated) return undefined;
     const id = randomUUID();
     await db.execute({
@@ -225,8 +345,8 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
         JSON.stringify(generated.answer),
         generated.puzzleRating ?? 1500,
         generated.puzzleDeviation ?? 0,
-        generated.sourcePuzzleId,
-        encodePuzzlePayload(generated.sourcePuzzlePayload),
+        generated.sourcePuzzleId ?? null,
+        generated.sourcePuzzlePayload ? encodePuzzlePayload(generated.sourcePuzzlePayload) : null,
         Date.now(),
       ],
     });
@@ -281,7 +401,15 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
         sql: 'DELETE FROM hanging_runs WHERE id = ? AND user_id = ?',
         args: [id, userId],
       });
-      return c.json({ error: 'No exercise could be generated. Is the puzzle library imported?' }, 503);
+      return c.json(
+        {
+          error:
+            storedMode === BLUNDER_PREVENTION_MODE
+              ? 'No analyzed-game mistakes or blunders found yet. Analyze games to generate them.'
+              : 'No exercise could be generated. Is the puzzle library imported?',
+        },
+        503,
+      );
     }
     return c.json({ run: await mapRun(userId, run), exercise } satisfies HangingStartResult, 201);
   });
@@ -349,8 +477,8 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
     });
     const exercise = exerciseRes.rows[0];
     if (!exercise) return c.json({ error: 'Not found' }, 404);
-    if (blunderPrevention && String(exercise.type) !== 'oneMoveBlunder')
-      return c.json({ error: 'Blunder prevention requires a one-move exercise' }, 409);
+    if (blunderPrevention && !['oneMoveBlunder', 'analyzedBlunder'].includes(String(exercise.type)))
+      return c.json({ error: 'Blunder prevention requires a supported exercise type' }, 409);
     if (exercise.solved_at != null || exercise.gave_up_at != null)
       return c.json({ error: 'Exercise already finished' }, 409);
     const skillType = skillTypeForHangingType(String(exercise.type));

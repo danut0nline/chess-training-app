@@ -54,7 +54,7 @@ export const skillTypeForWoodpeckerMode = (mode: string): RatingSkillType | unde
   mode === 'normal' ? 'normalTactics' : mode === 'completeCalculation' ? 'fullCalculation' : undefined;
 
 export const skillTypeForHangingType = (type: string): RatingSkillType | undefined =>
-  type === 'oneMoveBlunder'
+  type === 'oneMoveBlunder' || type === 'analyzedBlunder'
     ? 'hangingAfterMove'
     : type === 'variationBlunder'
       ? 'hangingAfterVariation'

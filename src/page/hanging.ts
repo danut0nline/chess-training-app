@@ -81,7 +81,7 @@ export class HangingPage {
         h(
           'p.lead',
           this.blunderPrevention
-            ? 'Test a candidate move, then find the opponent’s strongest reply that wins hanging material.'
+            ? 'Review mistakes from your analyzed games. For each position, pick the best move instead of the move that was played.'
             : 'Spot hanging and undefended pieces. Solve each position by finding the tactic or marking unsafe pieces.',
         ),
         h(

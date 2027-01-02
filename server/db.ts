@@ -218,7 +218,7 @@ const backfillRatingSkillTypes = async (db: Db): Promise<void> => {
                   WHERE a.id = app_rating_events.id AND a.user_id = app_rating_events.user_id) = 'blind'
               THEN 'blindTactics'
             WHEN (SELECT type FROM daily_plan_hanging_exercises h
-                  WHERE h.id = app_rating_events.id AND h.user_id = app_rating_events.user_id) = 'oneMoveBlunder'
+                  WHERE h.id = app_rating_events.id AND h.user_id = app_rating_events.user_id) IN ('oneMoveBlunder', 'analyzedBlunder')
               THEN 'hangingAfterMove'
             WHEN (SELECT type FROM daily_plan_hanging_exercises h
                   WHERE h.id = app_rating_events.id AND h.user_id = app_rating_events.user_id) = 'variationBlunder'
@@ -237,7 +237,7 @@ const backfillRatingSkillTypes = async (db: Db): Promise<void> => {
                          WHERE a.id = app_rating_events.id AND a.user_id = app_rating_events.user_id)
               OR EXISTS (SELECT 1 FROM daily_plan_hanging_exercises h
                          WHERE h.id = app_rating_events.id AND h.user_id = app_rating_events.user_id
-                           AND h.type IN ('oneMoveBlunder', 'variationBlunder', 'loosePieces'))
+                           AND h.type IN ('oneMoveBlunder', 'variationBlunder', 'loosePieces', 'analyzedBlunder'))
             )`,
   });
   await db.execute({
@@ -299,6 +299,7 @@ const backfillRatingSkillTypes = async (db: Db): Promise<void> => {
             WHERE e.id = app_rating_events.id
           )
             WHEN 'oneMoveBlunder' THEN 'hangingAfterMove'
+            WHEN 'analyzedBlunder' THEN 'hangingAfterMove'
             WHEN 'variationBlunder' THEN 'hangingAfterVariation'
             WHEN 'loosePieces' THEN 'undefendedPieces'
             ELSE skill_type
@@ -308,7 +309,7 @@ const backfillRatingSkillTypes = async (db: Db): Promise<void> => {
               SELECT 1 FROM hanging_exercises e
               JOIN hanging_runs r ON r.id = e.run_id AND r.user_id = app_rating_events.user_id
               WHERE e.id = app_rating_events.id
-                AND e.type IN ('oneMoveBlunder', 'variationBlunder', 'loosePieces')
+                AND e.type IN ('oneMoveBlunder', 'variationBlunder', 'loosePieces', 'analyzedBlunder')
             )`,
   });
 };

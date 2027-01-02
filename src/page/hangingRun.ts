@@ -74,6 +74,8 @@ export class HangingRunPage extends BoardSettingsCore {
   revealTimer?: number;
   pendingNextExercise?: HangingExercise;
   pendingFinish = false;
+  selectedChoiceUci?: string;
+  correctChoiceUci?: string;
 
   constructor(app: App, runId: string, blunderPrevention = false) {
     super();
@@ -150,6 +152,8 @@ export class HangingRunPage extends BoardSettingsCore {
     this.revealText = undefined;
     this.pendingNextExercise = undefined;
     this.pendingFinish = false;
+    this.selectedChoiceUci = undefined;
+    this.correctChoiceUci = undefined;
     this.syncBoard();
     if (this.run?.status === 'active' && this.run.mode === 'timed' && !this.timer) this.startTimer();
   };
@@ -211,6 +215,14 @@ export class HangingRunPage extends BoardSettingsCore {
         draggable: { enabled: true, showGhost: true },
       };
     }
+    if (ex.type === 'analyzedBlunder') {
+      return {
+        ...base,
+        movable: { free: false, color: undefined, dests: new Map() },
+        draggable: { enabled: false },
+        selectable: { enabled: false },
+      };
+    }
     return {
       ...base,
       movable: { free: false, color: undefined, dests: new Map() },
@@ -237,6 +249,8 @@ export class HangingRunPage extends BoardSettingsCore {
   hintText = (): string | undefined => {
     const ex = this.exercise;
     if (!ex) return undefined;
+    if (ex.type === 'analyzedBlunder')
+      return 'One choice was played in the game. The other is the best move. Pick the best move.';
     if (ex.type === 'oneMoveBlunder')
       return this.step === 'first'
         ? this.blunderPrevention
@@ -254,6 +268,17 @@ export class HangingRunPage extends BoardSettingsCore {
   solutionText = (answer?: HangingAnswer): string => {
     const ex = this.exercise;
     if (!ex) return 'Solution shown.';
+    if (ex.type === 'analyzedBlunder') {
+      const correctUci = answer?.kind === 'choice' ? answer.uci : undefined;
+      const prompt = ex.prompt.kind === 'analyzedBlunder' ? ex.prompt : undefined;
+      const correct = prompt?.choices.find(choice => choice.uci === correctUci);
+      const played = prompt?.choices.find(choice => choice.uci === prompt.playedUci);
+      const correctLabel = correct ? correct.san : correctUci;
+      const playedLabel = played ? played.san : prompt?.playedUci;
+      if (correctLabel && playedLabel && correctLabel !== playedLabel)
+        return `Best move: ${correctLabel}. Played in game: ${playedLabel}.`;
+      return correctLabel ? `Best move: ${correctLabel}.` : 'Solution shown.';
+    }
     if (ex.type === 'oneMoveBlunder') {
       const ref = answer?.kind === 'moves' ? answer.moves[1] : undefined;
       return ref
@@ -290,6 +315,10 @@ export class HangingRunPage extends BoardSettingsCore {
   applyRevealToBoard = (answer?: HangingAnswer) => {
     const ex = this.exercise;
     if (!ex) return;
+    if (ex.type === 'analyzedBlunder') {
+      this.syncBoard();
+      return;
+    }
     if (ex.type === 'oneMoveBlunder') {
       if (answer?.kind === 'moves' && answer.moves[1]) {
         const ref = answer.moves[1];
@@ -419,7 +448,8 @@ export class HangingRunPage extends BoardSettingsCore {
 
   onSelectSquare = (key: Key) => {
     const ex = this.exercise;
-    if (!ex || ex.type === 'oneMoveBlunder' || this.busy || this.revealText) return;
+    if (!ex || ex.type === 'oneMoveBlunder' || ex.type === 'analyzedBlunder' || this.busy || this.revealText)
+      return;
     const index = this.marks.indexOf(key);
     if (index >= 0) this.marks.splice(index, 1);
     else {
@@ -462,6 +492,7 @@ export class HangingRunPage extends BoardSettingsCore {
   submitAnswer = async (answer: HangingAnswer) => {
     const ex = this.exercise;
     if (!ex || this.busy || this.revealText) return;
+    if (answer.kind === 'choice') this.selectedChoiceUci = answer.uci;
     this.busy = true;
     this.error = undefined;
     this.redraw();
@@ -475,9 +506,15 @@ export class HangingRunPage extends BoardSettingsCore {
       if (result.correct) {
         this.streak += 1;
         playBoardSound('success');
+        if (answer.kind === 'choice') this.correctChoiceUci = answer.uci;
         this.feedback = {
           kind: 'success',
-          text: this.blunderPrevention ? 'Correct: this reply wins the hanging material.' : 'Correct!',
+          text:
+            ex.type === 'analyzedBlunder'
+              ? 'Correct — that was the best move.'
+              : this.blunderPrevention
+                ? 'Correct: this reply wins the hanging material.'
+                : 'Correct!',
         };
         this.revealSolution(
           this.solutionText(answer),
@@ -491,10 +528,14 @@ export class HangingRunPage extends BoardSettingsCore {
       playBoardSound('wrong');
       if (result.reveal) {
         this.streak = 0;
+        if (result.answer?.kind === 'choice') this.correctChoiceUci = result.answer.uci;
         if (this.blunderPrevention) {
           this.feedback = {
             kind: 'danger',
-            text: "No correct reply this time. Here's the move that wins the hanging material.",
+            text:
+              ex.type === 'analyzedBlunder'
+                ? "Not quite. Here's the best move."
+                : "No correct reply this time. Here's the move that wins the hanging material.",
           };
         }
         this.revealSolution(
@@ -532,6 +573,8 @@ export class HangingRunPage extends BoardSettingsCore {
       this.step = 'reply';
       this.lastMove = undefined;
       this.syncBoard();
+    } else if (ex.type === 'analyzedBlunder') {
+      this.feedback = { kind: 'danger', text: `${count}${tail}` };
     } else {
       this.feedback = { kind: 'danger', text: `${count}${tail}` };
       this.syncShapes();
@@ -901,6 +944,12 @@ export class HangingRunPage extends BoardSettingsCore {
     const ex = this.exercise;
     if (!ex) return undefined;
     const prompt = ex.prompt;
+    if (prompt.kind === 'analyzedBlunder')
+      return h('div.mb-2', [
+        h('p.mb-2', 'One of these moves was played in your game. The other is the best move.'),
+        h('p.fw-semibold.mb-2', 'Which move is correct?'),
+        this.renderChoiceButtons(prompt.choices),
+      ]);
     if (prompt.kind === 'oneMoveBlunder')
       return this.blunderPrevention
         ? h('p.mb-2', [
@@ -924,6 +973,50 @@ export class HangingRunPage extends BoardSettingsCore {
         ]),
       ]);
     return h('p.mb-2', [`Click every ${colorLabel(prompt.color)} piece (not a pawn) that is undefended.`]);
+  };
+
+  renderChoiceButtons = (choices: { uci: string; san: string }[]) => {
+    const answered = !!this.revealText || this.busy;
+    return h(
+      'div.d-grid.gap-2',
+      choices.map(choice => {
+        const selected = this.selectedChoiceUci === choice.uci;
+        const correct = this.correctChoiceUci === choice.uci;
+        const revealed = !!this.revealText;
+        const showCorrect = revealed && correct;
+        const showWrong = revealed && selected && !correct;
+        const cls = showCorrect
+          ? 'btn-success'
+          : showWrong
+            ? 'btn-danger'
+            : selected && !revealed
+              ? 'btn-primary'
+              : 'btn-outline-primary';
+        return h(
+          'button.btn.btn-lg.text-start',
+          {
+            key: choice.uci,
+            class: { [cls]: true },
+            attrs: {
+              type: 'button',
+              ...(answered ? { disabled: 'disabled' } : {}),
+              'data-choice-uci': choice.uci,
+            },
+            on: {
+              click: () => {
+                if (this.busy || this.revealText) return;
+                void this.submitAnswer({ kind: 'choice', uci: choice.uci });
+              },
+            },
+          },
+          [
+            h('span.fw-semibold', choice.san),
+            showCorrect ? h('span.ms-2.small', '(best move)') : undefined,
+            showWrong ? h('span.ms-2.small', '(your choice)') : undefined,
+          ],
+        );
+      }),
+    );
   };
 
   renderMarks = () => {

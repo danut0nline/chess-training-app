@@ -1,7 +1,7 @@
 // DTOs shared between the Hono backend and the Snabbdom frontend for the
 // "Don't hang your pieces" drill.
 
-export type HangingExerciseType = 'oneMoveBlunder' | 'variationBlunder' | 'loosePieces';
+export type HangingExerciseType = 'oneMoveBlunder' | 'variationBlunder' | 'loosePieces' | 'analyzedBlunder';
 export type HangingMode = 'timed' | 'untimed';
 export type HangingActivity = 'blunder-prevention';
 export type HangingStatus = 'active' | 'finished';
@@ -15,6 +15,7 @@ export const HANG_POINTS: Record<HangingExerciseType, number> = {
   oneMoveBlunder: 1,
   variationBlunder: 2,
   loosePieces: 1,
+  analyzedBlunder: 1,
 };
 
 /** Wrong attempts allowed before the solution is revealed and the exercise is skipped. */
@@ -33,6 +34,7 @@ export const HANG_EXERCISE_LABELS: Record<HangingExerciseType, string> = {
   oneMoveBlunder: 'Hanging piece after your move',
   variationBlunder: 'Hanging piece after a variation',
   loosePieces: 'Undefended pieces',
+  analyzedBlunder: 'Game blunder',
 };
 
 export interface HangingModeOption {
@@ -65,7 +67,14 @@ export type HangingPrompt =
   // `winningColor` by selecting its start and end square.
   | { kind: 'variationBlunder'; lineSan: string[]; winningColor: HangingColor }
   // Mark every undefended non-pawn piece of `color`.
-  | { kind: 'loosePieces'; color: HangingColor };
+  | { kind: 'loosePieces'; color: HangingColor }
+  // Pick the correct move from two analyzed-game choices (played vs best).
+  | {
+      kind: 'analyzedBlunder';
+      choices: { uci: string; san: string }[];
+      playedUci: string;
+      classification: 'mistake' | 'blunder';
+    };
 
 export interface HangingExercise {
   id: string;
@@ -137,8 +146,12 @@ export interface HangingStartResult {
  * - `moves`: T1 only, `[blunderUci, refutationUci]` in the order played.
  * - `squares`: T2 (exactly the start and end square) or T3 (every marked
  *   square) as an unordered set.
+ * - `choice`: analyzed-game blunder prevention, selected move UCI.
  */
-export type HangingAnswer = { kind: 'moves'; moves: string[] } | { kind: 'squares'; squares: string[] };
+export type HangingAnswer =
+  | { kind: 'moves'; moves: string[] }
+  | { kind: 'squares'; squares: string[] }
+  | { kind: 'choice'; uci: string };
 
 export interface HangingAnswerInput {
   exerciseId: string;
