@@ -163,6 +163,16 @@ export class ReviewRunPage extends PuzzleRunCore {
           'Analyze on Lichess',
         )
       : undefined;
+    if (this.phase === 'playing' && !this.attemptSent)
+      return h('div.d-flex.flex-wrap.gap-2', [
+        h('button.btn.btn-outline-danger', { on: { click: this.giveUpPuzzle } }, 'Give up'),
+        h(
+          'button.btn.btn-outline-secondary',
+          { attrs: { type: 'button' }, on: { click: this.showPlans } },
+          'Show plans',
+        ),
+        analyze,
+      ]);
     if (this.phase === 'choice') {
       return h('div.d-flex.flex-wrap.gap-2', [
         h('button.btn.btn-warning', { on: { click: this.retry } }, 'Retry'),

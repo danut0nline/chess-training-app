@@ -28,6 +28,9 @@ import {
 import { positionHint } from '../puzzle/positionHint';
 import { BlindSquareControls } from '../view/blindSquareControls';
 import { syncAttemptExtras } from './attemptSync';
+import { StockfishEngine, STOCKFISH_NAME } from '../chesscom/engine';
+import { buildPlans } from '../../shared/positionPlans';
+import type { PositionPlan } from '../../shared/positionPlans';
 
 export type RunPhase = 'playing' | 'choice' | 'practice' | 'solution';
 
@@ -89,6 +92,12 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   error?: string;
   isActive = true;
   private boardTransitionTimer?: ReturnType<typeof setTimeout>;
+  plans?: PositionPlan[];
+  plansLoading = false;
+  plansError?: string;
+  selectedPlan = 0;
+  private plansEngine?: StockfishEngine;
+  private plansRequestId = 0;
   private boardTransitionActive = false;
   private boardPositionOverride?: string;
   private boardLastMoveOverride?: [Key, Key];
@@ -128,6 +137,17 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.clearBoardTransition(false);
     this.stopTimer();
     this.stopBoardResize();
+    this.clearPlans();
+  };
+
+  protected clearPlans = () => {
+    this.plansRequestId++;
+    this.plansEngine?.destroy();
+    this.plansEngine = undefined;
+    this.plans = undefined;
+    this.plansLoading = false;
+    this.plansError = undefined;
+    this.selectedPlan = 0;
   };
 
   private stopSolutionPlayback = () => {
@@ -255,6 +275,21 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
   };
 
   private hasHangingPuzzle = (): boolean => this.isHangingPuzzle();
+
+  protected hasPlans = (): boolean =>
+    Boolean(this.plans?.length) || this.plansLoading || Boolean(this.plansError);
+
+  protected activePlanShapes = (): DrawShape[] => {
+    const plan = this.plans?.[this.selectedPlan];
+    if (!plan) return [];
+    return plan.arrows.map(a => ({ orig: a.orig as Key, dest: a.dest as Key, brush: a.brush }));
+  };
+
+  selectPlan = (index: number) => {
+    this.selectedPlan = index;
+    this.redraw();
+    this.syncBoard();
+  };
 
   private canDrawOnBoard = (): boolean =>
     Boolean(
@@ -748,6 +783,8 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
       (frozen ? this.blindFrozenFen! : this.isBlind() ? session.solutionFen() : session.fen());
     const canMove = this.canMoveOnBoard();
     const canDraw = this.canDrawOnBoard();
+    const planShapes = this.activePlanShapes();
+    const shapes = planShapes.length ? planShapes : this.drawnShapes;
     return {
       fen,
       orientation: this.boardOrientation ?? session.orientation(),
@@ -769,10 +806,11 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
       selectable: { enabled: true },
       events: { select: this.onBoardSelect },
       drawable: {
-        enabled: canDraw && !this.annotationMode,
-        visible: canDraw,
-        shapes: this.drawnShapes,
+        enabled: canDraw && !this.annotationMode && !planShapes.length,
+        visible: canDraw || planShapes.length > 0,
+        shapes,
         onChange: shapes => {
+          if (planShapes.length) return;
           this.drawnShapes = shapes;
         },
       },
@@ -1052,6 +1090,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     if (!puzzle || this.paused || this.phase !== 'choice') return;
     this.clearBoardTransition(false);
     this.clearInteractionState();
+    this.clearPlans();
     this.phase = 'practice';
     this.practiceSolved = false;
     this.moveDeadlineAt = undefined;
@@ -1076,6 +1115,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.stopSolutionPlayback();
     this.clearBoardTransition(false);
     this.clearInteractionState();
+    this.clearPlans();
     this.phase = 'practice';
     this.practiceSolved = false;
     this.moveDeadlineAt = undefined;
@@ -1099,6 +1139,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.stopSolutionPlayback();
     this.clearBoardTransition(false);
     this.clearInteractionState();
+    this.clearPlans();
     this.stopTimer();
     this.moveDeadlineAt = undefined;
     this.pausedMoveRemainingMs = undefined;
@@ -1118,6 +1159,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     this.stopSolutionPlayback();
     this.clearBoardTransition(false);
     this.clearInteractionState();
+    this.clearPlans();
     this.loading = true;
     this.freezeBoard();
     this.redraw();
@@ -1240,6 +1282,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     const session = this.session;
     this.stopSolutionPlayback();
     this.clearBoardTransition();
+    this.clearPlans();
     this.moveDeadlineAt = undefined;
     this.pausedMoveRemainingMs = undefined;
     this.stopTimer();
@@ -1269,6 +1312,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
 
   giveUpBlindPuzzle = async () => {
     if (!this.isBlind() || this.phase !== 'playing' || this.attemptSent || this.pendingAttempt) return;
+    this.clearPlans();
     this.phase = 'choice';
     this.feedback = {
       kind: 'danger',
@@ -1279,6 +1323,77 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     const pending = this.postAttempt('failed');
     this.pendingAttempt = pending;
     await pending;
+  };
+
+  showPlans = async () => {
+    if (
+      this.phase !== 'playing' ||
+      this.attemptSent ||
+      this.pendingAttempt ||
+      this.paused ||
+      this.attemptInFlight
+    )
+      return;
+    const session = this.session;
+    const puzzle = this.currentPuzzle();
+    if (!session || !puzzle) return;
+    const fen = this.isBlind() ? this.blindFrozenFen || session.fen() : session.fen();
+    this.stopSolutionPlayback();
+    this.clearBoardTransition(false);
+    this.clearAutoRetry();
+    this.clearInteractionState();
+    this.clearPlans();
+    this.moveDeadlineAt = undefined;
+    this.pausedMoveRemainingMs = undefined;
+    this.stopTimer();
+    this.updateTimerText();
+    this.solutionLine = undefined;
+    this.phase = 'choice';
+    this.feedback = { kind: 'danger', text: 'Saving failed attempt...' };
+    this.freezeBoard();
+    this.redraw();
+
+    const pending = this.postAttempt('failed', false);
+    this.pendingAttempt = pending;
+    const recorded = await pending;
+    if (!recorded || !this.isActive) return;
+
+    this.phase = 'solution';
+    if (this.isBlind()) {
+      this.blindRevealed = true;
+      this.boardPositionOverride = fen;
+    }
+    this.selectedPlan = 0;
+    this.plans = undefined;
+    this.plansError = undefined;
+    this.plansLoading = true;
+    this.feedback = {
+      kind: 'danger',
+      text: 'You gave up - puzzle failed. Showing engine plans (solution hidden).',
+    };
+    this.redraw();
+    this.syncBoard();
+
+    const requestId = ++this.plansRequestId;
+    const engine = new StockfishEngine(`${import.meta.env.BASE_URL}stockfish/stockfish-19-lite-single.js`);
+    this.plansEngine = engine;
+    try {
+      const lines = await engine.evaluateMultiPv(fen, 14, 3);
+      if (!this.isActive || requestId !== this.plansRequestId) return;
+      this.plans = buildPlans(fen, lines, 3);
+      if (!this.plans.length) this.plansError = 'No legal engine plans found for this position.';
+    } catch (err) {
+      if (!this.isActive || requestId !== this.plansRequestId) return;
+      this.plansError = errorMessage(err);
+    } finally {
+      engine.destroy();
+      if (this.plansEngine === engine) this.plansEngine = undefined;
+      if (this.isActive && requestId === this.plansRequestId) {
+        this.plansLoading = false;
+        this.redraw();
+        this.syncBoard();
+      }
+    }
   };
 
   // --- submission status ---------------------------------------------------
@@ -1480,6 +1595,7 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
                 : undefined,
               this.isBlind() ? this.renderBlindMoveList() : undefined,
               this.renderSolutionSection(),
+              this.renderPlansSection(),
               this.attemptInFlight
                 ? undefined
                 : this.attemptRecordingFailed
@@ -1538,6 +1654,59 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
     return h('div.alert.alert-secondary.puzzle-hint.mb-3', [
       h('strong.d-block.mb-1', 'Position details (hint)'),
       h('div.small', message),
+    ]);
+  };
+
+  protected renderPlansSection = (): VNode | undefined => {
+    if (!this.hasPlans()) return undefined;
+    const turn =
+      this.session?.fen().split(' ')[1] === 'w'
+        ? 'White'
+        : this.session?.fen().split(' ')[1] === 'b'
+          ? 'Black'
+          : 'Side';
+    return h('div.card.mt-3.puzzle-plans', [
+      h('div.card-body', [
+        h('div.d-flex.justify-content-between.align-items-center.mb-2', [
+          h('h3.h6.mb-0', `Plans for ${turn} (engine)`),
+          h('span.badge.text-bg-secondary', this.plansLoading ? 'Analyzing...' : STOCKFISH_NAME),
+        ]),
+        this.plansError ? h('div.alert.alert-warning.mb-0', this.plansError) : undefined,
+        this.plansLoading ? h('div.text-body-secondary', 'Calculating candidate plans...') : undefined,
+        this.plans?.length
+          ? h(
+              'ul.list-group.list-group-flush',
+              this.plans.map((plan, index) =>
+                h(
+                  'li.list-group-item.list-group-item-action.py-2',
+                  {
+                    class: { active: index === this.selectedPlan },
+                    attrs: { role: 'button', tabindex: '0' },
+                    on: {
+                      mouseenter: () => this.selectPlan(index),
+                      focus: () => this.selectPlan(index),
+                      click: () => this.selectPlan(index),
+                    },
+                  },
+                  [
+                    h('div.d-flex.justify-content-between.gap-2', [
+                      h('span', [h('strong', `${index + 1}. ${plan.san}`), ` ${plan.text}`]),
+                      h(
+                        'span.small',
+                        plan.mate !== null
+                          ? `M${plan.mate}`
+                          : plan.evalCp !== null
+                            ? `${plan.evalCp > 0 ? '+' : ''}${(plan.evalCp / 100).toFixed(2)}`
+                            : '',
+                      ),
+                    ]),
+                  ],
+                ),
+              ),
+            )
+          : undefined,
+        h('p.small.text-body-secondary.mb-0.mt-2', 'Plans are engine suggestions, not the puzzle solution.'),
+      ]),
     ]);
   };
 
@@ -1606,6 +1775,13 @@ export abstract class PuzzleRunCore extends BoardSettingsCore {
               'button.btn.btn-sm.btn-outline-danger',
               { attrs: { type: 'button' }, on: { click: this.giveUpBlindPuzzle } },
               'Give up',
+            )
+          : undefined,
+        this.phase === 'playing' && !this.attemptSent
+          ? h(
+              'button.btn.btn-sm.btn-outline-secondary',
+              { attrs: { type: 'button' }, on: { click: this.showPlans } },
+              'Show plans',
             )
           : undefined,
         this.renderActions(),

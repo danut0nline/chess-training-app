@@ -9,6 +9,15 @@ import { apiGet, apiPost } from '../../woodpecker/api';
 import { WoodpeckerRunPage } from '../woodpeckerRun';
 
 vi.mock('../../woodpecker/api', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
+vi.mock('../../chesscom/engine', () => {
+  class StockfishEngine {
+    evaluateMultiPv() {
+      return Promise.resolve([{ multipv: 1, cp: 30, mate: null, pv: ['h7h6', 'g2g4', 'g7g5'] }]);
+    }
+    destroy() {}
+  }
+  return { STOCKFISH_NAME: 'stockfish-19-lite-single', StockfishEngine };
+});
 
 const me: Me = { id: 'u1', username: 'User' } as Me;
 
@@ -790,6 +799,30 @@ describe('WoodpeckerRunPage', () => {
     resolveNext(secondPuzzle);
     await vi.waitFor(() => expect(page.next?.puzzle?.id).toBe('p3'));
     await vi.waitFor(() => expect(document.body.textContent).not.toContain('Loading puzzle...'));
+  });
+
+  it('shows plans on give up without revealing solution', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({ ...run, failed: 1, total: 1 });
+    await render(next);
+
+    const showPlans = [...document.querySelectorAll('button')].find(
+      b => b.textContent === 'Show plans',
+    ) as HTMLButtonElement;
+    expect(showPlans).toBeTruthy();
+    expect([...document.querySelectorAll('button')].find(b => b.textContent === 'Give up')).toBeTruthy();
+
+    showPlans.click();
+
+    await vi.waitFor(() => expect(vi.mocked(apiPost)).toHaveBeenCalled());
+    expect(vi.mocked(apiPost)).toHaveBeenCalledWith(
+      '/runs/run1/attempts',
+      expect.objectContaining({ puzzleId: 'p1', result: 'failed' }),
+    );
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Showing engine plans'));
+    expect(document.body.textContent).not.toContain('Solution:');
+    expect(document.body.textContent).toContain('Plans for');
+    expect(document.body.textContent).toContain('engine suggestions');
+    expect([...document.querySelectorAll('button')].some(b => b.textContent === 'Next puzzle')).toBe(true);
   });
 
   it('shows Lichess sync status, reconnect link and retries pending results', async () => {
