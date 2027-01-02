@@ -667,6 +667,11 @@ export class DailyPlanRunPage extends PuzzleRunCore {
     if (this.phase === 'playing' && !this.attemptSent && !this.isBlind())
       return h('div.d-flex.flex-wrap.gap-2', [
         h('button.btn.btn-outline-danger', { on: { click: this.giveUpPuzzle } }, 'Give up'),
+        h(
+          'button.btn.btn-outline-secondary',
+          { attrs: { type: 'button' }, on: { click: this.showPlans } },
+          'Show plans',
+        ),
         analyze,
       ]);
     if (this.phase === 'choice') {
