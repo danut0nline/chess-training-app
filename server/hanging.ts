@@ -11,7 +11,7 @@ import { answersMatch, parseHangType, readJsonBody } from './internal.ts';
 import { generateExercise } from './hangingExercises.ts';
 import { encodePuzzlePayload, parsePuzzlePayload, upsertPlayedPuzzle } from './lichessPuzzleBatch.ts';
 import { ratingEventKey, ratingEventStatements, skillTypeForHangingType } from './rating.ts';
-import { HANG_PATTERN, HANG_POINTS, HANG_TIME_LIMIT_MS, HANG_WRONG_LIMIT } from '../shared/hanging.ts';
+import { HANG_PATTERN, HANG_POINTS, HANG_TIME_LIMIT_MS, hangWrongLimit } from '../shared/hanging.ts';
 import type {
   HangingActivity,
   HangingAnswer,
@@ -536,8 +536,9 @@ export function hangingRoutes(deps: { db: Db; config: Config; fetch: typeof fetc
       });
       const updated = updatedRes.rows[0];
       const wrongAttempts = Number(updated?.wrong_attempts ?? 0);
+      const revealLimit = hangWrongLimit(parseHangType(exercise.type));
       const reveal =
-        wrongAttempts >= HANG_WRONG_LIMIT && updated?.solved_at == null && updated?.gave_up_at == null;
+        wrongAttempts >= revealLimit && updated?.solved_at == null && updated?.gave_up_at == null;
       if (reveal) {
         const gaveUp = await db.execute({
           sql: `UPDATE hanging_exercises SET gave_up_at = ?

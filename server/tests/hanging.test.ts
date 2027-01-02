@@ -423,24 +423,27 @@ describe('hanging api', { timeout: 30_000 }, () => {
       exerciseId: start.exercise.id,
       answer: { kind: 'choice', uci: 'a4b4' },
     });
-    expect((await jsonOf<HangingAnswerResult>(wrong)).run.status).toBe('active');
+    const wrongResult = await jsonOf<HangingAnswerResult>(wrong);
+    expect(wrongResult.correct).toBe(false);
+    expect(wrongResult.reveal).toBe(true);
+    expect(wrongResult.wrongAttempts).toBe(1);
+    expect(wrongResult.answer).toEqual({ kind: 'choice', uci: 'a5b6' });
+    expect(wrongResult.run.status).toBe('active');
+    expect(wrongResult.run.byType.find(stat => stat.type === 'analyzedBlunder')?.solved).toBe(0);
+    expect(wrongResult.nextExercise?.position).toBe(2);
+    expect(wrongResult.nextExercise?.type).toBe('analyzedBlunder');
 
-    const resumed = await getJson<HangingRunState>(app, cookie, `/api/hanging/runs/${start.run.id}`);
-    expect(resumed.run.activity).toBe('blunder-prevention');
-    expect(resumed.exercise?.type).toBe('analyzedBlunder');
-    expect(resumed.exercise?.wrongAttempts).toBe(1);
-
-    const response = await postJson(app, cookie, `/api/hanging/runs/${start.run.id}/answers`, {
-      exerciseId: start.exercise.id,
-      answer,
+    const nextPrompt = wrongResult.nextExercise!.prompt;
+    if (nextPrompt.kind !== 'analyzedBlunder') throw new Error('Expected analyzed blunder prompt');
+    const correctUci = nextPrompt.choices.find(c => c.uci !== nextPrompt.playedUci)!.uci;
+    const correct = await postJson(app, cookie, `/api/hanging/runs/${start.run.id}/answers`, {
+      exerciseId: wrongResult.nextExercise!.id,
+      answer: { kind: 'choice', uci: correctUci },
     });
-    expect(response.status).toBe(200);
-    const result = await jsonOf<HangingAnswerResult>(response);
+    expect(correct.status).toBe(200);
+    const result = await jsonOf<HangingAnswerResult>(correct);
     expect(result.correct).toBe(true);
-    expect(result.run.status).toBe('active');
     expect(result.run.byType.find(stat => stat.type === 'analyzedBlunder')?.solved).toBe(1);
-    expect(result.nextExercise?.position).toBe(2);
-    expect(result.nextExercise?.type).toBe('analyzedBlunder');
   });
 
   it('serves another analyzed blunder after a blunder-prevention reveal', async () => {
@@ -481,18 +484,16 @@ describe('hanging api', { timeout: 30_000 }, () => {
     if (prompt.kind !== 'analyzedBlunder') throw new Error('Expected analyzed blunder');
     const wrongUci = prompt.choices.find(c => c.uci !== answer.uci)!.uci;
 
-    let last: HangingAnswerResult | undefined;
-    for (let attempt = 0; attempt < HANG_WRONG_LIMIT; attempt++) {
-      const response = await postJson(app, cookie, `/api/hanging/runs/${start.run.id}/answers`, {
-        exerciseId: start.exercise.id,
-        answer: { kind: 'choice', uci: wrongUci },
-      });
-      last = await jsonOf<HangingAnswerResult>(response);
-    }
+    const response = await postJson(app, cookie, `/api/hanging/runs/${start.run.id}/answers`, {
+      exerciseId: start.exercise.id,
+      answer: { kind: 'choice', uci: wrongUci },
+    });
+    const last = await jsonOf<HangingAnswerResult>(response);
 
-    expect(last?.reveal).toBe(true);
-    expect(last?.run.status).toBe('active');
-    expect(last?.nextExercise?.type).toBe('analyzedBlunder');
+    expect(last.reveal).toBe(true);
+    expect(last.wrongAttempts).toBe(1);
+    expect(last.run.status).toBe('active');
+    expect(last.nextExercise?.type).toBe('analyzedBlunder');
   });
 
   it('returns 503 when no analyzed-game mistakes/blunders exist for blunder prevention', async () => {
